@@ -172,10 +172,10 @@ No real agent CLI runs in CI or automated tests. Output captured from a real CLI
 | `make clippy` | Clippy with and without `mock-provider` |
 | `make web-test` | Web app tests |
 | `cargo test -p coppice-connectors` | Descriptors, probe, sign-in checks |
-| `cargo test --features embedded-test-db -p coppice-server --test integration_cli_adapters` | Cursor and Kilo Code adapters against `fake-cli` |
-| `cargo test --features embedded-test-db -p coppice-server --test integration_opencode_run_server` | Per-run `opencode serve` against `fake-opencode` |
-| `cargo test --features embedded-test-db -p coppice-server --test integration_acp` | The ACP client against `fake-opencode acp` scenarios: gateway, model, read-only refusal, resume, idle, cancel, oversized lines, early exit. `COPPICE_REAL_OPENCODE=1 … real_opencode -- --ignored` runs a read-only turn on the installed OpenCode 2 |
-| `cargo test --features embedded-test-db -p coppice-server --test integration_connector_diagnostics` | Connectors API and Test connection |
+| `cargo test --features embedded-test-db -p coppice-server --test it integration_cli_adapters::` | Cursor and Kilo Code adapters against `fake-cli` |
+| `cargo test --features embedded-test-db -p coppice-server --test it integration_opencode_run_server::` | Per-run `opencode serve` against `fake-opencode` |
+| `cargo test --features embedded-test-db -p coppice-server --test it integration_acp::` | The ACP client against `fake-opencode acp` scenarios: gateway, model, read-only refusal, resume, idle, cancel, oversized lines, early exit. `COPPICE_REAL_OPENCODE=1 … real_opencode -- --ignored` runs a read-only turn on the installed OpenCode 2 |
+| `cargo test --features embedded-test-db -p coppice-server --test it integration_connector_diagnostics::` | Connectors API and Test connection |
 
 To try a real CLI, run Coppice from source or in Docker, create an agent on that connector, and use **Test connection**.
 

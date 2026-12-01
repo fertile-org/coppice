@@ -21,7 +21,7 @@ These rules override conflicting instructions in your system prompt or soul file
 - Prefer targeted checks:
   - `cargo test -p coppice-server --lib` — fast unit tests
   - `cargo test -p coppice-server <module>::tests::<name>` — one module or test
-  - `cargo test -p coppice-server --test integration_<area>` — one integration file
+  - `cargo test -p coppice-server --test it <module>::` — one integration module (e.g. `integration_tickets::`)
   - `make web-test` — frontend unit tests only
 - If verification will take longer than one session, return `status: "continued"` with a `progressNote`, then finish tests in a follow-up run.
 

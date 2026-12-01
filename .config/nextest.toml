@@ -22,14 +22,15 @@ test-threads = 2
 
 # Git clones, MCP servers, knowledge fixtures, and workflow workers.
 # Keep these override filters in sync across default / ci / low-mem.
+# Filters match module stems inside the single `it` integration binary.
 [[profile.default.overrides]]
-filter = 'binary(/^(integration_plugins|integration_repo_git|integration_ticket_git|integration_knowledge|integration_knowledge_compaction|integration_workflow|integration_mcp|integration_desktop)$/)'
+filter = 'test(/^(integration_plugins|integration_repo_git|integration_ticket_git|integration_knowledge|integration_knowledge_compaction|integration_workflow|integration_mcp|integration_desktop)::/)'
 threads-required = 4
 
 [[profile.ci.overrides]]
-filter = 'binary(/^(integration_plugins|integration_repo_git|integration_ticket_git|integration_knowledge|integration_knowledge_compaction|integration_workflow|integration_mcp|integration_desktop)$/)'
+filter = 'test(/^(integration_plugins|integration_repo_git|integration_ticket_git|integration_knowledge|integration_knowledge_compaction|integration_workflow|integration_mcp|integration_desktop)::/)'
 threads-required = 4
 
 [[profile.low-mem.overrides]]
-filter = 'binary(/^(integration_plugins|integration_repo_git|integration_ticket_git|integration_knowledge|integration_knowledge_compaction|integration_workflow|integration_mcp|integration_desktop)$/)'
+filter = 'test(/^(integration_plugins|integration_repo_git|integration_ticket_git|integration_knowledge|integration_knowledge_compaction|integration_workflow|integration_mcp|integration_desktop)::/)'
 threads-required = 2
