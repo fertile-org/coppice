@@ -14,6 +14,7 @@ import type { Ticket } from '../board/useTickets';
 import type { TicketParentSummary } from '../board/ticketHierarchy';
 import type { AgentRun } from '../../lib/schemas/agentRun';
 import type { Connector } from '../../lib/schemas/connector';
+import type { Agent } from '../agents/useAgents';
 
 const ticketState: { ticket: Ticket; placeholder?: boolean; loading?: boolean } = {
   ticket: {
@@ -27,6 +28,10 @@ const ticketState: { ticket: Ticket; placeholder?: boolean; loading?: boolean } 
     updatedAt: '2026-06-08T00:00:00.000Z',
     lastActivityAt: '2026-06-08T00:00:00.000Z',
   },
+};
+
+const agentsState: { agents: Agent[] } = {
+  agents: [],
 };
 
 const runsState: { runs: AgentRun[] } = {
@@ -79,7 +84,7 @@ vi.mock('../auth/useSession', async (importOriginal) => ({
 
 vi.mock('../agents/useAgents', () => ({
   useConnectors: () => ({ data: connectorsState.connectors }),
-  useAgents: () => ({ data: [] }),
+  useAgents: () => ({ data: agentsState.agents }),
 }));
 
 const archiveMocks = vi.hoisted(() => ({
@@ -236,6 +241,7 @@ describe('TicketDrawer', () => {
     resetShortcutMocks();
     runsState.runs = [];
     childrenState.children = [];
+    agentsState.agents = [];
     connectorsState.connectors = ALL_CONNECTORS;
     archiveMocks.archive.mockReset();
     archiveMocks.unarchive.mockReset();
@@ -251,7 +257,100 @@ describe('TicketDrawer', () => {
       hasActiveRun: false,
       splitParent: false,
       splitProgress: undefined,
+      assigneeAgentId: undefined,
+      repoId: undefined,
     };
+  });
+
+  it('hides a stale signed-out health banner once the connector is ready again', () => {
+    ticketState.ticket = {
+      ...ticketState.ticket,
+      assigneeAgentId: '00000000-0000-0000-0000-0000000000a1',
+      repoId: '00000000-0000-0000-0000-0000000000r1',
+    };
+    agentsState.agents = [
+      {
+        id: '00000000-0000-0000-0000-0000000000a1',
+        name: 'Cursor Bot',
+        role: 'Developer',
+        responsibilities: [],
+        systemPrompt: 'x',
+        connector: 'cursor',
+        health: 'missing_config',
+        healthDetail: 'Cursor is signed out. Its sign-in may have expired.',
+        enabled: true,
+        createdAt: '2026-06-08T00:00:00.000Z',
+        updatedAt: '2026-06-08T00:00:00.000Z',
+      },
+    ];
+    connectorsState.connectors = ALL_CONNECTORS.map((connector) =>
+      connector.id === 'cursor'
+        ? {
+            ...connector,
+            enabled: true,
+            readiness: 'ready',
+            signInCommand: 'cursor-agent login',
+          }
+        : connector,
+    );
+    reposState.data = [
+      {
+        id: '00000000-0000-0000-0000-0000000000r1',
+        name: 'demo',
+        verificationStatus: 'ready',
+      },
+    ];
+
+    renderDrawer();
+    expect(
+      screen.queryByText(/Cursor is signed out\. Its sign-in may have expired\./),
+    ).toBeNull();
+  });
+
+  it('shows a signed-out banner from health while the connector is still out', () => {
+    ticketState.ticket = {
+      ...ticketState.ticket,
+      assigneeAgentId: '00000000-0000-0000-0000-0000000000a1',
+      repoId: '00000000-0000-0000-0000-0000000000r1',
+    };
+    agentsState.agents = [
+      {
+        id: '00000000-0000-0000-0000-0000000000a1',
+        name: 'Cursor Bot',
+        role: 'Developer',
+        responsibilities: [],
+        systemPrompt: 'x',
+        connector: 'cursor',
+        health: 'missing_config',
+        healthDetail: 'Cursor is signed out. Its sign-in may have expired.',
+        enabled: true,
+        createdAt: '2026-06-08T00:00:00.000Z',
+        updatedAt: '2026-06-08T00:00:00.000Z',
+      },
+    ];
+    connectorsState.connectors = ALL_CONNECTORS.map((connector) =>
+      connector.id === 'cursor'
+        ? {
+            ...connector,
+            enabled: false,
+            readiness: 'found_not_signed_in',
+            signInCommand: 'cursor-agent login',
+          }
+        : connector,
+    );
+    reposState.data = [
+      {
+        id: '00000000-0000-0000-0000-0000000000r1',
+        name: 'demo',
+        verificationStatus: 'ready',
+      },
+    ];
+
+    renderDrawer();
+    expect(
+      screen.getByText(/Cursor is signed out\. Its sign-in may have expired\./),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'How to sign in' })).toBeInTheDocument();
   });
 
   it('says when new commits arrived after review', () => {

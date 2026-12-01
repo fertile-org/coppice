@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  connectorLooksSignedIn,
   signInDialogBody,
   signInDialogTitle,
   signedOutConnectorName,
@@ -39,5 +40,19 @@ describe('signed-out copy', () => {
     );
     expect(signInDialogTitle('Cursor')).toBe('Sign in to Cursor again');
     expect(signInDialogBody('Cursor')).toContain("don't need to restart Coppice");
+  });
+});
+
+describe('connectorLooksSignedIn', () => {
+  it('treats enabled or ready/found as signed in for stale healthDetail', () => {
+    expect(connectorLooksSignedIn({ enabled: true, readiness: 'found_not_signed_in' })).toBe(
+      true,
+    );
+    expect(connectorLooksSignedIn({ enabled: false, readiness: 'ready' })).toBe(true);
+    expect(connectorLooksSignedIn({ enabled: false, readiness: 'found' })).toBe(true);
+    expect(
+      connectorLooksSignedIn({ enabled: false, readiness: 'found_not_signed_in' }),
+    ).toBe(false);
+    expect(connectorLooksSignedIn(undefined)).toBe(false);
   });
 });

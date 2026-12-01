@@ -18,6 +18,19 @@ export function signedOutConnectorName(
   );
 }
 
+/** Live connectors list already says this CLI can run — ignore stale healthDetail. */
+export function connectorLooksSignedIn(connector: {
+  enabled?: boolean;
+  readiness?: string | null;
+} | null | undefined): boolean {
+  if (!connector) return false;
+  return (
+    connector.enabled === true ||
+    connector.readiness === 'ready' ||
+    connector.readiness === 'found'
+  );
+}
+
 export function signedOutMessage(displayName: string): string {
   return `${displayName} is signed out. Its sign-in may have expired.`;
 }

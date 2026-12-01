@@ -8,6 +8,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from '../../components/ui/dialog';
+import type { Connector } from '../../lib/schemas/connector';
 import {
   AGENTS_QUERY_KEY,
   CONNECTORS_QUERY_KEY,
@@ -76,15 +77,23 @@ export function SignInHelpDialog({
     setStatus('idle');
     try {
       const fresh = await recheckConnector(connectorId);
-      void queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY });
-      void queryClient.invalidateQueries({ queryKey: CONNECTORS_QUERY_KEY });
-      void queryClient.invalidateQueries({ queryKey: TOOL_CONNECTORS_QUERY_KEY });
       if (fresh.readiness === 'ready') {
+        // Patch before invalidate so TicketDrawer drops a stale health banner now.
+        queryClient.setQueryData<Connector[]>(CONNECTORS_QUERY_KEY, (list) =>
+          list?.map((item) =>
+            item.id === connectorId
+              ? { ...item, enabled: true, readiness: 'ready' }
+              : item,
+          ),
+        );
         setStatus('ready');
         onSignedIn?.();
       } else {
         setStatus('still_out');
       }
+      void queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: CONNECTORS_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: TOOL_CONNECTORS_QUERY_KEY });
     } catch {
       setStatus('still_out');
     } finally {

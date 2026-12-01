@@ -3,7 +3,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { TicketParentSummary } from '../board/ticketHierarchy';
 import { useAgents, useConnectors } from '../agents/useAgents';
 import { SignInHelpDialog } from '../connectors/SignInHelpDialog';
-import { signedOutConnectorName } from '../connectors/signInHelp';
+import {
+  connectorLooksSignedIn,
+  signedOutConnectorName,
+} from '../connectors/signInHelp';
 import { LiveRunView } from '../runs/LiveRunView';
 import { FilePreviewProvider } from '../files/FilePreviewProvider';
 import { TicketDetailPanel } from './TicketDetailPanel';
@@ -250,7 +253,11 @@ function TicketDrawerPanel({
   const assigneeConnector = connectors?.find(
     (connector) => connector.id === assignee?.connector,
   );
-  const signedOutFromHealth = signedOutConnectorName(assignee?.healthDetail);
+  // After Check again, connectors can be Ready before agent health catches up.
+  // Trust the live connector row over a stale signed-out healthDetail.
+  const signedOutFromHealth = connectorLooksSignedIn(assigneeConnector)
+    ? null
+    : signedOutConnectorName(assignee?.healthDetail);
   const signedOutFromError = signedOutConnectorName(actionError);
   const signedOutName = signedOutFromError ?? signedOutFromHealth;
   const signedOutCommand =
