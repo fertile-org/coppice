@@ -10,11 +10,22 @@ export function modelsUnavailableMessage(connectorName: string): string {
 const TURNED_OFF_LOG =
   /^Can't list (.+)'s models because it's turned off in Connectors\.$/;
 
+const SIGNED_OUT_LOG =
+  /^Can't list (.+)'s models because it's signed out\.$/;
+
 /** Display name from the server's turned-off log line, or null. */
 export function turnedOffConnectorName(
   message: string | null | undefined,
 ): string | null {
   const match = message?.match(TURNED_OFF_LOG);
+  return match?.[1] ?? null;
+}
+
+/** Display name from the server's signed-out models log line, or null. */
+export function signedOutModelsConnectorName(
+  message: string | null | undefined,
+): string | null {
+  const match = message?.match(SIGNED_OUT_LOG);
   return match?.[1] ?? null;
 }
 

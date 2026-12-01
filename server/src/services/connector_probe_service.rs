@@ -32,6 +32,8 @@ pub struct CachedProbe {
 pub struct ConnectorProbes {
     cache: RwLock<HashMap<String, CachedProbe>>,
     env_lookup: EnvLookup,
+    /// Next `refresh` for an id returns this readiness instead of probing.
+    refresh_stubs: RwLock<HashMap<String, Readiness>>,
 }
 
 impl Default for ConnectorProbes {
@@ -49,7 +51,16 @@ impl ConnectorProbes {
         Self {
             cache: RwLock::new(HashMap::new()),
             env_lookup,
+            refresh_stubs: RwLock::new(HashMap::new()),
         }
+    }
+
+    /// Queue a readiness for the next `refresh` of `id` (tests / stub probes).
+    pub fn stub_next_refresh(&self, id: &str, readiness: Readiness) {
+        self.refresh_stubs
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string(), readiness);
     }
 
     pub fn get(&self, id: &str) -> Option<CachedProbe> {
@@ -88,6 +99,15 @@ impl ConnectorProbes {
     /// Re-probes one diagnosable connector; `None` for `mock`, unknown ids,
     /// or a probe task that panicked. Drops the cached host environment first.
     pub async fn refresh(&self, config: &AppConfig, id: &str) -> Option<CachedProbe> {
+        if let Some(readiness) = self
+            .refresh_stubs
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id)
+        {
+            self.store_readiness(id, readiness);
+            return self.get(id);
+        }
         crate::host_env::invalidate();
         self.probe_one(config, id).await
     }
@@ -257,6 +277,8 @@ pub struct ConnectorStatusResponse {
     pub auth: AuthStatus,
     pub auth_hint: &'static str,
     pub docs_url: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sign_in_command: Option<&'static str>,
     pub last_run: Option<LastRunResponse>,
     pub last_check: Option<CheckSummary>,
     pub probed_at: Option<String>,
@@ -352,6 +374,7 @@ pub fn connector_status(
         auth: auth_status(report),
         auth_hint: descriptor.install.auth_hint,
         docs_url: descriptor.install.docs_url,
+        sign_in_command: descriptor.install.sign_in_command,
         last_run: last_run.map(LastRunResponse::from),
         last_check: last_check.cloned(),
         probed_at: cached.map(|c| c.probed_at.format(&Rfc3339).unwrap_or_default()),

@@ -39,6 +39,9 @@ struct ConnectorResponse {
     /// `null` until the startup probe finishes. Mock is always `ready`.
     readiness: Option<Readiness>,
     docs_url: &'static str,
+    /// Copy-ready terminal command when this CLI can report FoundNotSignedIn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sign_in_command: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -177,18 +180,25 @@ async fn list_connectors(
                 enabled: registry.has(descriptor.id),
                 readiness,
                 docs_url: descriptor.install.docs_url,
+                sign_in_command: descriptor.install.sign_in_command,
             }
         })
         .collect();
     Json(ConnectorListResponse { items })
 }
 
-fn turned_off_error(state: &AppState, connector_id: &str) -> Option<ModelsApiError> {
+fn missing_models_error(state: &AppState, connector_id: &str) -> Option<ModelsApiError> {
     let descriptor = coppice_connectors::get(connector_id)?;
-    if descriptor.id == MOCK || !state.connectors.explicitly_off(connector_id) {
+    if descriptor.id == MOCK {
         return None;
     }
-    let message = crate::connectors_runtime::models_turned_off_log(descriptor.display_name);
+    let reason = crate::connectors_runtime::missing_reason_from_state(
+        connector_id,
+        &state.connectors,
+        &state.connector_probes,
+    );
+    let message =
+        crate::connectors_runtime::models_unavailable_log(connector_id, &reason)?;
     tracing::warn!("{message}");
     Some(ModelsApiError::Logged {
         status: StatusCode::CONFLICT,
@@ -223,7 +233,7 @@ async fn list_model_providers(
 ) -> Result<Json<ModelProviderListResponse>, ModelsApiError> {
     let registry = state.connectors.registry();
     if !registry.has(&connector_id) {
-        if let Some(err) = turned_off_error(&state, &connector_id) {
+        if let Some(err) = missing_models_error(&state, &connector_id) {
             return Err(err);
         }
         tracing::warn!(
@@ -254,7 +264,7 @@ async fn list_models(
     }
     let registry = state.connectors.registry();
     if !registry.has(&connector_id) {
-        if let Some(err) = turned_off_error(&state, &connector_id) {
+        if let Some(err) = missing_models_error(&state, &connector_id) {
             return Err(err);
         }
         tracing::warn!(

@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type AnimationEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { TicketParentSummary } from '../board/ticketHierarchy';
-import { useConnectors } from '../agents/useAgents';
+import { useAgents, useConnectors } from '../agents/useAgents';
+import { SignInHelpDialog } from '../connectors/SignInHelpDialog';
+import {
+  connectorLooksSignedIn,
+  signedOutConnectorName,
+} from '../connectors/signInHelp';
 import { LiveRunView } from '../runs/LiveRunView';
 import { FilePreviewProvider } from '../files/FilePreviewProvider';
 import { TicketDetailPanel } from './TicketDetailPanel';
@@ -194,6 +199,7 @@ function TicketDrawerPanel({
   });
   const queryClient = useQueryClient();
   const { data: connectors } = useConnectors();
+  const { data: agents } = useAgents();
   const runAgent = useRunAgent(ticketId);
   const stopRun = useStopRun(ticketId);
   const archiveTicket = useArchiveTicket(ticketId);
@@ -202,6 +208,7 @@ function TicketDrawerPanel({
   const [tabTicketId, setTabTicketId] = useState(ticketId);
   const [sectionFocusTick, setSectionFocusTick] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [signInOpen, setSignInOpen] = useState(false);
   const [acceptOpen, setAcceptOpen] = useState(false);
   if (ticketId !== tabTicketId) {
     setTabTicketId(ticketId);
@@ -242,6 +249,25 @@ function TicketDrawerPanel({
   const liveConsole =
     liveRun?.consoleKind ??
     connectors?.find((c) => c.id === liveRun?.connector)?.console;
+  const assignee = agents?.find((agent) => agent.id === ticket?.assigneeAgentId);
+  const assigneeConnector = connectors?.find(
+    (connector) => connector.id === assignee?.connector,
+  );
+  // After Check again, connectors can be Ready before agent health catches up.
+  // Trust the live connector row over a stale signed-out healthDetail.
+  const signedOutFromHealth = connectorLooksSignedIn(assigneeConnector)
+    ? null
+    : signedOutConnectorName(assignee?.healthDetail);
+  const signedOutFromError = signedOutConnectorName(actionError);
+  const signedOutName = signedOutFromError ?? signedOutFromHealth;
+  const signedOutCommand =
+    assigneeConnector?.signInCommand ??
+    (signedOutName
+      ? connectors?.find((connector) => connector.displayName === signedOutName)
+          ?.signInCommand
+      : null);
+  const genericActionError =
+    actionError && !signedOutFromError ? actionError : null;
   const runAgentDisabledReason = isArchived
     ? 'Unarchive this ticket before running an agent.'
     : !ticket?.assigneeAgentId
@@ -367,8 +393,22 @@ function TicketDrawerPanel({
               → Repositories.
             </p>
           )}
-          {actionError && (
-            <p className="mt-2 font-body text-sm text-danger">{actionError}</p>
+          {signedOutName && (
+            <p className="mt-2 font-body text-sm text-danger">
+              {signedOutName} is signed out. Its sign-in may have expired.{' '}
+              {signedOutCommand && assigneeConnector?.id && (
+                <button
+                  type="button"
+                  className="font-medium text-moss-700 underline-offset-2 hover:underline"
+                  onClick={() => setSignInOpen(true)}
+                >
+                  How to sign in
+                </button>
+              )}
+            </p>
+          )}
+          {genericActionError && (
+            <p className="mt-2 font-body text-sm text-danger">{genericActionError}</p>
           )}
         </div>
 
@@ -536,6 +576,19 @@ function TicketDrawerPanel({
           ticketId={ticket.id}
           open
           onClose={() => setAcceptOpen(false)}
+        />
+      )}
+      {signInOpen &&
+        signedOutName &&
+        signedOutCommand &&
+        (assigneeConnector?.id ?? assignee?.connector) && (
+        <SignInHelpDialog
+          open
+          onOpenChange={setSignInOpen}
+          connectorId={assigneeConnector?.id ?? assignee?.connector ?? ''}
+          displayName={signedOutName}
+          command={signedOutCommand}
+          onSignedIn={() => setActionError(null)}
         />
       )}
     </FilePreviewProvider>

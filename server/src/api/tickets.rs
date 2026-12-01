@@ -1586,21 +1586,48 @@ async fn run_agent(
                     RunAgentError::Status(StatusCode::INTERNAL_SERVER_ERROR)
                 }
             })?;
-        let registry = state
+        let mut registry = state
             .connectors
             .registry_for(&agent.connector, crate::connectors_runtime::READINESS_WAIT)
             .await;
+        if !registry.has(&agent.connector)
+            && !state.connectors.explicitly_off(&agent.connector)
+            && coppice_connectors::get(&agent.connector).is_some()
+        {
+            // Terminal re-login (or install) does not need a Coppice restart:
+            // re-probe, then sync Automatic readiness before refusing.
+            let _ = state
+                .connector_probes
+                .refresh(&state.connectors.config(), &agent.connector)
+                .await;
+            state.connectors.sync_readiness(
+                crate::services::connector_probe_service::automatic_on_connector_ids(
+                    &state.connector_probes,
+                ),
+            );
+            registry = state.connectors.registry();
+        }
+        let readiness = state
+            .connector_probes
+            .get(&agent.connector)
+            .map(|cached| cached.readiness);
+        let explicitly_off = state.connectors.explicitly_off(&agent.connector);
         if !registry.has(&agent.connector) {
             return Err(RunAgentError::Message(
                 StatusCode::BAD_REQUEST,
-                missing_connector_detail(&agent.connector),
+                missing_connector_detail(&agent.connector, explicitly_off, readiness),
             ));
         }
         let mut health = state.agent_health.get(agent_id);
         if health.status == AgentHealthStatus::MissingConfig {
             // Saved before the registry last changed, perhaps; check again.
-            let (status, detail) =
-                crate::services::agent_health::evaluate_agent_health(&agent, &registry).await;
+            let (status, detail) = crate::services::agent_health::evaluate_agent_health(
+                &agent,
+                &registry,
+                explicitly_off,
+                readiness,
+            )
+            .await;
             state.agent_health.set(agent_id, status, detail);
             health = state.agent_health.get(agent_id);
         }

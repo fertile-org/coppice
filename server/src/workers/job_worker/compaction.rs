@@ -54,7 +54,12 @@ pub(super) async fn execute_compaction(
         .await
         .get(connector_name)
         .with_context(|| {
-            crate::connectors_runtime::connector_unavailable_message(connector_name)
+            crate::connectors_runtime::missing_reason_from_state(
+                connector_name,
+                &state.connectors,
+                &state.connector_probes,
+            )
+            .message
         })?;
     let agent_key = agent
         .preset_source

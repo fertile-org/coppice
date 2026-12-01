@@ -52,6 +52,7 @@ export const connectorSchema = z.object({
   enabled: z.boolean().optional(),
   readiness: connectorReadinessSchema.nullish(),
   docsUrl: z.string().optional(),
+  signInCommand: z.string().nullish(),
 });
 
 export type Connector = z.infer<typeof connectorSchema>;

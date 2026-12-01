@@ -89,6 +89,8 @@ export function useRecheckConnector(id: string) {
       queryClient.setQueryData<ConnectorStatus[]>(TOOL_CONNECTORS_QUERY_KEY, (list) =>
         list?.map((item) => (item.id === fresh.id ? fresh : item)),
       );
+      void queryClient.invalidateQueries({ queryKey: ['agents'] });
+      void queryClient.invalidateQueries({ queryKey: ['connectors'] });
     },
   });
 }

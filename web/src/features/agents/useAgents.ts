@@ -51,6 +51,7 @@ export interface ConnectorOption {
   /** On in the live registry. Only these can run; the rest are listed to say why not. */
   enabled?: boolean;
   caps?: { thinkingLevel?: boolean };
+  signInCommand?: string | null;
 }
 
 export interface ModelProviderOption {
