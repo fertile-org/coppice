@@ -56,7 +56,10 @@ export function SplitLaneRow({
   focusedTicketId = null,
   onCardFocus,
 }: SplitLaneRowProps) {
-  const needsReview = splitNeedsReview(lane.progress);
+  const isFamily = lane.kind === 'family';
+  const needsReview = !isFamily && lane.progress
+    ? splitNeedsReview(lane.progress)
+    : false;
   const parent = lane.parent;
   const assigneeName = resolveAssigneeName(parent.assigneeAgentId, agentsById);
 
@@ -112,7 +115,9 @@ export function SplitLaneRow({
           </span>
         )}
         <span className="shrink-0 font-body text-xs text-text-secondary">
-          {lane.progress.mergedCount}/{lane.progress.count} merged
+          {isFamily
+            ? `${lane.doneCount}/${lane.childCount} done`
+            : `${lane.progress?.mergedCount ?? 0}/${lane.progress?.count ?? 0} merged`}
         </span>
         {needsReview && (
           <span className="shrink-0 rounded-full border border-warning-muted bg-warning-muted px-2 py-0.5 font-body text-xs font-medium text-warning">
@@ -137,6 +142,7 @@ export function SplitLaneRow({
               label={column.label}
               tickets={ticketsInLaneColumn(lane, column.status)}
               hierarchyIndex={hierarchyIndex}
+              hideHierarchyParent={isFamily}
               agentsById={agentsById}
               onOpenTicket={onOpenTicket}
               onRunPlan={onRunPlan}
@@ -160,6 +166,7 @@ function LaneCell({
   label,
   tickets,
   hierarchyIndex,
+  hideHierarchyParent,
   agentsById,
   onOpenTicket,
   onRunPlan,
@@ -175,6 +182,7 @@ function LaneCell({
   label: string;
   tickets: Ticket[];
   hierarchyIndex: TicketHierarchyIndex;
+  hideHierarchyParent: boolean;
   agentsById: Map<string, string>;
   onOpenTicket: (ticketId: string) => void;
   onRunPlan?: (ticketId: string) => void;
@@ -208,6 +216,7 @@ function LaneCell({
             key={ticket.id}
             ticket={ticket}
             hierarchy={hierarchyIndex.get(ticket.id)}
+            hideHierarchyParent={hideHierarchyParent}
             onOpen={onOpenTicket}
             isLive={ticket.hasActiveRun ?? false}
             assigneeName={resolveAssigneeName(ticket.assigneeAgentId, agentsById)}

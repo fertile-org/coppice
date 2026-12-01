@@ -43,6 +43,8 @@ function DoneCardPullRequest({ ticketId }: { ticketId: string }) {
 interface TicketCardProps {
   ticket: Ticket;
   hierarchy?: TicketHierarchy;
+  /** Family swimlanes already show the parent in the header. */
+  hideHierarchyParent?: boolean;
   onOpen: (ticketId: string) => void;
   isLive?: boolean;
   /** Resolved agent display name; omit when ticket has no assignee. */
@@ -64,6 +66,7 @@ interface TicketCardProps {
 export const TicketCard = memo(function TicketCard({
   ticket,
   hierarchy,
+  hideHierarchyParent = false,
   onOpen,
   isLive = false,
   assigneeName,
@@ -154,7 +157,9 @@ export const TicketCard = memo(function TicketCard({
         </div>
       )}
 
-      {showHierarchy && (hierarchy?.parent || hierarchy?.parentUnavailable) && (
+      {showHierarchy &&
+        !hideHierarchyParent &&
+        (hierarchy?.parent || hierarchy?.parentUnavailable) && (
         <div className="mb-2 flex min-w-0 items-center gap-1.5 font-body text-xs leading-tight text-text-secondary">
           <GitBranch
             className="h-3.5 w-3.5 shrink-0"

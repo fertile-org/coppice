@@ -53,10 +53,15 @@ vi.mock('@dnd-kit/core', () => ({
   DndContext: ({
     children,
     onDragStart,
+    onDragEnd,
   }: {
     children: React.ReactNode;
     onDragStart: (event: {
       active: { id: string; data: { current: undefined } };
+    }) => void;
+    onDragEnd?: (event: {
+      active: { id: string };
+      over: { id: string } | null;
     }) => void;
   }) => (
     <div>
@@ -69,6 +74,17 @@ vi.mock('@dnd-kit/core', () => ({
         }
       >
         Start test drag
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          onDragEnd?.({
+            active: { id: 'child-a' },
+            over: { id: 'lane:chat-parent:ready' },
+          })
+        }
+      >
+        Drop family child on Ready
       </button>
       {children}
     </div>
@@ -102,6 +118,8 @@ const createTicket = vi.hoisted(() =>
   }),
 );
 
+const updateTicketStatus = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+
 vi.mock('./useTickets', () => ({
   ticketsQueryKey: (boardId: string) => ['tickets', boardId],
   useTickets: (
@@ -124,7 +142,7 @@ vi.mock('./useTickets', () => ({
     isPending: false,
     variables: undefined,
   }),
-  useUpdateTicketStatus: () => ({ mutateAsync: vi.fn() }),
+  useUpdateTicketStatus: () => ({ mutateAsync: updateTicketStatus }),
 }));
 
 const boardsState = vi.hoisted(() => ({
@@ -209,11 +227,12 @@ describe('BoardPage ticket hierarchy', () => {
   beforeEach(() => {
     ticketsState.lastIncludeArchived = false;
     ticketsState.archived = [];
+    // Done parent: no family swimlane, so both hierarchy cues stay on the card.
     ticketsState.active = [
       makeTicket({
         id: 'root',
         title: 'Root ticket',
-        status: 'backlog',
+        status: 'done',
       }),
       makeTicket({
         id: 'middle',
@@ -234,9 +253,7 @@ describe('BoardPage ticket hierarchy', () => {
     renderBoard();
 
     expect(
-      within(screen.getByRole('region', { name: 'Backlog' })).getByText(
-        'Root ticket',
-      ),
+      within(screen.getByRole('region', { name: 'Done' })).getByText('Root ticket'),
     ).toBeVisible();
     const inProgressColumn = screen.getByRole('region', {
       name: 'In Progress',
@@ -620,6 +637,97 @@ describe('BoardPage split swimlanes', () => {
       within(screen.getByRole('region', { name: 'Done' })).getByText('Survey the site'),
     ).toBeVisible();
     expect(screen.getByText('Plain ticket')).toBeVisible();
+  });
+});
+
+describe('BoardPage family swimlanes', () => {
+  beforeEach(() => {
+    updateTicketStatus.mockClear();
+    ticketsState.lastIncludeArchived = false;
+    ticketsState.archived = [];
+    ticketsState.active = [
+      makeTicket({
+        id: 'plain',
+        title: 'CLI session expired',
+        status: 'in_progress',
+      }),
+      makeTicket({
+        id: 'chat-parent',
+        title: 'Research before planning',
+        status: 'in_progress',
+        priority: 'medium',
+      }),
+      makeTicket({
+        id: 'child-a',
+        title: 'Widen ticket_search',
+        status: 'backlog',
+        parentTicketId: 'chat-parent',
+      }),
+      makeTicket({
+        id: 'child-b',
+        title: 'knowledge_propose URLs',
+        status: 'backlog',
+        parentTicketId: 'chat-parent',
+      }),
+      makeTicket({
+        id: 'child-c',
+        title: 'Planning citations',
+        status: 'ready',
+        parentTicketId: 'chat-parent',
+      }),
+    ];
+  });
+
+  it('renders the chat parent in the lane header without split-only chrome', () => {
+    renderBoard();
+
+    const lane = screen.getByRole('region', { name: 'Research before planning' });
+    expect(within(lane).getByText('Parent')).toBeVisible();
+    expect(within(lane).getByText('In Progress')).toBeVisible();
+    expect(within(lane).getByText('medium')).toBeVisible();
+    expect(within(lane).getByText('0/3 done')).toBeVisible();
+    expect(within(lane).getByRole('button', { name: 'Open parent →' })).toBeVisible();
+    expect(within(lane).queryByText('Needs review')).toBeNull();
+    expect(within(lane).queryByText(/merged/)).toBeNull();
+
+    const row = within(lane).getByTestId('swimlane-row');
+    expect(within(row).getByTestId('swimlane-cell-backlog')).toHaveTextContent(
+      'Widen ticket_search',
+    );
+    expect(within(row).getByTestId('swimlane-cell-backlog')).toHaveTextContent(
+      'knowledge_propose URLs',
+    );
+    expect(within(row).getByTestId('swimlane-cell-ready')).toHaveTextContent(
+      'Planning citations',
+    );
+    expect(within(row).getByTestId('swimlane-cell-in_progress')).toBeEmptyDOMElement();
+    expect(within(row).queryByText(/Child of/)).toBeNull();
+    expect(within(row).queryByText('Research before planning')).toBeNull();
+
+    expect(screen.getByText('Other tickets')).toBeVisible();
+    expect(
+      within(screen.getByRole('region', { name: 'In Progress' })).getByText(
+        'CLI session expired',
+      ),
+    ).toBeVisible();
+    expect(
+      within(screen.getByRole('region', { name: 'Backlog' })).queryByText(
+        'Widen ticket_search',
+      ),
+    ).toBeNull();
+  });
+
+  it('moves a family child when dropped on another lane status cell', async () => {
+    renderBoard();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Drop family child on Ready' }));
+
+    await waitFor(() => {
+      expect(updateTicketStatus).toHaveBeenCalledWith({
+        ticketId: 'child-a',
+        status: 'ready',
+      });
+    });
   });
 });
 
