@@ -63,11 +63,17 @@ impl AgentHealthRegistry {
 pub async fn evaluate_agent_health(
     agent: &Agent,
     registry: &ConnectorRegistry,
+    explicitly_off: bool,
+    readiness: Option<coppice_connectors::sign_in::Readiness>,
 ) -> (AgentHealthStatus, Option<String>) {
     let Some(models) = registry.models(&agent.connector) else {
         return (
             AgentHealthStatus::MissingConfig,
-            Some(missing_connector_detail(&agent.connector)),
+            Some(missing_connector_detail(
+                &agent.connector,
+                explicitly_off,
+                readiness,
+            )),
         );
     };
     if let Some(ref mp) = agent.model_provider {
@@ -86,15 +92,14 @@ pub async fn evaluate_agent_health(
     (AgentHealthStatus::Healthy, None)
 }
 
-/// Known connectors that are not in the registry are turned off. Anything else
-/// keeps the historical "not configured" wording.
-pub fn missing_connector_detail(id: &str) -> String {
-    match coppice_connectors::get(id) {
-        Some(descriptor) if descriptor.id != coppice_connectors::MOCK => {
-            crate::connectors_runtime::turned_off_message(descriptor.display_name)
-        }
-        _ => format!("Connector '{id}' is not configured on this server"),
-    }
+/// Known connectors missing from the registry: config Off, signed out, not
+/// installed, or still checking. Unknown ids keep "not configured".
+pub fn missing_connector_detail(
+    id: &str,
+    explicitly_off: bool,
+    readiness: Option<coppice_connectors::sign_in::Readiness>,
+) -> String {
+    crate::connectors_runtime::missing_connector_reason(id, explicitly_off, readiness).message
 }
 
 #[cfg(test)]
@@ -142,7 +147,8 @@ mod tests {
     async fn health_disabled_connector_says_turned_off() {
         let mut config = crate::config::AppConfig::load_defaults().expect("config");
         let reg = registry(&config);
-        let (status, detail) = evaluate_agent_health(&agent("cursor", None), &reg).await;
+        let (status, detail) =
+            evaluate_agent_health(&agent("cursor", None), &reg, true, None).await;
         assert_eq!(status, AgentHealthStatus::MissingConfig);
         assert_eq!(
             detail.as_deref(),
@@ -150,7 +156,8 @@ mod tests {
                 "Cursor is turned off. Turn it on in System → Connectors, or switch this agent to another connector."
             )
         );
-        let (_status, detail) = evaluate_agent_health(&agent("not-a-connector", None), &reg).await;
+        let (_status, detail) =
+            evaluate_agent_health(&agent("not-a-connector", None), &reg, false, None).await;
         assert_eq!(
             detail.as_deref(),
             Some("Connector 'not-a-connector' is not configured on this server")
@@ -158,18 +165,39 @@ mod tests {
 
         config.agent.connectors.cursor.enabled = Some(true);
         let reg = registry(&config);
-        let (status, detail) = evaluate_agent_health(&agent("cursor", Some("x")), &reg).await;
+        let (status, detail) =
+            evaluate_agent_health(&agent("cursor", Some("x")), &reg, false, None).await;
         assert_eq!(status, AgentHealthStatus::MissingConfig);
         assert_eq!(
             detail.as_deref(),
             Some("Model provider 'x' is not configured on this server")
         );
-        let (status, detail) = evaluate_agent_health(&agent("cursor", Some("cursor")), &reg).await;
+        let (status, detail) =
+            evaluate_agent_health(&agent("cursor", Some("cursor")), &reg, false, None).await;
         assert_eq!(status, AgentHealthStatus::Healthy);
         assert_eq!(detail, None);
-        let (status, detail) = evaluate_agent_health(&agent("cursor", None), &reg).await;
+        let (status, detail) =
+            evaluate_agent_health(&agent("cursor", None), &reg, false, None).await;
         assert_eq!(status, AgentHealthStatus::Healthy);
         assert_eq!(detail, None);
+    }
+
+    #[tokio::test]
+    async fn health_signed_out_connector_says_signed_out() {
+        let config = crate::config::AppConfig::load_defaults().expect("config");
+        let reg = registry(&config);
+        let (status, detail) = evaluate_agent_health(
+            &agent("cursor", None),
+            &reg,
+            false,
+            Some(coppice_connectors::sign_in::Readiness::FoundNotSignedIn),
+        )
+        .await;
+        assert_eq!(status, AgentHealthStatus::MissingConfig);
+        assert_eq!(
+            detail.as_deref(),
+            Some("Cursor is signed out. Its sign-in may have expired.")
+        );
     }
 
     #[cfg(feature = "mock-provider")]
@@ -177,7 +205,8 @@ mod tests {
     async fn health_mock_ignores_model_provider() {
         let config = crate::config::AppConfig::load_defaults().expect("config");
         let reg = registry(&config);
-        let (status, detail) = evaluate_agent_health(&agent("mock", Some("x")), &reg).await;
+        let (status, detail) =
+            evaluate_agent_health(&agent("mock", Some("x")), &reg, false, None).await;
         assert_eq!(status, AgentHealthStatus::Healthy);
         assert_eq!(detail, None);
     }

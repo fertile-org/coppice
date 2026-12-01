@@ -2,12 +2,13 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { Link } from 'react-router-dom';
 import { Combobox, type ComboboxOption } from '../../components/ui/combobox';
 import { DialogFooter } from '../../components/ui/dialog';
+import { SignInHelpDialog } from '../connectors/SignInHelpDialog';
+import { signedOutMessage } from '../connectors/signInHelp';
 import {
   connectorDefaultModelLabel,
   INSTALL_GUIDE_URL,
   NO_READY_CONNECTOR_HINT,
   notOnPathHint,
-  notSignedInHint,
   readinessLabel,
 } from '../tools/connectorCopy';
 import type {
@@ -25,6 +26,7 @@ import {
   CURSOR_MODELS_SIGN_IN,
   modelsFailureExtra,
   modelsUnavailableMessage,
+  signedOutModelsConnectorName,
   turnedOffConnectorName,
 } from './modelList';
 import { AGENT_COPY } from './copy';
@@ -184,9 +186,11 @@ function connectorPickerOptions(connectorOptions: ConnectorOption[]): ComboboxOp
 function ConnectorHints({
   values,
   connectorOptions,
+  onHowToSignIn,
 }: {
   values: AgentFormValues;
   connectorOptions: ConnectorOption[];
+  onHowToSignIn?: () => void;
 }) {
   const selected = connectorOptions.find((option) => option.id === values.connector);
   const name = selected?.displayName ?? selected?.id ?? '';
@@ -217,7 +221,21 @@ function ConnectorHints({
         </p>
       )}
       {selected?.readiness === 'found_not_signed_in' && (
-        <p className="mt-2 font-body text-xs text-text-secondary">{notSignedInHint(name)}</p>
+        <p className="mt-2 font-body text-xs text-text-secondary">
+          {signedOutMessage(name)}
+          {selected.signInCommand && onHowToSignIn ? (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="font-medium text-moss-700 underline-offset-2 hover:underline"
+                onClick={onHowToSignIn}
+              >
+                How to sign in
+              </button>
+            </>
+          ) : null}
+        </p>
       )}
     </>
   );
@@ -255,6 +273,7 @@ export function AgentForm({
   header,
 }: AgentFormProps) {
   const [localError, setLocalError] = useState<string | null>(null);
+  const [signInOpen, setSignInOpen] = useState(false);
   const pluginsRef = useRef<HTMLFieldSetElement>(null);
   const showModelFields = values.connector !== 'mock';
   const {
@@ -281,6 +300,7 @@ export function AgentForm({
   const showThinkingLevel = selectedConnector?.caps?.thinkingLevel === true;
   const modelsFailureLine = modelsFailureExtra(values.connector, modelsErrorDetail);
   const turnedOffName = turnedOffConnectorName(modelsErrorMessage);
+  const signedOutModelsName = signedOutModelsConnectorName(modelsErrorMessage);
   const { data: plugins, isLoading: pluginsLoading } = usePlugins();
   const assignablePlugins = (plugins ?? []).filter(isAssignable);
   const assignableIds = new Set(assignablePlugins.map((p) => p.id));
@@ -355,8 +375,13 @@ export function AgentForm({
   }
 
   const displayError = error ?? localError;
+  const signInCommand = selectedConnector?.signInCommand ?? null;
+  const signInName =
+    signedOutModelsName ??
+    (selectedConnector?.readiness === 'found_not_signed_in' ? connectorName : null);
 
   return (
+    <>
     <form
       onSubmit={(e) => void handleSubmit(e)}
       className="flex min-h-0 flex-1 flex-col"
@@ -529,7 +554,13 @@ export function AgentForm({
           searchPlaceholder="Search connectors…"
           options={connectorPickerOptions(connectorOptions)}
         />
-        <ConnectorHints values={values} connectorOptions={connectorOptions} />
+        <ConnectorHints
+          values={values}
+          connectorOptions={connectorOptions}
+          onHowToSignIn={
+            selectedConnector?.signInCommand ? () => setSignInOpen(true) : undefined
+          }
+        />
       </div>
 
       {showModelFields && (
@@ -580,7 +611,30 @@ export function AgentForm({
               .
             </p>
           )}
-          {!turnedOffName && modelsError && !modelsLoading && groupsWithModels.length === 0 && (
+          {signedOutModelsName &&
+            !modelsLoading &&
+            selectedConnector?.readiness !== 'found_not_signed_in' && (
+            <p className="mt-2 font-body text-xs text-text-secondary">
+              {signedOutMessage(signedOutModelsName)}
+              {selectedConnector?.signInCommand ? (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    className="font-medium text-moss-700 underline-offset-2 hover:underline"
+                    onClick={() => setSignInOpen(true)}
+                  >
+                    How to sign in
+                  </button>
+                </>
+              ) : null}
+            </p>
+          )}
+          {!turnedOffName &&
+            !signedOutModelsName &&
+            modelsError &&
+            !modelsLoading &&
+            groupsWithModels.length === 0 && (
             <div className="mt-2">
               <p className="font-body text-xs text-text-secondary">
                 {modelsUnavailableMessage(connectorName)}
@@ -659,6 +713,19 @@ export function AgentForm({
         </button>
       </DialogFooter>
     </form>
+    {signInOpen && signInName && signInCommand && (
+      <SignInHelpDialog
+        open
+        onOpenChange={setSignInOpen}
+        connectorId={values.connector}
+        displayName={signInName}
+        command={signInCommand}
+        onSignedIn={() => {
+          void refreshModels();
+        }}
+      />
+    )}
+    </>
   );
 }
 

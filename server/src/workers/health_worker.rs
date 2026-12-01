@@ -46,7 +46,17 @@ pub async fn run_health_pass_once(state: &AppState) {
     for agent in agents {
         state.agent_health.ensure_agent(agent.id);
         let registry = state.connectors.registry();
-        let (status, detail) = evaluate_agent_health(&agent, registry.as_ref()).await;
+        let readiness = state
+            .connector_probes
+            .get(&agent.connector)
+            .map(|cached| cached.readiness);
+        let (status, detail) = evaluate_agent_health(
+            &agent,
+            registry.as_ref(),
+            state.connectors.explicitly_off(&agent.connector),
+            readiness,
+        )
+        .await;
         state.agent_health.set(agent.id, status, detail);
     }
 }

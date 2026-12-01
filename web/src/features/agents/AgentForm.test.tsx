@@ -283,6 +283,33 @@ describe('AgentForm model choice', () => {
     ).toBeNull();
   });
 
+  it('says signed out for an Automatic connector, not turned off', () => {
+    mocks.modelsError = true;
+    mocks.modelsErrorMessage = "Can't list Cursor's models because it's signed out.";
+    render(
+      <Harness
+        mode="edit"
+        initial={baseValues({ connector: 'cursor' })}
+        onSubmit={vi.fn()}
+        connectorOptions={[
+          {
+            id: 'cursor',
+            displayName: 'Cursor',
+            enabled: false,
+            readiness: 'found_not_signed_in',
+            signInCommand: 'cursor-agent login',
+          },
+        ]}
+      />,
+    );
+
+    expect(
+      screen.getByText(/Cursor is signed out\. Its sign-in may have expired\./),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'How to sign in' })).toBeInTheDocument();
+    expect(screen.queryByText(/Cursor is turned off/)).toBeNull();
+  });
+
 });
 
 describe('AgentForm thinking level', () => {

@@ -355,9 +355,31 @@ fn rebuild(guard: &mut Inner, runs: &Arc<OpenCodeRunServers>) {
     ));
 }
 
+/// Why a known connector is missing from the live registry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissingConnectorCode {
+    TurnedOff,
+    SignedOut,
+    NotInstalled,
+    Checking,
+    NotConfigured,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingConnectorReason {
+    pub code: MissingConnectorCode,
+    pub message: String,
+    pub sign_in_command: Option<&'static str>,
+}
+
 /// Logged when a known connector is turned off and something asks for its models.
 pub fn models_turned_off_log(display_name: &str) -> String {
     format!("Can't list {display_name}'s models because it's turned off in Connectors.")
+}
+
+/// Logged when a known connector is signed out and something asks for its models.
+pub fn models_signed_out_log(display_name: &str) -> String {
+    format!("Can't list {display_name}'s models because it's signed out.")
 }
 
 /// Shown when a known connector is installed in config terms but turned off.
@@ -367,12 +389,90 @@ pub fn turned_off_message(display_name: &str) -> String {
     )
 }
 
-/// Worker-facing error when the live registry has no provider for `id`.
-pub fn connector_unavailable_message(id: &str) -> String {
-    match coppice_connectors::get(id) {
-        Some(descriptor) if descriptor.id != MOCK => turned_off_message(descriptor.display_name),
-        _ => format!("agent connector not configured: {id}"),
+pub fn signed_out_message(display_name: &str) -> String {
+    format!("{display_name} is signed out. Its sign-in may have expired.")
+}
+
+pub fn not_installed_message(display_name: &str) -> String {
+    format!(
+        "{display_name} isn't installed on this machine. Install it and sign in, or switch this agent to another connector."
+    )
+}
+
+pub fn checking_message(display_name: &str) -> String {
+    format!("{display_name} is still being checked. Wait a moment and try again.")
+}
+
+/// Prefer config Off, then a probed sign-in/path result, then "checking".
+/// Never report "not installed" before a probe finishes.
+pub fn missing_connector_reason(
+    id: &str,
+    explicitly_off: bool,
+    readiness: Option<coppice_connectors::sign_in::Readiness>,
+) -> MissingConnectorReason {
+    use coppice_connectors::sign_in::Readiness;
+
+    let Some(descriptor) = coppice_connectors::get(id).filter(|d| d.id != MOCK) else {
+        return MissingConnectorReason {
+            code: MissingConnectorCode::NotConfigured,
+            message: format!("Connector '{id}' is not configured on this server"),
+            sign_in_command: None,
+        };
+    };
+    let sign_in_command = descriptor.install.sign_in_command;
+    if explicitly_off {
+        return MissingConnectorReason {
+            code: MissingConnectorCode::TurnedOff,
+            message: turned_off_message(descriptor.display_name),
+            sign_in_command: None,
+        };
     }
+    match readiness {
+        Some(Readiness::FoundNotSignedIn) => MissingConnectorReason {
+            code: MissingConnectorCode::SignedOut,
+            message: signed_out_message(descriptor.display_name),
+            sign_in_command,
+        },
+        Some(Readiness::NotOnPath) => MissingConnectorReason {
+            code: MissingConnectorCode::NotInstalled,
+            message: not_installed_message(descriptor.display_name),
+            sign_in_command: None,
+        },
+        Some(Readiness::Ready | Readiness::Found) | None => MissingConnectorReason {
+            code: MissingConnectorCode::Checking,
+            message: checking_message(descriptor.display_name),
+            sign_in_command: None,
+        },
+    }
+}
+
+/// Models-list log line for a known connector missing from the registry.
+pub fn models_unavailable_log(id: &str, reason: &MissingConnectorReason) -> Option<String> {
+    let descriptor = coppice_connectors::get(id)?;
+    match reason.code {
+        MissingConnectorCode::TurnedOff => {
+            Some(models_turned_off_log(descriptor.display_name))
+        }
+        MissingConnectorCode::SignedOut => {
+            Some(models_signed_out_log(descriptor.display_name))
+        }
+        MissingConnectorCode::NotInstalled
+        | MissingConnectorCode::Checking
+        | MissingConnectorCode::NotConfigured => None,
+    }
+}
+
+/// Resolve why `id` is missing using live config + probe cache.
+pub fn missing_reason_from_state(
+    id: &str,
+    connectors: &ConnectorsRuntime,
+    probes: &crate::services::connector_probe_service::ConnectorProbes,
+) -> MissingConnectorReason {
+    missing_connector_reason(
+        id,
+        connectors.explicitly_off(id),
+        probes.get(id).map(|cached| cached.readiness),
+    )
 }
 
 fn persist_enabled(
@@ -410,11 +510,51 @@ fn persist_enabled(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use coppice_connectors::sign_in::Readiness;
 
     fn runtime(path: Option<PathBuf>) -> ConnectorsRuntime {
         let config = AppConfig::load_defaults().expect("defaults");
         let runs = OpenCodeRunServers::new("opencode".into(), "127.0.0.1".into());
         ConnectorsRuntime::new(config, runs, path)
+    }
+
+    #[test]
+    fn missing_reason_prefers_config_off_over_signed_out() {
+        let reason = missing_connector_reason(
+            "cursor",
+            true,
+            Some(Readiness::FoundNotSignedIn),
+        );
+        assert_eq!(reason.code, MissingConnectorCode::TurnedOff);
+        assert!(reason.message.contains("turned off"));
+        assert_eq!(reason.sign_in_command, None);
+    }
+
+    #[test]
+    fn missing_reason_signed_out_includes_sign_in_command() {
+        let reason =
+            missing_connector_reason("cursor", false, Some(Readiness::FoundNotSignedIn));
+        assert_eq!(reason.code, MissingConnectorCode::SignedOut);
+        assert_eq!(
+            reason.message,
+            "Cursor is signed out. Its sign-in may have expired."
+        );
+        assert_eq!(reason.sign_in_command, Some("cursor-agent login"));
+    }
+
+    #[test]
+    fn missing_reason_not_installed_after_probe() {
+        let reason = missing_connector_reason("cursor", false, Some(Readiness::NotOnPath));
+        assert_eq!(reason.code, MissingConnectorCode::NotInstalled);
+        assert!(reason.message.contains("isn't installed"));
+    }
+
+    #[test]
+    fn missing_reason_unprobed_says_checking_not_installed() {
+        let reason = missing_connector_reason("cursor", false, None);
+        assert_eq!(reason.code, MissingConnectorCode::Checking);
+        assert!(reason.message.contains("still being checked"));
+        assert!(!reason.message.to_ascii_lowercase().contains("install"));
     }
 
     #[tokio::test(start_paused = true)]

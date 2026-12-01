@@ -6,6 +6,7 @@ import {
   encodeModelValue,
   modelsFailureExtra,
   modelsUnavailableMessage,
+  signedOutModelsConnectorName,
   turnedOffConnectorName,
 } from './modelList';
 
@@ -38,6 +39,19 @@ describe('model list copy', () => {
       ),
     ).toBe('Cursor');
     expect(turnedOffConnectorName("Couldn't get Cursor's models.")).toBeNull();
+  });
+
+  it('names the connector from the signed-out log line, not turned off', () => {
+    expect(
+      signedOutModelsConnectorName(
+        "Can't list Cursor's models because it's signed out.",
+      ),
+    ).toBe('Cursor');
+    expect(
+      turnedOffConnectorName(
+        "Can't list Cursor's models because it's signed out.",
+      ),
+    ).toBeNull();
   });
 
   it('requests models for the cursor provider and can bypass the cache', () => {

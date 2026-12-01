@@ -747,9 +747,12 @@ async fn execute_job(
         .await
         .get(connector_name)
         .ok_or_else(|| {
-            anyhow::anyhow!(crate::connectors_runtime::connector_unavailable_message(
-                connector_name
-            ))
+            let reason = crate::connectors_runtime::missing_reason_from_state(
+                connector_name,
+                &state.connectors,
+                &state.connector_probes,
+            );
+            anyhow::anyhow!(reason.message)
         })?;
 
     let session_created_tx =
@@ -1121,9 +1124,12 @@ async fn invoke_chat_provider(
         .await
         .get(connector_name)
         .ok_or_else(|| {
-            ProviderError::InvalidInput(crate::connectors_runtime::connector_unavailable_message(
+            let reason = crate::connectors_runtime::missing_reason_from_state(
                 connector_name,
-            ))
+                &state.connectors,
+                &state.connector_probes,
+            );
+            ProviderError::InvalidInput(reason.message)
         })?;
     let (session_created_tx, session_persisted) =
         match spawn_chat_session_created_tx(pool.clone(), run.id, connector_name) {

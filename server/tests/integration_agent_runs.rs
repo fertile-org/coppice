@@ -413,6 +413,124 @@ async fn reject_run_when_agent_provider_missing_config() {
 }
 
 #[tokio::test]
+async fn reject_run_when_automatic_connector_is_signed_out() {
+    use coppice_connectors::sign_in::Readiness;
+    use coppice_connectors::CURSOR;
+
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+
+    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state_config(|config| {
+        config.agent.connectors.cursor.enabled = None;
+    })
+    .await;
+    let create_res = app
+        .clone()
+        .oneshot(common::json_request(
+            "POST",
+            "/api/agents",
+            r#"{"name":"Cursor Bot","role":"Developer","systemPrompt":"You are a developer","connector":"mock"}"#,
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(create_res.status(), StatusCode::CREATED);
+    let agent: serde_json::Value = common::json_body(create_res).await;
+    let agent_id = agent["id"].as_str().unwrap();
+    let agent_uuid = Id::parse_str(agent_id).unwrap();
+    sqlx::query("UPDATE agents SET connector = 'cursor' WHERE id = $1")
+        .bind(agent_uuid)
+        .execute(state.db.as_ref().unwrap())
+        .await
+        .unwrap();
+
+    state
+        .connector_probes
+        .store_readiness(CURSOR, Readiness::FoundNotSignedIn);
+    state.connectors.finish_readiness_check(Vec::<String>::new());
+    state
+        .connector_probes
+        .stub_next_refresh(CURSOR, Readiness::FoundNotSignedIn);
+    coppice_server::workers::health_worker::run_health_pass_once(&state).await;
+
+    let board_id = common::create_test_board(&app, &cookie, &csrf).await;
+    let ticket_id = common::create_test_ticket(&app, &board_id, &cookie, &csrf).await;
+    let (_git_dir, local_path) = common::create_temp_git_checkout();
+    let repo_id =
+        common::register_test_repo(&app, &local_path.display().to_string(), &cookie, &csrf).await;
+    common::set_ticket_repo(&app, &ticket_id, &repo_id, &cookie, &csrf).await;
+    common::assign_agent_to_ticket(&app, &ticket_id, agent_id, &cookie, &csrf).await;
+
+    let (status, body) = post_run_agent(&app, &ticket_id, &cookie, &csrf).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body.unwrap()["message"].as_str().unwrap(),
+        "Cursor is signed out. Its sign-in may have expired."
+    );
+}
+
+#[tokio::test]
+async fn run_agent_reprobes_signed_out_connector_before_refusing() {
+    use coppice_connectors::sign_in::Readiness;
+    use coppice_connectors::CURSOR;
+
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+
+    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state_config(|config| {
+        config.agent.connectors.cursor.enabled = None;
+    })
+    .await;
+    let create_res = app
+        .clone()
+        .oneshot(common::json_request(
+            "POST",
+            "/api/agents",
+            r#"{"name":"Cursor Bot","role":"Developer","systemPrompt":"You are a developer","connector":"mock"}"#,
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(create_res.status(), StatusCode::CREATED);
+    let agent: serde_json::Value = common::json_body(create_res).await;
+    let agent_id = agent["id"].as_str().unwrap();
+    let agent_uuid = Id::parse_str(agent_id).unwrap();
+    sqlx::query("UPDATE agents SET connector = 'cursor' WHERE id = $1")
+        .bind(agent_uuid)
+        .execute(state.db.as_ref().unwrap())
+        .await
+        .unwrap();
+
+    state
+        .connector_probes
+        .store_readiness(CURSOR, Readiness::FoundNotSignedIn);
+    state.connectors.finish_readiness_check(Vec::<String>::new());
+    assert!(!state.connectors.registry().has(CURSOR));
+    // Terminal re-login: the next Run Agent refresh sees Ready.
+    state
+        .connector_probes
+        .stub_next_refresh(CURSOR, Readiness::Ready);
+
+    let board_id = common::create_test_board(&app, &cookie, &csrf).await;
+    let ticket_id = common::create_test_ticket(&app, &board_id, &cookie, &csrf).await;
+    let (_git_dir, local_path) = common::create_temp_git_checkout();
+    let repo_id =
+        common::register_test_repo(&app, &local_path.display().to_string(), &cookie, &csrf).await;
+    common::set_ticket_repo(&app, &ticket_id, &repo_id, &cookie, &csrf).await;
+    common::assign_agent_to_ticket(&app, &ticket_id, agent_id, &cookie, &csrf).await;
+
+    let (status, _body) = post_run_agent(&app, &ticket_id, &cookie, &csrf).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert!(state.connectors.registry().has(CURSOR));
+}
+
+#[tokio::test]
 async fn run_agent_waits_for_the_startup_connector_check() {
     use coppice_server::services::agent_health::AgentHealthStatus;
     let _guard = common::DB_TEST_LOCK.lock().await;

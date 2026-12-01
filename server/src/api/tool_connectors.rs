@@ -36,6 +36,8 @@ fn sync_enabled(state: &AppState, id: &str) -> bool {
     state
         .connectors
         .sync_readiness(automatic_on_connector_ids(&state.connector_probes));
+    // sync_readiness bumps the registry generation; the health worker
+    // re-evaluates agents that use this connector.
     state.connectors.is_enabled(id).unwrap_or(false)
 }
 

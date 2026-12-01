@@ -57,6 +57,7 @@ export const connectorStatusSchema = z.object({
   }),
   authHint: z.string(),
   docsUrl: z.string(),
+  signInCommand: z.string().nullish(),
   lastRun: lastRunSchema.nullish(),
   lastCheck: checkSummarySchema.nullish(),
   probedAt: z.string().nullish(),

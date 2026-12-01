@@ -122,6 +122,8 @@ pub struct InstallInfo {
     pub probe_proves_auth: bool,
     /// Vendor install docs; empty for the built-in.
     pub docs_url: &'static str,
+    /// Copy-ready terminal command when this CLI can report FoundNotSignedIn.
+    pub sign_in_command: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -438,6 +440,7 @@ const CONNECTORS: &[ConnectorDescriptor] = &[
             probe_args: &[],
             probe_proves_auth: false,
             docs_url: "",
+            sign_in_command: None,
         },
         default_model_providers: &[],
         mcp_wiring: McpWiring::MockHttp,
@@ -465,6 +468,7 @@ const CONNECTORS: &[ConnectorDescriptor] = &[
             probe_args: &["models"],
             probe_proves_auth: true,
             docs_url: "https://cursor.com/docs/cli/installation",
+            sign_in_command: Some("cursor-agent login"),
         },
         default_model_providers: &["cursor"],
         mcp_wiring: McpWiring::CursorHome,
@@ -499,6 +503,7 @@ const CONNECTORS: &[ConnectorDescriptor] = &[
             probe_args: &["--version"],
             probe_proves_auth: false,
             docs_url: "https://docs.anthropic.com/en/docs/claude-code/setup",
+            sign_in_command: Some("claude login"),
         },
         default_model_providers: &["sonnet", "opus", "haiku", "fable"],
         mcp_wiring: McpWiring::ClaudeJson,
@@ -529,6 +534,7 @@ const CONNECTORS: &[ConnectorDescriptor] = &[
             probe_args: &["--version"],
             probe_proves_auth: false,
             docs_url: "https://developers.openai.com/codex/cli",
+            sign_in_command: Some("codex login --device-auth"),
         },
         default_model_providers: &["openai"],
         mcp_wiring: McpWiring::CodexFlags,
@@ -556,6 +562,7 @@ const CONNECTORS: &[ConnectorDescriptor] = &[
             probe_args: &["--version"],
             probe_proves_auth: false,
             docs_url: "https://kilo.ai/docs/cli",
+            sign_in_command: None,
         },
         default_model_providers: &[],
         mcp_wiring: McpWiring::KiloJson,
@@ -589,6 +596,7 @@ const CONNECTORS: &[ConnectorDescriptor] = &[
             probe_args: &["auth", "list"],
             probe_proves_auth: true,
             docs_url: "https://opencode.ai/docs/",
+            sign_in_command: Some("opencode auth login"),
         },
         default_model_providers: &[],
         mcp_wiring: McpWiring::OpenCodeJson,
@@ -626,6 +634,7 @@ const CONNECTORS: &[ConnectorDescriptor] = &[
             probe_args: &["--version"],
             probe_proves_auth: false,
             docs_url: "https://docs.github.com/en/copilot/how-tos/copilot-cli",
+            sign_in_command: None,
         },
         default_model_providers: &["copilot"],
         mcp_wiring: McpWiring::AcpSession,
@@ -653,6 +662,7 @@ const CONNECTORS: &[ConnectorDescriptor] = &[
             probe_args: &["--version"],
             probe_proves_auth: false,
             docs_url: "https://github.com/QwenLM/qwen-code",
+            sign_in_command: None,
         },
         default_model_providers: &["qwen"],
         mcp_wiring: McpWiring::AcpSession,
@@ -680,6 +690,7 @@ const CONNECTORS: &[ConnectorDescriptor] = &[
             probe_args: &["--version"],
             probe_proves_auth: false,
             docs_url: "https://moonshotai.github.io/kimi-code/",
+            sign_in_command: None,
         },
         default_model_providers: &["kimi"],
         mcp_wiring: McpWiring::AcpSession,
@@ -707,6 +718,7 @@ const CONNECTORS: &[ConnectorDescriptor] = &[
             probe_args: &["--version"],
             probe_proves_auth: false,
             docs_url: "https://x.ai/cli",
+            sign_in_command: Some("grok login"),
         },
         default_model_providers: &["grok"],
         mcp_wiring: McpWiring::AcpSession,
@@ -737,6 +749,28 @@ pub fn get(id: &str) -> Option<&'static ConnectorDescriptor> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn found_not_signed_in_connectors_have_copy_ready_sign_in_commands() {
+        assert_eq!(
+            get(CURSOR).unwrap().install.sign_in_command,
+            Some("cursor-agent login")
+        );
+        assert_eq!(
+            get(CLAUDE_CODE).unwrap().install.sign_in_command,
+            Some("claude login")
+        );
+        assert_eq!(
+            get(CODEX).unwrap().install.sign_in_command,
+            Some("codex login --device-auth")
+        );
+        assert_eq!(
+            get(OPENCODE).unwrap().install.sign_in_command,
+            Some("opencode auth login")
+        );
+        assert_eq!(get(GROK).unwrap().install.sign_in_command, Some("grok login"));
+        assert_eq!(get(KILO_CODE).unwrap().install.sign_in_command, None);
+    }
 
     #[test]
     fn version_floors_refuse_only_known_older_versions() {
