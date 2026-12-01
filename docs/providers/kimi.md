@@ -21,5 +21,5 @@ A tool from MCP servers you configured in the CLI yourself is not covered and ma
 ## Tests
 
 - `cargo test --features embedded-test-db -p coppice-server --lib providers::acp_cli` checks the flags for each policy.
-- `cargo test --features embedded-test-db -p coppice-server --test integration_acp` covers the shared ACP client with `fake-opencode acp`.
+- `cargo test --features embedded-test-db -p coppice-server --test it integration_acp::` covers the shared ACP client with `fake-opencode acp`.
 - `tests/real_acp_clis.rs` runs a read-only chat turn against the installed CLI; it is ignored in CI. `COPPICE_REAL_KIMI=<command>` takes a command for `kimi`, such as a wrapper that sets `KIMI_CODE_HOME` to a test provider.

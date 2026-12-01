@@ -103,10 +103,10 @@ test-smoke:
 	@$(WITH_TEST_LOCK) bash -c '\
 		if cargo nextest --version >/dev/null 2>&1; then \
 			CARGO_BUILD_JOBS=$(CARGO_BUILD_JOBS) cargo nextest run --features embedded-test-db --workspace --lib --profile $(NEXTEST_PROFILE) --build-jobs $(CARGO_BUILD_JOBS) && \
-			CARGO_BUILD_JOBS=$(CARGO_BUILD_JOBS) cargo nextest run --features embedded-test-db -p coppice-server --test health --test integration_comments --test integration_tickets --profile $(NEXTEST_PROFILE) --build-jobs $(CARGO_BUILD_JOBS); \
+			CARGO_BUILD_JOBS=$(CARGO_BUILD_JOBS) cargo nextest run --features embedded-test-db -p coppice-server --test it -E "test(/^(health|integration_comments|integration_tickets)::/)" --profile $(NEXTEST_PROFILE) --build-jobs $(CARGO_BUILD_JOBS); \
 		else \
 			$(CARGO_TEST) --workspace --lib -q -- --test-threads 1 && \
-			$(CARGO_TEST) -p coppice-server --test health --test integration_comments --test integration_tickets -q; \
+			$(CARGO_TEST) -p coppice-server --test it -q -- health:: integration_comments:: integration_tickets::; \
 		fi'
 
 # Drop session file so the next test run starts a fresh embedded Postgres (old process may linger).
@@ -245,7 +245,7 @@ screenshot-check:
 benchmark-m06-knowledge-retrieval:
 	$(MAKE) compose-up
 	COPPICE_RETRIEVAL_BENCHMARK_DATABASE_URL=postgres://coppice:coppice@127.0.0.1:$${COPPICE_PG_PORT:-5432}/coppice \
-		cargo test -p coppice-server --features embedded-test-db --test integration_knowledge knowledge_retrieval_capacity_p95_benchmark -- --ignored --nocapture --test-threads 1
+		cargo test -p coppice-server --features embedded-test-db --test it knowledge_retrieval_capacity_p95_benchmark -- --ignored --nocapture --test-threads 1
 
 website-install:
 	cd website && npm install

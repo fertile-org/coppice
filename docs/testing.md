@@ -180,15 +180,16 @@ On `ubuntu-22.04`: release server + web build, fetch the pinned Postgres bundle,
 
 ### Agent Chat multi-turn (provider resume)
 
-`server/tests/integration_chat.rs` includes `chat_second_turn_*` and `chat_resume_fallback_succeeds`. Optional env for mock provider: `MOCK_CHAT_EXPECT_SLIM=1`, `MOCK_CHAT_RESUME_FAIL=1`.
+`server/tests/it/integration_chat.rs` includes `chat_second_turn_*` and `chat_resume_fallback_succeeds`. Optional env for mock provider: `MOCK_CHAT_EXPECT_SLIM=1`, `MOCK_CHAT_RESUME_FAIL=1`.
 
 ```bash
-cargo test -p coppice-server --features embedded-test-db --test integration_chat chat_second
+cargo test -p coppice-server --features embedded-test-db --test it chat_second
 ```
 
 ### Integration test conventions
 
-- Shared helpers: `server/tests/common/mod.rs`
+- Shared helpers: `server/tests/it/common/mod.rs`
+- Single integration binary: `server/tests/it/` (`--test it`); module stems keep the old file names (`integration_tickets`, `health`, …). Manual connector binaries stay at `server/tests/real_*.rs`.
 - **No Docker Postgres required** for `cargo test` / `make test`. Tests start in-process PostgreSQL via `pg-embed` (real SQL, same migrations).
 - Escape hatch for debugging against compose: `COPPICE_TEST_USE_EXTERNAL_DB=1` + `DATABASE_URL=postgres://coppice:coppice@127.0.0.1:5433/coppice`. This path uses the caller's shared database, so run database tests serially.
 - One embedded PostgreSQL process is shared across test binaries. Migrations run once per fingerprinted template; each pool clones a fresh database from that template, so library tests are safe under Rust's parallel runner.
@@ -207,10 +208,19 @@ make test
 
 | Cause | Effect |
 |-------|--------|
-| **Many integration binaries** | Each links the full server; cold compile is ~2 min |
+| **Single `it` integration binary** | One link of the full server for all non-`real_*` integration/migration cases; warm single-module edits still relink `it` |
 | **Serial runner** | `cargo test -- --test-threads 1` runs the suite one by one (~6 min); nextest defaults to 8 threads (see [Memory caps](#memory-caps-16-gb-default)) |
 | **Password hashing** | Argon2 is unusably slow unoptimized and every integration test logs in, so the root `Cargo.toml` builds `argon2`/`blake2` at `opt-level = 3` in the dev profile |
 | **Git-heavy tests** (`integration_plugins`, `integration_repo_git`) | Create and clone real repos, ~1 s each |
+
+**Cold `cargo test -p coppice-server --features embedded-test-db --tests --no-run`** on `hung-nguyen-thinkpad` (Linux x86_64, 16 cores, 29 GiB RAM), measured 2026-11-24 (`make clean` then rebuild; process-tree RSS sampled every 250 ms):
+
+| | Wall | Peak RSS | `target/` | `target/debug/deps` |
+|--|------|----------|-----------|---------------------|
+| Before (64 separate integration binaries + `real_*`) | 279 s | 5.72 GiB | 16 G | 13 G |
+| After (single `it` + `real_*`) | 194 s | 6.09 GiB | 4.5 G | 2.4 G |
+
+Wall time and on-disk size dropped sharply; peak process-tree RSS during the cold link did not (the single `it` binary is a large link).
 
 **Typical wall times** (warm build, 16 cores, default 8 nextest threads): see [Suite baseline and cleanup rubric](#suite-baseline-and-cleanup-rubric) for a dated measurement. Historically ~2.5 min wall / ~2 min of test execution when green; serial fallback ~6 min.
 
@@ -229,7 +239,7 @@ The wall-clock cost is extra test execution (~71 s unbounded vs ~129 s capped, ~
 | Cap | Default | Where |
 |-----|---------|--------|
 | nextest `test-threads` | 8 | `.config/nextest.toml` profiles `default` and `ci` |
-| `threads-required` | 4 | Heavy integration binaries: `integration_plugins`, `integration_repo_git`, `integration_ticket_git`, `integration_knowledge`, `integration_knowledge_compaction`, `integration_workflow`, `integration_mcp`, `integration_desktop` |
+| `threads-required` | 4 | Heavy modules inside `it`: `test(/^integration_plugins::/)` (and the same stems for `integration_repo_git`, `integration_ticket_git`, `integration_knowledge`, `integration_knowledge_compaction`, `integration_workflow`, `integration_mcp`, `integration_desktop`) |
 | cargo build jobs | 4 | `make test` / `make test-smoke` / `make test-unit` via `CARGO_BUILD_JOBS` (CI passes `--build-jobs 4`); `.cargo/config.toml` also sets `build.jobs = 4` for unadorned `cargo` / `clippy` |
 | test debuginfo | `line-tables-only` | root `Cargo.toml` `[profile.test]` — cuts rustc/linker RSS; backtraces still have line numbers |
 
@@ -259,24 +269,24 @@ make test CARGO_BUILD_JOBS=2 NEXTEST_PROFILE=low-mem
 CARGO_BUILD_JOBS=2 cargo nextest run --features embedded-test-db --workspace --profile low-mem --build-jobs 2
 ```
 
-`low-mem` uses `test-threads = 2` and `threads-required = 2` for those same heavy binaries (one heavy test at a time). `NEXTEST_TEST_THREADS` also overrides the profile thread cap.
+`low-mem` uses `test-threads = 2` and `threads-required = 2` for those same heavy modules (one heavy test at a time). `NEXTEST_TEST_THREADS` also overrides the profile thread cap.
 
 Agents should not run the full suite while iterating — use targeted tests ([AGENTS.md](../AGENTS.md) rule 7):
 
 ```bash
 make test-unit              # parallel lib tests only (~seconds)
-make test-smoke             # lib + 3 integration smoke files (~10s warm with nextest)
-cargo test -p coppice-server --lib --features embedded-test-db result_contract   # one module
-cargo test -p coppice-server --test integration_tickets  # one integration file
+make test-smoke             # lib + health/comments/tickets via --test it (~10s warm with nextest)
+cargo test -p coppice-server --lib --features embedded-test-db result_contract   # one lib module
+cargo test -p coppice-server --test it integration_tickets::  # one integration module
 make web-test               # frontend unit tests
 ```
 
 When finished with a task (after tests pass), run `make clean` to reclaim disk. See [operations.md](operations.md#disk-usage--cleanup).
 
-Run one integration file:
+Run one integration module:
 
 ```bash
-cargo test -p coppice-server --test integration_tickets
+cargo test -p coppice-server --test it integration_tickets::
 ```
 
 ## Web tests
