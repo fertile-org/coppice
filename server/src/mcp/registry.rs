@@ -564,6 +564,11 @@ mod tests {
             "{}",
             search.def.description
         );
+        assert!(
+            search.def.description.contains("matchedIn"),
+            "{}",
+            search.def.description
+        );
         let knowledge = tools
             .iter()
             .find(|t| t.def.name == "knowledge_search")
@@ -605,6 +610,11 @@ mod tests {
             .find(|t| t.def.name == "ticket_search")
             .unwrap();
         assert!(human_search.def.description.contains("current board"));
+        assert!(
+            human_search.def.description.contains("matchedIn"),
+            "{}",
+            human_search.def.description
+        );
     }
 
     #[tokio::test]

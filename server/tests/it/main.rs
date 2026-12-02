@@ -54,6 +54,7 @@ mod integration_ticket_archive;
 mod integration_ticket_branch;
 mod integration_ticket_files;
 mod integration_ticket_git;
+mod integration_ticket_search;
 mod integration_tickets;
 mod integration_users;
 mod integration_workflow;

@@ -8,6 +8,7 @@ use crate::domain::ticket::{
     substatus_to_str, Ticket, TicketPriority,
 };
 use crate::domain::workflow::{PendingRecommendation, PendingSplitRecommendation};
+use crate::knowledge::fts::build_tsquery;
 use crate::services::human_review_service::{HumanReview, HumanReviewService};
 use crate::services::review_capacity::ReviewCapacityService;
 use crate::services::workflow_service::{PlanEntry, WorkflowService};
@@ -32,6 +33,47 @@ pub struct TicketFilters {
     pub status: Option<TicketStatus>,
     pub assignee_agent_id: Option<Id>,
     pub include_archived: bool,
+}
+
+/// Where a text search hit came from. Title beats description, which beats
+/// the best-ranked plan or comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TicketMatchSource {
+    Title,
+    Description,
+    Plan,
+    Comment,
+    RunSummary,
+}
+
+impl TicketMatchSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Title => "title",
+            Self::Description => "description",
+            Self::Plan => "plan",
+            Self::Comment => "comment",
+            Self::RunSummary => "run_summary",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "title" => Some(Self::Title),
+            "description" => Some(Self::Description),
+            "plan" => Some(Self::Plan),
+            "comment" => Some(Self::Comment),
+            "run_summary" => Some(Self::RunSummary),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct TicketSearchHit {
+    pub ticket: Ticket,
+    pub matched_in: Option<TicketMatchSource>,
+    pub snippet: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -169,42 +211,202 @@ impl<'a> TicketService<'a> {
             .await
     }
 
-    /// Case-insensitive title/description search over non-archived tickets, newest
-    /// activity first. `board_id: None` searches every board.
+    /// Newest activity first. No text query lists tickets and leaves `matched_in`
+    /// and `snippet` empty. A query matches title and description with `ILIKE`,
+    /// and every plan revision plus comment bodies (except `system_event`) with
+    /// full text. One row per ticket. Archived tickets are included only when
+    /// `include_archived` is set. Done tickets are included either way.
+    /// `board_id: None` searches every board.
     pub async fn search(
         &self,
         board_id: Option<Id>,
         query: Option<&str>,
         status: Option<TicketStatus>,
         limit: i64,
-    ) -> Result<Vec<Ticket>, TicketError> {
-        let pattern = query.map(str::trim).filter(|q| !q.is_empty()).map(|q| {
-            let escaped = q
-                .replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_");
-            format!("%{escaped}%")
-        });
+        include_archived: bool,
+    ) -> Result<Vec<TicketSearchHit>, TicketError> {
+        let Some(text) = query.map(str::trim).filter(|q| !q.is_empty()) else {
+            return self
+                .search_list(board_id, status, limit, include_archived)
+                .await;
+        };
+        self.search_text(board_id, text, status, limit, include_archived)
+            .await
+    }
+
+    async fn search_list(
+        &self,
+        board_id: Option<Id>,
+        status: Option<TicketStatus>,
+        limit: i64,
+        include_archived: bool,
+    ) -> Result<Vec<TicketSearchHit>, TicketError> {
         let sql = format!(
             r#"
-            SELECT {TICKET_COLUMNS_ALIASED}
+            SELECT
+                {TICKET_COLUMNS_ALIASED},
+                NULL::text AS matched_in,
+                NULL::text AS snippet
             FROM tickets t
-            WHERE t.archived_at IS NULL
-              AND ($1::varchar IS NULL OR t.board_id = $1)
-              AND ($2::text IS NULL OR t.title ILIKE $2 OR t.description ILIKE $2)
+            WHERE ($1::bool OR t.archived_at IS NULL)
+              AND ($2::varchar IS NULL OR t.board_id = $2)
               AND ($3::text IS NULL OR t.status = $3)
             ORDER BY t.updated_at DESC, t.id
             LIMIT $4
             "#,
         );
         let rows = sqlx::query(&sql)
+            .bind(include_archived)
             .bind(board_id)
-            .bind(pattern)
             .bind(status.map(status_to_str))
             .bind(limit)
             .fetch_all(self.pool)
             .await?;
-        Ok(rows.iter().map(row_to_ticket).collect())
+        rows.iter().map(search_hit_from_row).collect()
+    }
+
+    async fn search_text(
+        &self,
+        board_id: Option<Id>,
+        text: &str,
+        status: Option<TicketStatus>,
+        limit: i64,
+        include_archived: bool,
+    ) -> Result<Vec<TicketSearchHit>, TicketError> {
+        let pattern = ilike_pattern(text);
+        // None when the query is only wildcards or stopwords: ILIKE still runs.
+        let tsquery = build_tsquery("", text);
+        let sql = format!(
+            r#"
+            WITH query AS (
+                SELECT CASE
+                    WHEN $3::text IS NULL THEN NULL::tsquery
+                    ELSE to_tsquery('simple'::regconfig, coppice_unaccent($3))
+                         || to_tsquery('english'::regconfig, coppice_unaccent($3))
+                END AS q
+            ),
+            title_hits AS (
+                SELECT t.id AS ticket_id, 'title'::text AS matched_in,
+                       NULL::varchar AS source_id, 3 AS prec, 0::real AS rank
+                FROM tickets t
+                WHERE ($5::bool OR t.archived_at IS NULL)
+                  AND ($1::varchar IS NULL OR t.board_id = $1)
+                  AND ($4::text IS NULL OR t.status = $4)
+                  AND t.title ILIKE $2
+            ),
+            description_hits AS (
+                SELECT t.id AS ticket_id, 'description'::text AS matched_in,
+                       NULL::varchar AS source_id, 2 AS prec, 0::real AS rank
+                FROM tickets t
+                WHERE ($5::bool OR t.archived_at IS NULL)
+                  AND ($1::varchar IS NULL OR t.board_id = $1)
+                  AND ($4::text IS NULL OR t.status = $4)
+                  AND t.description ILIKE $2
+            ),
+            plan_hits AS (
+                SELECT DISTINCT ON (plan.ticket_id)
+                    plan.ticket_id AS ticket_id,
+                    'plan'::text AS matched_in,
+                    plan.id AS source_id,
+                    1 AS prec,
+                    ts_rank_cd(plan.search_vector, query.q) AS rank
+                FROM ticket_plans plan
+                JOIN tickets t ON t.id = plan.ticket_id
+                CROSS JOIN query
+                WHERE query.q IS NOT NULL
+                  AND plan.search_vector @@ query.q
+                  AND ($5::bool OR t.archived_at IS NULL)
+                  AND ($1::varchar IS NULL OR t.board_id = $1)
+                  AND ($4::text IS NULL OR t.status = $4)
+                ORDER BY plan.ticket_id, rank DESC, plan.revision DESC, plan.id
+            ),
+            comment_hits AS (
+                SELECT DISTINCT ON (c.ticket_id)
+                    c.ticket_id AS ticket_id,
+                    CASE
+                        WHEN c.intent IN ('implementation_done', 'blocked') THEN 'run_summary'
+                        ELSE 'comment'
+                    END AS matched_in,
+                    c.id AS source_id,
+                    1 AS prec,
+                    ts_rank_cd(c.search_vector, query.q) AS rank
+                FROM ticket_comments c
+                JOIN tickets t ON t.id = c.ticket_id
+                CROSS JOIN query
+                WHERE query.q IS NOT NULL
+                  AND c.intent <> 'system_event'
+                  AND c.search_vector @@ query.q
+                  AND ($5::bool OR t.archived_at IS NULL)
+                  AND ($1::varchar IS NULL OR t.board_id = $1)
+                  AND ($4::text IS NULL OR t.status = $4)
+                ORDER BY c.ticket_id, rank DESC, c.created_at DESC, c.id
+            ),
+            best AS (
+                SELECT DISTINCT ON (ticket_id) ticket_id, matched_in, source_id
+                FROM (
+                    SELECT ticket_id, matched_in, source_id, prec, rank FROM title_hits
+                    UNION ALL
+                    SELECT ticket_id, matched_in, source_id, prec, rank FROM description_hits
+                    UNION ALL
+                    SELECT ticket_id, matched_in, source_id, prec, rank FROM plan_hits
+                    UNION ALL
+                    SELECT ticket_id, matched_in, source_id, prec, rank FROM comment_hits
+                ) hits
+                ORDER BY ticket_id, prec DESC, rank DESC, matched_in
+            ),
+            -- Headlines run only for the rows that survive the limit.
+            limited AS MATERIALIZED (
+                SELECT
+                    {TICKET_COLUMNS_ALIASED},
+                    best.matched_in,
+                    best.source_id
+                FROM best
+                JOIN tickets t ON t.id = best.ticket_id
+                ORDER BY t.updated_at DESC, t.id
+                LIMIT $6
+            )
+            SELECT l.*,
+                CASE
+                    WHEN l.matched_in = 'title' THEN l.title
+                    WHEN l.matched_in = 'description' THEN l.description
+                    WHEN l.matched_in = 'plan' THEN (
+                        SELECT ts_headline(
+                            'simple'::regconfig,
+                            plan.body,
+                            query.q,
+                            'MaxFragments=1, MaxWords=24, MinWords=1'
+                        )
+                        FROM ticket_plans plan
+                        CROSS JOIN query
+                        WHERE plan.id = l.source_id AND query.q IS NOT NULL
+                    )
+                    WHEN l.source_id IS NOT NULL THEN (
+                        SELECT ts_headline(
+                            'simple'::regconfig,
+                            comment.body,
+                            query.q,
+                            'MaxFragments=1, MaxWords=24, MinWords=1'
+                        )
+                        FROM ticket_comments comment
+                        CROSS JOIN query
+                        WHERE comment.id = l.source_id AND query.q IS NOT NULL
+                    )
+                    ELSE NULL
+                END AS snippet
+            FROM limited l
+            ORDER BY l.updated_at DESC, l.id
+            "#,
+        );
+        let rows = sqlx::query(&sql)
+            .bind(board_id)
+            .bind(pattern)
+            .bind(tsquery)
+            .bind(status.map(status_to_str))
+            .bind(include_archived)
+            .bind(limit)
+            .fetch_all(self.pool)
+            .await?;
+        rows.iter().map(search_hit_from_row).collect()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1134,10 +1336,7 @@ impl<'a> TicketService<'a> {
         })
     }
 
-    async fn active_ticket_ids_for_board(
-        &self,
-        board_id: Id,
-    ) -> Result<HashSet<Id>, TicketError> {
+    async fn active_ticket_ids_for_board(&self, board_id: Id) -> Result<HashSet<Id>, TicketError> {
         let rows = sqlx::query_scalar::<_, Id>(
             r#"
             SELECT DISTINCT ar.ticket_id
@@ -1281,7 +1480,9 @@ impl<'a> TicketService<'a> {
                         .and_then(|answers| serde_json::from_value(answers).ok())
                         .unwrap_or_default(),
                     waiting: row.get("plan_questions_waiting"),
-                    round: row.get::<Option<i16>, _>("plan_questions_round").unwrap_or(1),
+                    round: row
+                        .get::<Option<i16>, _>("plan_questions_round")
+                        .unwrap_or(1),
                 })
             } else {
                 None
@@ -1378,6 +1579,29 @@ async fn ticket_has_worktree_bearing_run(
 
 fn priority_for_create(priority: Option<TicketPriority>) -> TicketPriority {
     priority.unwrap_or(TicketPriority::Medium)
+}
+
+fn ilike_pattern(query: &str) -> String {
+    let escaped = query
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    format!("%{escaped}%")
+}
+
+fn search_hit_from_row(row: &sqlx::postgres::PgRow) -> Result<TicketSearchHit, TicketError> {
+    let matched_in = match row.get::<Option<String>, _>("matched_in") {
+        None => None,
+        Some(value) => Some(
+            TicketMatchSource::parse(&value)
+                .ok_or_else(|| TicketError::Validation(format!("unknown match source {value}")))?,
+        ),
+    };
+    Ok(TicketSearchHit {
+        ticket: row_to_ticket(row),
+        matched_in,
+        snippet: row.get("snippet"),
+    })
 }
 
 fn row_to_ticket(row: &sqlx::postgres::PgRow) -> Ticket {

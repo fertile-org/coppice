@@ -13,7 +13,9 @@ use crate::services::design_service::DesignService;
 use crate::services::repo_service::{RepoError, RepoService};
 use crate::services::result_contract::ACCEPTANCE_CRITERIA_HEADER;
 use crate::services::run_service::{AgentRunWithConnector, RunService};
-use crate::services::ticket_service::{TicketError, TicketService, TicketWithDisplay};
+use crate::services::ticket_service::{
+    TicketError, TicketMatchSource, TicketSearchHit, TicketService, TicketWithDisplay,
+};
 use crate::services::ticket_thread;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -300,9 +302,20 @@ pub async fn call_ticket_runs(ctx: &ToolCtx<'_>, args: Value) -> Result<Value, T
     Ok(json!({ "runs": build_runs_json(&runs, &agent_names(&agents), limit) }))
 }
 
+fn include_archived_arg(args: &Value) -> Result<bool, ToolError> {
+    match args.get("includeArchived").filter(|v| !v.is_null()) {
+        None => Ok(false),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(_) => Err(ToolError::InvalidArgs(
+            "includeArchived must be a boolean".into(),
+        )),
+    }
+}
+
 pub async fn call_ticket_search(ctx: &ToolCtx<'_>, args: Value) -> Result<Value, ToolError> {
     let limit = limit_arg(&args, SEARCH_DEFAULT_LIMIT, SEARCH_MAX_LIMIT)?;
     let query = args.get("query").and_then(Value::as_str);
+    let include_archived = include_archived_arg(&args)?;
     let status: Option<TicketStatus> =
         match args.get("status").filter(|v| !v.is_null()) {
             None => None,
@@ -318,7 +331,7 @@ pub async fn call_ticket_search(ctx: &ToolCtx<'_>, args: Value) -> Result<Value,
     // The session board picks the focus repo. Conversation search ignores it.
     let search_board = if workspace { None } else { ctx.scope.board_id };
     let tickets = TicketService::new(ctx.pool)
-        .search(search_board, query, status, limit as i64)
+        .search(search_board, query, status, limit as i64, include_archived)
         .await
         .map_err(|e| ToolError::Internal(e.into()))?;
     let agents = list_agents(ctx).await?;
@@ -329,20 +342,30 @@ pub async fn call_ticket_search(ctx: &ToolCtx<'_>, args: Value) -> Result<Value,
     };
     let items: Vec<Value> = tickets
         .iter()
-        .map(|t| {
-            let mut item = json!({
-                "id": t.id,
-                "title": t.title,
-                "status": status_to_str(t.status),
-                "assignee": assignee_key(&agents, t.assignee_agent_id),
-            });
-            if workspace {
-                item["boardName"] = json!(names.get(&t.board_id));
-            }
-            item
-        })
+        .map(|hit| search_item(hit, &agents, workspace, &names))
         .collect();
     Ok(json!({ "tickets": items }))
+}
+
+fn search_item(
+    hit: &TicketSearchHit,
+    agents: &[crate::domain::agent::Agent],
+    workspace: bool,
+    names: &HashMap<Id, String>,
+) -> Value {
+    let ticket = &hit.ticket;
+    let mut item = json!({
+        "id": ticket.id,
+        "title": ticket.title,
+        "status": status_to_str(ticket.status),
+        "assignee": assignee_key(agents, ticket.assignee_agent_id),
+        "matchedIn": hit.matched_in.map(TicketMatchSource::as_str),
+        "snippet": hit.snippet,
+    });
+    if workspace {
+        item["boardName"] = json!(names.get(&ticket.board_id));
+    }
+    item
 }
 
 async fn board_names(ctx: &ToolCtx<'_>) -> Result<HashMap<Id, String>, ToolError> {

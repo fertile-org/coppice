@@ -100,11 +100,12 @@ impl CoreTool {
                 true,
             ),
             Self::TicketSearch => (
-                "Search tickets on the current board by text and optional status.",
+                "Search tickets on the current board by text and optional status. Matches titles, descriptions, plans, comments, and run summaries. Each result includes matchedIn and a snippet.",
                 object(
                     json!({
                         "query": { "type": "string" },
                         "status": { "type": "string" },
+                        "includeArchived": { "type": "boolean", "description": "Include archived tickets. Off by default. Done tickets are included either way." },
                         "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default 20." },
                     }),
                     &[],
@@ -208,7 +209,7 @@ impl CoreTool {
         if scope.workspace_chat() {
             match self {
                 Self::TicketSearch => {
-                    def.description = "Search tickets on every board by text and optional status. Each result includes the board name.".into();
+                    def.description = "Search tickets on every board by text and optional status. Matches titles, descriptions, plans, comments, and run summaries. Each result includes the board name, matchedIn, and a snippet.".into();
                 }
                 Self::KnowledgeSearch => {
                     def.description = "Search approved knowledge on every board. Each row includes the board name; read the ones you need in full with knowledge_get.".into();
