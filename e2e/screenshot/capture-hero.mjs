@@ -21,7 +21,9 @@
  *   static/screenshots/01-… through 08-…
  *
  * The board seed is about a dozen tickets. The story ticket is focused on
- * the board. The plan frame centers the Proposed plan section.
+ * the board. The plan frame keeps the ticket header in view and scrolls the
+ * detail body so Proposed plan sits under the tabs, with the approach and
+ * the steps on screen.
  * Set COPPICE_SCREENSHOT_LOCAL=1 to run against a desktop-mode server on
  * this machine (psql on 127.0.0.1:5433, files under /data) instead of Compose.
  *
@@ -913,8 +915,12 @@ function markerRuns(sample) {
     current = hit ? { name: hit.name, start: index / fps, end: (index + 1) / fps } : null;
   });
   if (current) runs.push(current);
+  // A single sample at the frame center can match a marker color for one
+  // frame while a scene is on screen. Real veils last well over a fifth of
+  // a second, so drop the blip and let the scene on either side join up.
+  const solid = runs.filter((run) => run.end - run.start >= 0.16);
   const merged = [];
-  for (const run of runs) {
+  for (const run of solid) {
     const prev = merged.at(-1);
     if (prev && prev.name === run.name && run.start - prev.end < 0.5) {
       prev.end = Math.max(prev.end, run.end);
@@ -2017,24 +2023,76 @@ async function record(scene) {
       await page.locator('[aria-label="Proposed plan"]').getByRole('button', { name: 'Open', exact: true }).first().waitFor();
       const proposed = page.getByRole('heading', { name: 'Proposed plan' });
       await proposed.waitFor({ timeout: 15_000 });
-      await page.evaluate((title) => {
-        const heading = [...document.querySelectorAll('h1, h2, h3')].find(
-          (node) => node.textContent.trim() === title,
+      // Scroll the Detail column, not the page, so the sheet header stays put
+      // and Proposed plan sits just under the tabs.
+      await page.evaluate(() => {
+        const heading = [...document.querySelectorAll('h3')].find(
+          (node) => node.textContent.trim() === 'Proposed plan',
         );
         if (!heading) return;
-        const top = heading.getBoundingClientRect().top;
-        const delta = top - 88;
-        let node = heading.parentElement;
-        while (node) {
-          const style = getComputedStyle(node);
-          if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 4) {
-            node.scrollTop += delta;
-            return;
+        const tabs = document.querySelector('[aria-label="Ticket sections"]');
+        const anchor = (tabs?.getBoundingClientRect().bottom ?? 160) + 8;
+        for (let pass = 0; pass < 4; pass += 1) {
+          const delta = heading.getBoundingClientRect().top - anchor;
+          if (Math.abs(delta) < 2) return;
+          let node = heading.parentElement;
+          let moved = false;
+          while (node) {
+            const style = getComputedStyle(node);
+            const canScroll =
+              /(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 4;
+            if (canScroll) {
+              const before = node.scrollTop;
+              node.scrollTop += delta;
+              if (Math.abs(node.scrollTop - before) > 1) {
+                moved = true;
+                break;
+              }
+            }
+            node = node.parentElement;
           }
-          node = node.parentElement;
+          if (!moved) return;
         }
-        window.scrollBy(0, delta);
-      }, TICKET_TITLE);
+      });
+      const steps = page.getByText('Add a settings test').first();
+      await steps.waitFor();
+      const framed = await page.evaluate(() => {
+        const heading = [...document.querySelectorAll('h3')].find(
+          (node) => node.textContent.trim() === 'Proposed plan',
+        );
+        const tabs = document.querySelector('[aria-label="Ticket sections"]');
+        const step = [...document.querySelectorAll('li')]
+          .filter((node) => (node.textContent || '').includes('Add a settings test'))
+          .sort((a, b) => a.textContent.length - b.textContent.length)[0];
+        const header = document.querySelector('[aria-label="Ticket detail"] header');
+        return {
+          headingTop: heading ? Math.round(heading.getBoundingClientRect().top) : null,
+          tabsBottom: tabs ? Math.round(tabs.getBoundingClientRect().bottom) : null,
+          stepBottom: step ? Math.round(step.getBoundingClientRect().bottom) : null,
+          headerTop: header ? Math.round(header.getBoundingClientRect().top) : null,
+          headerBottom: header ? Math.round(header.getBoundingClientRect().bottom) : null,
+        };
+      });
+      if (
+        framed.headerTop == null ||
+        framed.headerTop < 0 ||
+        framed.headerBottom == null ||
+        framed.headerBottom > 220
+      ) {
+        fail(`plan header is out of frame: ${JSON.stringify(framed)}`);
+      }
+      if (
+        framed.headingTop == null ||
+        framed.tabsBottom == null ||
+        framed.headingTop < framed.tabsBottom ||
+        framed.headingTop > framed.tabsBottom + 36
+      ) {
+        fail(`Proposed plan is not under the tabs: ${JSON.stringify(framed)}`);
+      }
+      // The homepage crop keeps the top 800px. Steps have to land inside it.
+      if (framed.stepBottom == null || framed.stepBottom > 780) {
+        fail(`plan steps are below the crop: ${JSON.stringify(framed)}`);
+      }
       await preparePage(page);
     });
     await assertClean(page, 'scene plan');
