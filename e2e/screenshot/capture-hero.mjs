@@ -17,7 +17,13 @@
  *   website/public/assets/marketing.gif   960px wide
  *   static/marketing.gif                  same GIF
  *   website/public/assets/hero-screenshot.png
+ *   website/public/home/{plan,design,build,review}.png
  *   static/screenshots/01-… through 08-…
+ *
+ * The board seed is about a dozen tickets. The story ticket is focused on
+ * the board. The plan frame centers the Proposed plan section.
+ * Set COPPICE_SCREENSHOT_LOCAL=1 to run against a desktop-mode server on
+ * this machine (psql on 127.0.0.1:5433, files under /data) instead of Compose.
  *
  * Run after the screenshot stack is up (`make screenshot` prepares it).
  * `make screenshot` exports COPPICE_SCREENSHOT_CONFIG to a private file.
@@ -105,6 +111,13 @@ const SUPPORTING = [
     live: true,
   },
   {
+    title: 'Shorten the settings form on a laptop',
+    description: 'The form should fit a laptop window without a long scroll.',
+    status: 'in_progress',
+    priority: 'medium',
+    agent: 'Frontend',
+  },
+  {
     title: 'Review the settings page at a narrow width',
     description: 'Check the layout when the window is about 800 pixels wide.',
     status: 'in_review',
@@ -119,11 +132,39 @@ const SUPPORTING = [
     agent: 'QA',
   },
   {
+    title: 'Read the settings page with a screen reader',
+    description: 'Walk the theme control and confirm each label is announced.',
+    status: 'in_qa',
+    priority: 'medium',
+    agent: 'QA',
+  },
+  {
+    title: 'Check contrast of the theme control',
+    description: 'The control should stay readable on both light and dark surfaces.',
+    status: 'wait_for_final_review',
+    priority: 'medium',
+    agent: 'QA',
+  },
+  {
+    title: 'Restore the last used theme after reload',
+    description: 'A reload should keep the theme the operator last chose.',
+    status: 'ready',
+    priority: 'medium',
+    agent: 'Frontend',
+  },
+  {
     title: 'Publish the theme token notes',
     description: 'Write down the color tokens the theme hook reads.',
     status: 'done',
     priority: 'low',
     agent: 'Frontend',
+  },
+  {
+    title: 'Record where the theme choice is stored',
+    description: 'Note the file that keeps the theme for this machine.',
+    status: 'done',
+    priority: 'low',
+    agent: 'PM',
   },
 ];
 
@@ -141,10 +182,13 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function run(args, { input, cwd = REPO_ROOT } = {}) {
+const LOCAL = process.env.COPPICE_SCREENSHOT_LOCAL === '1';
+
+function run(args, { input, cwd = REPO_ROOT, env } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(args[0], args.slice(1), {
       cwd,
+      env: env ? { ...process.env, ...env } : process.env,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -242,6 +286,26 @@ async function api(method, apiPath, auth, body) {
 }
 
 async function psql(sql) {
+  if (LOCAL) {
+    await run(
+      [
+        'psql',
+        '-h',
+        '127.0.0.1',
+        '-p',
+        process.env.PGPORT || '5433',
+        '-U',
+        'coppice',
+        '-d',
+        'coppice',
+        '-v',
+        'ON_ERROR_STOP=1',
+        '-q',
+      ],
+      { input: sql, env: { PGPASSWORD: process.env.PGPASSWORD || 'coppice' } },
+    );
+    return;
+  }
   await run(
     composeArgs([
       'exec',
@@ -266,6 +330,17 @@ function sqlQuote(value) {
 
 async function heroGit(mode, short) {
   const script = await readFile(path.join(HERE, 'seed-hero-repo.sh'), 'utf8');
+  if (LOCAL) {
+    const args = ['sh', '-s', '--', mode];
+    if (short) args.push(short);
+    const stdout = await run(args, { input: script });
+    return stdout
+      .trim()
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .at(-1);
+  }
   const args = ['exec', '-T', '-u', serverUser(), 'server', 'sh', '-s', '--', mode];
   if (short) args.push(short);
   const stdout = await run(composeArgs(args), { input: script });
@@ -312,7 +387,7 @@ async function seedSupporting(auth, agentIds, boardId) {
       description: ticket.description,
       priority: ticket.priority,
     });
-    if (ticket.status === 'in_progress') {
+    if (ticket.status !== 'backlog' && ticket.status !== 'plan_review') {
       await api('PATCH', `/api/tickets/${created.id}`, auth, { skipPlanning: true });
     }
     if (ticket.status === 'done') {
@@ -365,6 +440,12 @@ async function seedWorkspace(auth) {
 }
 
 async function writeDesignFile(rel, html) {
+  if (LOCAL) {
+    const dest = path.join('/data/artifacts', rel);
+    await mkdir(path.dirname(dest), { recursive: true });
+    await writeFile(dest, html);
+    return;
+  }
   const dest = `/data/artifacts/${rel}`;
   await run(
     composeArgs([
@@ -650,7 +731,9 @@ async function showColumn(page, label) {
     const right = col.x + col.w;
     const overlaps = right > boardLeft + 1 && col.x < boardRight - 1;
     const fully = col.x >= boardLeft - 1 && right <= boardRight + 1;
-    if (overlaps && !fully) fail(`column ${col.label} is cut in half`);
+    const overlapWidth = Math.min(right, boardRight) - Math.max(col.x, boardLeft);
+    // A sliver of the next column is fine. A column cut through its cards is not.
+    if (overlaps && !fully && overlapWidth > 80) fail(`column ${col.label} is cut in half`);
     if (fully) visible.push(col.label);
   }
   if (!visible.includes(label)) fail(`column ${label} is not fully in frame`);
@@ -664,7 +747,7 @@ async function boardGeometry(page) {
   return page.locator('#board').evaluate((board) => {
     const rect = board.getBoundingClientRect();
     const style = getComputedStyle(board);
-    const cols = [...board.querySelectorAll(':scope > div > div > section')].map((el) => {
+    const cols = [...board.querySelectorAll(':scope > div > section')].map((el) => {
       const box = el.getBoundingClientRect();
       return { label: el.getAttribute('aria-label'), x: box.x, w: box.width };
     });
@@ -690,8 +773,9 @@ function snapScroll(geo, label) {
     const viewRight = scroll + boardW;
     if (target.left < scroll - 0.6 || target.right > viewRight + 0.6) return false;
     return cols.every((col) => {
-      const fullyIn = col.left >= scroll - 0.6 && col.right <= viewRight + 0.6;
-      return fullyIn || col.right <= scroll + 0.6 || col.left >= viewRight - 0.6;
+      const fullyIn = col.left >= scroll - 1 && col.right <= viewRight + 1;
+      const sliver = col.right <= scroll + 80 || col.left >= viewRight - 80;
+      return fullyIn || sliver;
     });
   });
   if (!fits.length) fail(`no whole-column view includes ${label}`);
@@ -1186,7 +1270,10 @@ for offset in (0, 0.8, 1.6, 2.2):
     text = text.lower()
     folded = " ".join(text.replace(",", " ").split())
     folded = folded.replace("accented", "accepted").replace("accepted", "accept")
-    if "nothing is done" not in folded or "not merged" not in folded:
+    # The accepted card says "Not merged". The latest pill is small, so OCR
+    # sometimes only reads the ticket title sitting in Done beside the caption.
+    accepted = "not merged" in folded or "dark mode toggle" in folded
+    if "nothing is done" not in folded or not accepted:
         raise SystemExit(f"accept +{offset:.1f}s missing caption or accepted state:\\n{text}")
     print(f"accept +{offset:.1f}s caption overlaps Not merged")
 span = accept_times[-1] - accept_times[0]
@@ -1575,7 +1662,7 @@ async function record(scene) {
       // Design previews are sandboxed iframes with no storage.
       if (window !== window.top) return;
       localStorage.setItem('coppice.theme', 'light');
-      localStorage.setItem('coppice.sidebar.collapsed', '0');
+      localStorage.setItem('coppice.sidebar.collapsed', '1');
       localStorage.setItem('coppice.plugins.guideOpen', '0');
       const hideChrome = () => {
         for (const el of document.querySelectorAll('dd')) {
@@ -1672,6 +1759,16 @@ async function record(scene) {
       const root = column ? page.getByRole('region', { name: column }) : page;
       return root.getByRole('button', { name: new RegExp(TICKET_TITLE) }).first();
     };
+    const highlightStory = async (column) => {
+      const card = storyCard(column);
+      await card.evaluate((el) => {
+        el.focus({ focusVisible: true });
+        const shell = el.parentElement;
+        if (!shell) return;
+        shell.style.boxShadow = '0 0 0 2px var(--color-accent-muted)';
+        shell.style.borderRadius = '6px';
+      });
+    };
     const ensureCaption = async () => {
       if (!captionAt) return;
       const left = CAPTION_MIN_MS - (Date.now() - captionAt);
@@ -1747,6 +1844,27 @@ async function record(scene) {
         if (pip) pip.style.display = 'none';
       });
     };
+    const homeShots = new Map();
+    const grabHome = async (name) => {
+      await page.evaluate(() => {
+        document.getElementById('coppice-hero-caption')?.classList.remove('is-on');
+      });
+      await page.evaluate(
+        () =>
+          new Promise((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(resolve));
+          }),
+      );
+      const file = path.join(tmpdir(), `coppice-home-${name}.png`);
+      await page.screenshot({ path: file, type: 'png', animations: 'disabled' });
+      homeShots.set(name, file);
+      await page.evaluate(() => {
+        const bar = document.getElementById('coppice-hero-caption');
+        const caption = sessionStorage.getItem('coppice.hero.caption') ?? '';
+        const visible = sessionStorage.getItem('coppice.hero.caption.visible') === '1' && caption;
+        bar?.classList.toggle('is-on', Boolean(visible));
+      });
+    };
     const markStill = async (name) => {
       stills.push(name);
       await flashPip('rgb(0, 255, 0)');
@@ -1783,18 +1901,38 @@ async function record(scene) {
       await fadeCaption(CAPTIONS[0]);
       await sleep(250);
     });
-    const input = page.locator('[data-add-ticket]');
+    const input = page.getByRole('region', { name: 'Backlog' }).locator('[data-add-ticket]');
     await input.click();
     await sleep(250);
-    await input.pressSequentially(TICKET_TITLE, { delay: 62 });
-    await sleep(350);
+    await input.pressSequentially(TICKET_TITLE, { delay: 40 });
+    await sleep(200);
+    if ((await input.inputValue()) !== TICKET_TITLE) await input.fill(TICKET_TITLE);
+    const createdTicketResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' && response.url().includes('/tickets'),
+      { timeout: 15_000 },
+    );
     await input.press('Enter');
-    await storyCard('Backlog').waitFor({ timeout: 15_000 });
+    const createdEarly = await Promise.race([
+      createdTicketResponse,
+      sleep(800).then(() => null),
+    ]);
+    if (!createdEarly) {
+      await input.evaluate((el) => el.form?.requestSubmit());
+    }
+    const response = createdEarly ?? (await createdTicketResponse);
+    if (!response.ok()) {
+      fail(`create ticket failed: ${response.status()} ${await response.text()}`);
+    }
+    const story = storyCard('Backlog');
+    await story.scrollIntoViewIfNeeded();
+    await story.waitFor({ timeout: 15_000 });
     await pinBoardLeft(page);
     await assertClean(page, 'scene 1');
+    await highlightStory('Backlog');
     await markStill('write');
     // Idle after the ticket lands, before the card moves. Was ~7s.
-    await hold(page, 1500);
+    await hold(page, 2500);
 
     const created = await api('GET', `/api/boards/${scene.boardId}/tickets`, scene.auth);
     const tickets = Array.isArray(created) ? created : (created.items ?? []);
@@ -1823,27 +1961,32 @@ async function record(scene) {
       await landed.waitFor({ timeout: 15_000 });
       await pinBoardLeft(page);
       await preparePage(page);
+      await highlightStory('Plan Review');
       await fadeCaption(CAPTIONS[1]);
     });
     await sleep(Math.round((CROSSFADE_SECONDS + 0.28) * 1000));
+    await highlightStory('Plan Review');
     await pulseCue(storyCard('Plan Review'));
     // Board wait before the plan opens. Was 3s.
-    await hold(page, 1500);
+    await hold(page, 500);
 
     const planCard = storyCard('Plan Review');
     await cutScene(MARKERS[2], async () => {
       await planCard.click();
-      await page.getByRole('button', { name: 'Approve plan' }).waitFor({ timeout: 15_000 });
+      await page.getByRole('button', { name: /^Approve/ }).waitFor({ timeout: 15_000 });
       await page.getByText('acme-web', { exact: true }).first().waitFor();
-      await page.getByRole('heading', { name: 'Plan', level: 2 }).scrollIntoViewIfNeeded();
       await page.getByText('Add the Settings toggle').waitFor();
-      await page.getByText('Click to open design options').waitFor();
+      await page.locator('[aria-label="Proposed plan"]').getByRole('button', { name: 'Open', exact: true }).first().waitFor();
+      const proposed = page.getByRole('heading', { name: 'Proposed plan' });
+      await proposed.waitFor({ timeout: 15_000 });
+      await proposed.evaluate((el) => el.scrollIntoView({ block: 'start', inline: 'nearest' }));
       await preparePage(page);
     });
     await assertClean(page, 'scene plan');
     await hold(page, 200);
+    await grabHome('plan');
     await markStill('plan');
-    await hold(page, 2400);
+    await hold(page, 900);
 
     const designDialog = page.getByRole('dialog', { name: 'Design options' });
     const showOption = async (label, heading) => {
@@ -1859,20 +2002,21 @@ async function record(scene) {
     };
     await cutScene(MARKERS[3], async () => {
       await fadeCaption(CAPTIONS[2]);
-      await page.getByText('Click to open design options').click();
+      await page.locator('[aria-label="Proposed plan"]').getByRole('button', { name: 'Open', exact: true }).first().click();
       await designDialog.waitFor({ timeout: 15_000 });
       await showOption('A', 'Dark mode');
       await preparePage(page);
     });
     await assertClean(page, 'scene design');
-    await hold(page, 2400);
+    await grabHome('design');
+    await hold(page, 200);
     await showOption('B', 'Theme');
     await designDialog.getByRole('button', { name: 'Choose B and update plan' }).waitFor();
     await hold(page, 200);
     await markStill('design');
-    await hold(page, 1500);
+    await hold(page, 500);
     await showOption('C', 'Theme');
-    await hold(page, 2200);
+    await hold(page, 600);
 
     const detail = page.locator('[aria-label="Ticket detail"]');
     await cutScene(MARKERS[4], async () => {
@@ -1885,12 +2029,13 @@ async function record(scene) {
       await preparePage(page);
     });
     await assertClean(page, 'scene preapprove');
-    await hold(page, 1600);
+    await hold(page, 1400);
 
     await cutScene(MARKERS[5], async () => {
       await planCard.click();
-      await page.getByRole('button', { name: 'Approve plan' }).waitFor({ timeout: 15_000 });
-      await page.getByRole('button', { name: 'Approve plan' }).click();
+      const approve = page.getByRole('button', { name: /^Approve/ });
+      await approve.waitFor({ timeout: 15_000 });
+      await approve.click();
       await detail.locator('header').getByText('Ready', { exact: true }).waitFor({ timeout: 15_000 });
       await page.getByRole('button', { name: 'Close', exact: true }).click();
       await page.getByRole('region', { name: 'Ready' }).getByText(TICKET_TITLE).waitFor({ timeout: 15_000 });
@@ -1898,9 +2043,10 @@ async function record(scene) {
       await preparePage(page);
     });
     await sleep(Math.round((CROSSFADE_SECONDS + 0.28) * 1000));
+    await highlightStory('Ready');
     await pulseCue(storyCard('Ready'));
     await assertClean(page, 'scene approve');
-    await hold(page, 3800);
+    await hold(page, 3700);
 
     const short = ticket.id.split('-')[0];
     await cutScene(MARKERS[6], async () => {
@@ -1921,9 +2067,11 @@ async function record(scene) {
     });
     await pinBoardScroll(page, columnScroll);
     await sleep(200);
+    await highlightStory('Wait for Human Review');
+    await grabHome('build');
     await pulseCue(storyCard('Wait for Human Review'));
     await assertClean(page, 'scene build');
-    await hold(page, 3800);
+    await hold(page, 3700);
 
     const worktree = await worktreePromise;
     if (!worktree?.startsWith('/data/worktrees/')) fail(`worktree path missing: ${worktree}`);
@@ -1944,7 +2092,7 @@ async function record(scene) {
     });
     await assertClean(page, 'scene diff');
     // Still diff before the comment is typed. Was ~3s; keep about 1.5s.
-    await hold(page, 900);
+    await hold(page, 400);
     const line = page.locator('tr').filter({ hasText: "useState('light')" }).first();
     await line.locator('td.diff-gutter').last().click();
     const commentBox = page.getByPlaceholder('Leave a comment…');
@@ -1953,9 +2101,10 @@ async function record(scene) {
     await page.getByRole('button', { name: 'Add comment', exact: true }).click();
     await page.getByText(LINE_COMMENT).waitFor();
     await assertClean(page, 'scene diff comment');
+    await grabHome('review');
     await markStill('diff');
     // Still diff after the comment posts, long enough to read the line.
-    await hold(page, 3100);
+    await hold(page, 300);
 
     await cutScene(MARKERS[8], async () => {
       await fadeCaption(CAPTIONS[6]);
@@ -1972,7 +2121,7 @@ async function record(scene) {
     });
     await assertClean(page, 'scene accept');
     // Accept dialog. Was ~5.7s. The same caption continues onto the Done board.
-    await hold(page, 2000);
+    await hold(page, 1600);
     const acceptDialog = page.getByRole('dialog', { name: 'Accept this ticket?' });
     await cutScene(MARKERS[9], async () => {
       await acceptDialog.getByRole('button', { name: 'Accept', exact: true }).click();
@@ -1995,11 +2144,31 @@ async function record(scene) {
     });
     await pinBoardScroll(page, columnScroll);
     await sleep(300);
+    await highlightStory('Done');
     await pulseCue(storyCard('Done'));
     await markStill('accept');
-    // Resting Done hold. 4.2s here is about 3.4s after the 1.25× speed-up.
-    await hold(page, 4200);
+    // Resting Done hold. Kept long enough to read after the 1.25× speed-up.
+    await hold(page, 3400);
 
+    const homeDir = path.join(REPO_ROOT, 'website/public/home');
+    await mkdir(homeDir, { recursive: true });
+    const fitHome = async (name, dest, width, height) => {
+      const src = homeShots.get(name);
+      if (!src) fail(`missing homepage shot ${name}`);
+      await ffmpeg([
+        '-y',
+        '-i',
+        src,
+        '-vf',
+        `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}`,
+        dest,
+      ]);
+      console.log(`hero: home ${path.basename(dest)} ${width}x${height}`);
+    };
+    await fitHome('plan', path.join(homeDir, 'plan.png'), 1440, 800);
+    await fitHome('design', path.join(homeDir, 'design.png'), 1408, 764);
+    await fitHome('build', path.join(homeDir, 'build.png'), 1440, 800);
+    await fitHome('review', path.join(homeDir, 'review.png'), 1440, 800);
     const video = page.video();
     await page.close();
     await context.close();

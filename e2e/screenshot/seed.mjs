@@ -21,10 +21,11 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, '../..');
 
 const PROJECT = process.env.COPPICE_COMPOSE_PROJECT ?? 'coppice-screenshot';
+const LOCAL = process.env.COPPICE_SCREENSHOT_LOCAL === '1';
 
 const REPO_NAME = 'Coppice Desktop';
 const REPO_PATH = '/tmp/coppice-screenshot-repo';
-const PLUGIN_DIR = '/home/coppice/plugins';
+const PLUGIN_DIR = LOCAL ? '/data/plugins' : '/home/coppice/plugins';
 
 const FINAL_REVIEW_TITLE = 'Bundle Postgres with the desktop app';
 const CONSOLE_TITLE = 'Show the live run in the console';
@@ -40,10 +41,11 @@ export function ticketShort(id) {
   return id.split('-')[0];
 }
 
-function run(invocation, { input } = {}) {
+function run(invocation, { input, env } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(invocation.bin, invocation.args, {
       cwd: REPO_ROOT,
+      env: env ? { ...process.env, ...env } : process.env,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -82,6 +84,28 @@ function serverUser() {
 }
 
 async function psql(sql) {
+  if (LOCAL) {
+    await run(
+      {
+        bin: 'psql',
+        args: [
+          '-h',
+          '127.0.0.1',
+          '-p',
+          process.env.PGPORT || '5433',
+          '-U',
+          'coppice',
+          '-d',
+          'coppice',
+          '-v',
+          'ON_ERROR_STOP=1',
+          '-q',
+        ],
+      },
+      { input: sql, env: { PGPASSWORD: process.env.PGPASSWORD || 'coppice' } },
+    );
+    return;
+  }
   await run(
     composeArgs([
       'exec',
@@ -101,6 +125,9 @@ async function psql(sql) {
 }
 
 async function serverScript(script, { user } = {}) {
+  if (LOCAL) {
+    return run({ bin: 'sh', args: ['-s'] }, { input: script });
+  }
   const args = ['exec', '-T'];
   if (user) args.push('-u', user);
   args.push('server', 'sh', '-s');
