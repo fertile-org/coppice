@@ -198,8 +198,9 @@ pub fn mcp_unavailable(reason: &str) -> ProviderError {
 
 /// Connectors whose descriptor has `caps.read_only_tools`, in the order shown
 /// to users (settings API, compaction error). Compaction and plan use this
-/// list. Chat does not: Claude Code and Kilo Code stay on with the untested
-/// banner. Cursor is included: the live probe on 2026.10.22-27dcf5f blocked
+/// list. Chat does not use this list as a gate: Claude Code and Kilo Code
+/// stay on for chat even though their read-only mode has not been shown to
+/// hold. Cursor is included: the live probe on 2026.10.22-27dcf5f blocked
 /// shell and writes. Kilo Code's ask agent is still unverified. OpenCode is
 /// included: its per-run deny was. Codex is included: `--sandbox read-only`
 /// blocked a shell write and a file write on 0.163.0.
@@ -241,25 +242,6 @@ fn connector_display_name(connector: &str) -> &str {
     descriptor(connector)
         .map(|d| d.display_name)
         .unwrap_or(connector)
-}
-
-fn chat_banner_for(name: &str, status: coppice_connectors::ChatReadOnlyStatus) -> Option<String> {
-    use coppice_connectors::ChatReadOnlyStatus;
-    match status {
-        ChatReadOnlyStatus::Passed | ChatReadOnlyStatus::Unavailable => None,
-        ChatReadOnlyStatus::Untested => Some(format!(
-            "Coppice hasn't confirmed that {name} stays read-only. The agent can still run commands on your computer."
-        )),
-    }
-}
-
-/// Warning on chats whose CLI has not been shown to stay read-only. `None`
-/// when chat is off or the write test passed.
-pub fn chat_isolation_banner(connector: &str) -> Option<String> {
-    chat_banner_for(
-        connector_display_name(connector),
-        chat_read_only_status(connector),
-    )
 }
 
 /// User-facing reason Chat cannot start. `None` when this connector may chat.
@@ -749,31 +731,19 @@ mod tests {
     }
 
     #[test]
-    fn chat_status_sets_banner_isolation_and_refusal() {
+    fn chat_status_sets_isolation_and_refusal() {
         use coppice_connectors::ChatReadOnlyStatus;
 
-        let untested = [
-            (coppice_connectors::CLAUDE_CODE, "Claude Code"),
-            (coppice_connectors::KILO_CODE, "Kilo Code"),
-        ];
-        for (id, name) in untested {
+        for id in [coppice_connectors::CLAUDE_CODE, coppice_connectors::KILO_CODE] {
             assert_eq!(chat_read_only_status(id), ChatReadOnlyStatus::Untested);
             assert!(chat_needs_isolation(id), "{id}");
             assert!(chat_unavailable_message(id).is_none(), "{id}");
-            let expected = format!(
-                "Coppice hasn't confirmed that {name} stays read-only. The agent can still run commands on your computer."
-            );
-            assert_eq!(
-                chat_isolation_banner(id).as_deref(),
-                Some(expected.as_str())
-            );
         }
 
         assert_eq!(
             chat_read_only_status("not-a-connector"),
             ChatReadOnlyStatus::Unavailable
         );
-        assert!(chat_isolation_banner("not-a-connector").is_none());
         assert_eq!(
             chat_unavailable_message("not-a-connector").as_deref(),
             Some(
@@ -786,27 +756,23 @@ mod tests {
             ChatReadOnlyStatus::Passed
         );
         assert!(!chat_needs_isolation(coppice_connectors::OPENCODE));
-        assert!(chat_isolation_banner(coppice_connectors::OPENCODE).is_none());
         assert!(chat_unavailable_message(coppice_connectors::OPENCODE).is_none());
         assert_eq!(
             chat_read_only_status(coppice_connectors::CODEX),
             ChatReadOnlyStatus::Passed
         );
         assert!(!chat_needs_isolation(coppice_connectors::CODEX));
-        assert!(chat_isolation_banner(coppice_connectors::CODEX).is_none());
         assert!(chat_unavailable_message(coppice_connectors::CODEX).is_none());
         assert_eq!(
             chat_read_only_status(coppice_connectors::CURSOR),
             ChatReadOnlyStatus::Passed
         );
         assert!(!chat_needs_isolation(coppice_connectors::CURSOR));
-        assert!(chat_isolation_banner(coppice_connectors::CURSOR).is_none());
         assert!(chat_unavailable_message(coppice_connectors::CURSOR).is_none());
         assert_eq!(
             chat_read_only_status(coppice_connectors::MOCK),
             ChatReadOnlyStatus::Passed
         );
-        assert!(chat_isolation_banner(coppice_connectors::MOCK).is_none());
     }
 
     #[test]

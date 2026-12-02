@@ -63,7 +63,7 @@ Claude Code, Codex, Cursor, OpenCode, and Grok have a free sign-in check, so a c
 
 Kilo Code, GitHub Copilot, Qwen Code, and Kimi Code show **Installed**. System → Connectors adds: "Coppice can't check this sign-in without using your plan. A run will show an error if you're signed out." To check one of these CLIs, use **Test connection**. It runs a short chat, plan, and ticket turn.
 
-Every CLI can chat. Claude Code and Kilo Code chats show "Coppice hasn't confirmed that {cli} stays read-only. The agent can still run commands on your computer." OpenCode, Codex, Cursor, GitHub Copilot, Qwen Code, Kimi Code, and Grok chats have no banner. Coppice blocks their file writes and shell commands in chat and planning. A tool from your own MCP setup in that CLI can still change things.
+Every CLI can chat. In a Claude Code or Kilo Code chat, the agent can still run commands on your computer. Coppice blocks file writes and shell commands for OpenCode, Codex, Cursor, GitHub Copilot, Qwen Code, Kimi Code, and Grok in chat and planning. A tool from your own MCP setup in that CLI can still change things.
 
 You can save an agent before its CLI is ready. The agent starts working tickets once the CLI is installed and signed in. If you installed the CLI after opening Coppice, quit and reopen Coppice so it finds the new command.
 

@@ -63,13 +63,6 @@ function chatConnector(
   return CHAT_READ_ONLY[connectorId] ?? { name: connectorId, status: 'unavailable' };
 }
 
-/** Warning when chat is on but the CLI has not been shown to stay read-only. */
-export function chatIsolationBanner(connectorId: string | null | undefined): string | null {
-  const entry = chatConnector(connectorId);
-  if (!entry || entry.status !== 'untested') return null;
-  return `Coppice hasn't confirmed that ${entry.name} stays read-only. The agent can still run commands on your computer.`;
-}
-
 /** Why chat is off for this connector. One sentence per CLI. */
 export function chatUnavailableMessage(connectorId: string | null | undefined): string | null {
   const entry = chatConnector(connectorId);

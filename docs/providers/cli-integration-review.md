@@ -136,7 +136,7 @@ At the end of every run, log one line: CLI, version, model, exit code, events re
 
 **`codex app-server` (bigger change).** `codex app-server --listen stdio://` speaks JSON-RPC: `initialize`, `thread/start` or `thread/resume`, `turn/start`, then `item/*` and `turn/*` notifications until `turn/completed`. Codex asks the host to approve each step (`item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `item/permissions/requestApproval`, `mcpServer/elicitation/request`). For Coppice that means:
 
-- Read-only chat and planning by policy: decline file changes and commands, accept the Coppice MCP tools. Codex chat could then move from the untested banner to verified.
+- Read-only chat and planning by policy: decline file changes and commands, accept the Coppice MCP tools. Codex chat read-only would then hold by that policy.
 - A real interrupt (`turn/interrupt`) instead of killing the process.
 - A clean resume: try `thread/resume`, fall back to `thread/start` when it is refused, but not on a transport error.
 - Its own failure modes to handle: a turn that starts and never emits anything (needs the no-progress timeout), a model catalog that fails to load at startup (retry with backoff), and a resumed thread that comes back as one very large line (needs the line cap).
@@ -190,7 +190,7 @@ Today Test connection runs one read-only run. Run one short check per mode the c
 - calls `ticket_get` and `result_submit`, as now
 - asks the agent to create a marker file in its scratch dir, then confirms the file doesn't exist
 
-A connector whose read-only checks pass on the installed version can drop the "Coppice hasn't confirmed …" chat banner for that version, and one that fails says which mode failed. Kilo Code gets a real check instead of `kilo --version`. These checks send a prompt, so they stay behind **Test connection** and never run as a background readiness probe.
+A connector whose read-only checks pass on the installed version counts as verified for that version, and one that fails says which mode failed. Kilo Code gets a real check instead of `kilo --version`. These checks send a prompt, so they stay behind **Test connection** and never run as a background readiness probe.
 
 ### 3. A developer check without a Coppice server
 

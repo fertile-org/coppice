@@ -272,7 +272,7 @@ describe('ChatPage', () => {
     fireEvent.click(screen.getByRole('link', { name: /OpenCode Agent/ }));
 
     expect(screen.getByTestId('chat-composer')).toBeInTheDocument();
-    expect(screen.queryByTestId('chat-isolation-banner')).not.toBeInTheDocument();
+    expect(screen.queryByText(/run commands on your computer/)).not.toBeInTheDocument();
     expect(mocks.createSession).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('Message'), {
@@ -372,15 +372,16 @@ describe('ChatPage', () => {
     invalidateSpy.mockRestore();
   });
 
-  it('shows the isolation banner only for connectors that need it', () => {
+  it('shows no read-only warning for Claude Code or Kilo Code', () => {
     mocks.sessions = [{ ...ACTIVE_SESSION, agentId: '00000000-0000-4000-8000-000000000010' }];
     const { unmount } = renderChat(`/chat/${ACTIVE_SESSION.id}`);
-    expect(screen.getByTestId('chat-isolation-banner')).toBeVisible();
+    expect(screen.queryByText(/run commands on your computer/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('chat-composer')).toBeInTheDocument();
     unmount();
 
-    mocks.sessions = [{ ...ACTIVE_SESSION, agentId: '00000000-0000-4000-8000-000000000014' }];
+    mocks.sessions = [{ ...ACTIVE_SESSION, agentId: '00000000-0000-4000-8000-000000000012' }];
     renderChat(`/chat/${ACTIVE_SESSION.id}`);
-    expect(screen.queryByTestId('chat-isolation-banner')).not.toBeInTheDocument();
+    expect(screen.queryByText(/run commands on your computer/)).not.toBeInTheDocument();
     expect(screen.getByTestId('chat-composer')).toBeInTheDocument();
   });
 

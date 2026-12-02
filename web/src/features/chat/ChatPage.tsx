@@ -19,7 +19,7 @@ import {
   isImageContentType,
 } from '../../lib/attachments';
 import type { ChatMessage, ChatSession } from '../../lib/schemas/chat';
-import { chatIsolationBanner, chatUnavailableMessage } from '../tools/connectorCopy';
+import { chatUnavailableMessage } from '../tools/connectorCopy';
 import { formatRelativeTime } from '../tools/connectorFormat';
 import { cn } from '../../lib/utils';
 import { useAgents, type Agent } from '../agents/useAgents';
@@ -416,7 +416,6 @@ function ChatTranscript({
     }
   }, [activeRunId, session?.hasActiveRun, session?.activeRunId]);
 
-  const chatBanner = chatIsolationBanner(agent.connector);
   const chatUnavailable = chatUnavailableMessage(agent.connector);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -528,15 +527,6 @@ function ChatTranscript({
         )}
       </div>
 
-      {chatBanner ? (
-        <p
-          className="shrink-0 border-t border-warning-muted bg-warning-muted/40 px-4 py-3 font-body text-sm text-text-primary"
-          role="status"
-          data-testid="chat-isolation-banner"
-        >
-          {chatBanner}
-        </p>
-      ) : null}
       {session?.status === 'archived' ? (
         <p className="shrink-0 border-t border-border bg-paper-50/90 px-4 py-3 font-body text-sm text-text-secondary">
           This session is archived. History stays readable.

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  chatIsolationBanner,
   chatUnavailableMessage,
   connectorDefaultModelLabel,
   readinessLabel,
@@ -20,16 +19,11 @@ describe('connectorCopy helpers', () => {
   });
 
   it('gates chat copy by connector id', () => {
-    expect(chatIsolationBanner('claude-code')).toContain('read-only');
-    expect(chatIsolationBanner('kilo-code')).toContain('read-only');
-    for (const id of ['opencode', 'codex', 'cursor', 'mock', null] as const) {
-      expect(chatIsolationBanner(id)).toBeNull();
-    }
     expect(chatUnavailableMessage('cursor')).toBeNull();
     expect(chatUnavailableMessage('claude-code')).toBeNull();
+    expect(chatUnavailableMessage('kilo-code')).toBeNull();
     expect(chatUnavailableMessage('not-a-connector')).toContain('not-a-connector');
     for (const id of ['copilot', 'qwen-code', 'kimi', 'grok'] as const) {
-      expect(chatIsolationBanner(id)).toBeNull();
       expect(chatUnavailableMessage(id)).toBeNull();
     }
     for (const id of ['copilot', 'qwen-code', 'kimi'] as const) {

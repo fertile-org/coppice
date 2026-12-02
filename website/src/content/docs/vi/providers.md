@@ -65,9 +65,9 @@ Kilo Code, GitHub Copilot, Qwen Code và Kimi Code hiện **Installed**. Trong S
 
 Muốn chắc chắn một CLI chạy được, dùng **Test connection**. **Test connection** chạy thử một lượt chat, một lượt lên kế hoạch và một lượt làm ticket ngắn.
 
-CLI nào cũng chat được. Chat với Claude Code, Codex và Kilo Code sẽ có dòng "Coppice hasn't confirmed that {cli} stays read-only. The agent can still run commands on your computer." (Coppice chưa xác nhận được {cli} luôn chỉ đọc. Agent vẫn có thể chạy lệnh trên máy bạn.)
+CLI nào cũng chat được. Trong chat với Claude Code hoặc Kilo Code, agent vẫn có thể chạy lệnh trên máy bạn.
 
-Chat với OpenCode, GitHub Copilot, Qwen Code, Kimi Code và Grok thì không có banner này. Khi chat và lên kế hoạch, Coppice chặn các CLI này ghi file và chạy lệnh shell. Công cụ MCP mà bạn tự cấu hình trong CLI đó vẫn có thể thay đổi dữ liệu.
+Khi chat và lên kế hoạch, Coppice chặn OpenCode, Codex, Cursor, GitHub Copilot, Qwen Code, Kimi Code và Grok ghi file và chạy lệnh shell. Công cụ MCP mà bạn tự cấu hình trong CLI đó vẫn có thể thay đổi dữ liệu.
 
 Bạn có thể lưu agent trước khi CLI sẵn sàng. Khi CLI đã cài và đăng nhập xong, agent sẽ bắt đầu nhận ticket. Nếu bạn cài CLI sau khi đã mở Coppice, thoát Coppice rồi mở lại để Coppice tìm thấy lệnh mới.
 

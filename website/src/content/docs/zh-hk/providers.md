@@ -63,7 +63,7 @@ Coppice 執行你已經在用的程式設計代理 CLI，並把工作放在同�
 
 Kilo Code、GitHub Copilot、Qwen Code 和 Kimi Code 顯示為 **Installed**。System → Connectors 中還會提示："Coppice can't check this sign-in without using your plan. A run will show an error if you're signed out."（不耗用你的訂閱，Coppice 就無法檢查這項登入；如果你已登出，執行時會報錯。）想確認它能用，就按 **Test connection**（測試連線）。它會跑一次簡短的聊天、規劃和工單。
 
-所有 CLI 都能聊天。Claude Code、Codex 和 Kilo Code 的聊天會顯示 "Coppice hasn't confirmed that {cli} stays read-only. The agent can still run commands on your computer."（Coppice 尚未確認 {cli} 會保持只讀。代理仍可在你的電腦上執行命令。）OpenCode、GitHub Copilot、Qwen Code、Kimi Code 和 Grok 的聊天沒有這條橫幅。在聊天和規劃中，Coppice 會阻止它們寫入檔案和執行 shell 命令。你在這些 CLI 裏自己設定的 MCP 工具仍可能改動內容。
+所有 CLI 都能聊天。在 Claude Code 或 Kilo Code 的聊天裏，代理仍然可以在你的電腦上執行命令。在 OpenCode、Codex、Cursor、GitHub Copilot、Qwen Code、Kimi Code 和 Grok 的聊天和規劃中，Coppice 會阻止它們寫入檔案和執行 shell 命令。你在這些 CLI 裏自己設定的 MCP 工具仍可能改動內容。
 
 CLI 還沒就緒時，也可以先儲存代理。CLI 安裝並登入後，它就會開始處理工單。如果你是在開啟 Coppice 之後才安裝的 CLI，請退出並重新開啟 Coppice，讓它找到新命令。
 
