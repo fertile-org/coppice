@@ -99,6 +99,13 @@ vi.mock('../agents/useAgents', () => ({
         enabled: true,
         connector: 'cursor',
       },
+      {
+        id: '00000000-0000-4000-8000-000000000016',
+        name: 'Unknown CLI',
+        role: 'Engineer',
+        enabled: true,
+        connector: 'not-a-connector',
+      },
     ],
   }),
 }));
@@ -326,7 +333,16 @@ describe('ChatPage', () => {
     const stop = await screen.findByTestId('chat-composer-stop');
     expect(stop).toHaveTextContent('Stop');
     expect(screen.getByLabelText('Message')).toBeDisabled();
+    expect(screen.getByLabelText('Message')).toHaveAttribute(
+      'aria-describedby',
+      'chat-composer-hint',
+    );
     expect(screen.getByText(/Esc to stop/)).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(mocks.stopSession).toHaveBeenCalledTimes(1);
+    });
 
     fireEvent.click(stop);
     await waitFor(() => {
@@ -370,6 +386,51 @@ describe('ChatPage', () => {
       });
     });
     invalidateSpy.mockRestore();
+  });
+
+  it('has no Chat heading and starts the composer at one line', () => {
+    mocks.sessions = [ACTIVE_SESSION];
+    renderChat(`/chat/${ACTIVE_SESSION.id}`);
+
+    expect(screen.queryByRole('heading', { level: 1, name: 'Chat' })).not.toBeInTheDocument();
+    const input = screen.getByLabelText('Message');
+    expect(input).toHaveAttribute('rows', '1');
+    expect(input).toHaveAttribute(
+      'placeholder',
+      'Message the agent… Enter to send · Shift+Enter for a new line · up to 5 files',
+    );
+    expect(input).not.toHaveAttribute('aria-describedby');
+    expect(input.className).toContain('max-h-36');
+    expect(input.className).toContain('min-h-[2.75rem]');
+    expect(input.className).not.toContain('min-h-[80px]');
+    expect(screen.queryByText(/Enter to send/)).not.toBeInTheDocument();
+
+    const header = screen.getByTestId('chat-session-header');
+    expect(within(header).getByRole('heading', { name: 'Backend Engineer' })).toHaveAttribute(
+      'title',
+      'Backend Engineer',
+    );
+    expect(within(header).getByText('Engineer')).toBeInTheDocument();
+  });
+
+  it('grows the composer with the draft up to the measured height', () => {
+    mocks.sessions = [ACTIVE_SESSION];
+    renderChat(`/chat/${ACTIVE_SESSION.id}`);
+    const input = screen.getByLabelText('Message') as HTMLTextAreaElement;
+    Object.defineProperty(input, 'scrollHeight', { configurable: true, get: () => 120 });
+    fireEvent.change(input, { target: { value: 'line one\nline two\nline three' } });
+    expect(input.style.height).toBe('120px');
+  });
+
+  it('shows the full unavailable sentence when chat is off', () => {
+    renderChat('/chat/new/00000000-0000-4000-8000-000000000016');
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent(
+      "Chat isn't available for not-a-connector yet, because Coppice can't keep it read-only.",
+    );
+    expect(status.className).toContain('text-xs');
+    expect(screen.queryByTestId('chat-composer')).not.toBeInTheDocument();
+    expect(screen.queryByText(/run commands on your computer/)).not.toBeInTheDocument();
   });
 
   it('shows no read-only warning for Claude Code or Kilo Code', () => {

@@ -353,12 +353,24 @@ export function AppShell() {
           data-testid="app-shell-topbar"
           className="flex h-14 shrink-0 items-center justify-end gap-2 border-b border-border bg-surface px-4 sm:gap-4 sm:px-6"
         >
-          {!desktopMode && (
+          {chatLayout ? (
+            <div className="mr-auto flex min-w-0 items-center gap-3">
+              <h1 className="shrink-0 font-display text-lg font-semibold tracking-tight text-text-primary">
+                Chat
+              </h1>
+              {!desktopMode && (
+                <span className="hidden truncate font-body text-sm text-text-secondary sm:inline">
+                  {user?.email}
+                </span>
+              )}
+            </div>
+          ) : !desktopMode ? (
             <span className="mr-auto hidden truncate font-body text-sm text-text-secondary sm:inline">
               {user?.email}
             </span>
+          ) : (
+            <span className="mr-auto" />
           )}
-          {desktopMode && <span className="mr-auto" />}
           <ThemeToggle />
           {!desktopMode && (
             <button
@@ -383,7 +395,7 @@ export function AppShell() {
           ref={mainRef}
           className={cn(
             chatLayout
-              ? 'flex min-h-0 flex-1 flex-col overflow-hidden px-4 py-4 sm:px-6 sm:py-5'
+              ? 'flex min-h-0 flex-1 flex-col overflow-hidden px-4 py-3'
               : 'min-h-0 w-full flex-1 overflow-y-auto px-8 py-8',
           )}
           data-testid="app-shell-main"

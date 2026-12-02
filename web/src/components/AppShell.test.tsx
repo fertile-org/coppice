@@ -76,7 +76,8 @@ describe('AppShell', () => {
     renderShell(['/chat']);
     let main = screen.getByTestId('app-shell-main');
     expect(main).toHaveAttribute('data-layout', 'chat');
-    expect(main).toHaveClass('overflow-hidden');
+    expect(main).toHaveClass('overflow-hidden', 'px-4', 'py-3');
+    expect(main).not.toHaveClass('sm:py-5');
     cleanup();
 
     renderShell(['/boards/00000000-0000-4000-8000-000000000001/runs']);
@@ -103,6 +104,34 @@ describe('AppShell', () => {
     expect(
       screen.getByRole('button', { name: 'Expand sidebar' }),
     ).toBeInTheDocument();
+  });
+
+  it('shows Chat as the top-bar title only on chat routes', () => {
+    renderShell(['/chat']);
+    const chatBar = screen.getByTestId('app-shell-topbar');
+    expect(within(chatBar).getByRole('heading', { level: 1, name: 'Chat' })).toBeInTheDocument();
+    expect(within(chatBar).getByText('admin@localhost')).toBeInTheDocument();
+    cleanup();
+
+    renderShell(['/chat/00000000-0000-4000-8000-000000000001']);
+    expect(
+      within(screen.getByTestId('app-shell-topbar')).getByRole('heading', { level: 1, name: 'Chat' }),
+    ).toBeInTheDocument();
+    cleanup();
+
+    renderShell(['/boards']);
+    const boardsBar = screen.getByTestId('app-shell-topbar');
+    expect(within(boardsBar).queryByRole('heading', { level: 1, name: 'Chat' })).not.toBeInTheDocument();
+    expect(within(boardsBar).getByText('admin@localhost')).toBeInTheDocument();
+  });
+
+  it('keeps the chat title and hides the email in desktop mode', () => {
+    sessionState.desktopMode = true;
+    renderShell(['/chat']);
+
+    const bar = screen.getByTestId('app-shell-topbar');
+    expect(within(bar).getByRole('heading', { level: 1, name: 'Chat' })).toBeInTheDocument();
+    expect(screen.queryByText('admin@localhost')).not.toBeInTheDocument();
   });
 
   it('hides account chrome and Users nav in desktop mode', () => {

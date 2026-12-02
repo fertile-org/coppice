@@ -1,8 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Paperclip, X } from 'lucide-react';
+import { AlertTriangle, Paperclip, X } from 'lucide-react';
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -90,6 +91,7 @@ function ChatComposer({
   const createSession = useCreateChatSession();
   const uploadAttachment = useUploadAttachment();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [body, setBody] = useState('');
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -116,6 +118,14 @@ function ChatComposer({
       }
     };
   }, []);
+
+  // One row at rest; grow with the draft up to the max-h-36 cap.
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [body]);
 
   // Textarea is disabled while a reply runs, so Esc has to live on the window.
   useEffect(() => {
@@ -297,15 +307,16 @@ function ChatComposer({
             Message
           </Label>
           <Textarea
+            ref={inputRef}
             id="chat-composer-input"
             value={body}
             onChange={(event) => setBody(event.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Message the agent…"
-            rows={2}
+            placeholder={`Message the agent… Enter to send · Shift+Enter for a new line · up to ${MAX_CHAT_ATTACHMENTS} files`}
+            rows={1}
             disabled={composerLocked}
-            className="min-h-[2.75rem] flex-1 resize-none border-border bg-surface-raised"
-            aria-describedby="chat-composer-hint"
+            className="max-h-36 min-h-[2.75rem] flex-1 resize-none overflow-y-auto border-border bg-surface-raised"
+            aria-describedby={showStop ? 'chat-composer-hint' : undefined}
           />
           {showStop ? (
             <Button
@@ -330,14 +341,14 @@ function ChatComposer({
             </Button>
           )}
         </div>
-        <p
-          id="chat-composer-hint"
-          className="mt-1.5 font-body text-[11px] text-text-muted"
-        >
-          {showStop
-            ? 'Esc to stop · reply is running'
-            : `Enter to send · Shift+Enter for a new line · up to ${MAX_CHAT_ATTACHMENTS} files`}
-        </p>
+        {showStop ? (
+          <p
+            id="chat-composer-hint"
+            className="mt-1.5 font-body text-[11px] text-text-muted"
+          >
+            Esc to stop · reply is running
+          </p>
+        ) : null}
         {error && (
           <p className="mt-1 font-body text-sm text-danger" role="alert">
             {error}
@@ -458,15 +469,18 @@ function ChatTranscript({
       data-testid="chat-session-pane"
     >
       <header
-        className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-paper-50/80 px-4 py-3"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-paper-50/80 px-4 py-2"
         data-testid="chat-session-header"
       >
-        <div className="min-w-0">
-          <h2 className="font-display text-base font-semibold text-text-primary">
+        <div className="flex min-w-0 flex-1 items-baseline gap-2">
+          <h2
+            className="min-w-0 truncate font-display text-base font-semibold text-text-primary"
+            title={agent.name}
+          >
             {agent.name}
           </h2>
           {agent.role ? (
-            <p className="mt-0.5 font-body text-xs text-text-secondary">{agent.role}</p>
+            <span className="shrink-0 font-body text-xs text-text-secondary">{agent.role}</span>
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -533,9 +547,10 @@ function ChatTranscript({
         </p>
       ) : chatUnavailable ? (
         <p
-          className="shrink-0 border-t border-warning-muted bg-warning-muted/40 px-4 py-3 font-body text-sm text-text-primary"
+          className="flex shrink-0 items-center gap-2 border-t border-warning-muted bg-warning-muted/40 px-4 py-1.5 font-body text-xs text-text-primary"
           role="status"
         >
+          <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
           {chatUnavailable}
         </p>
       ) : (
@@ -761,11 +776,7 @@ export function ChatPage() {
   }, [landing, navigate]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4" data-testid="chat-page">
-      <h1 className="shrink-0 font-display text-2xl font-semibold text-text-primary">
-        Chat
-      </h1>
-
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="chat-page">
       <div
         className="grid min-h-0 flex-1 gap-4 overflow-hidden lg:grid-cols-[240px_minmax(0,1fr)]"
         data-testid="chat-layout-grid"
@@ -775,7 +786,7 @@ export function ChatPage() {
           aria-label="Agents"
           data-testid="chat-session-list"
         >
-          <div className="shrink-0 border-b border-border bg-paper-50/80 px-4 py-3">
+          <div className="shrink-0 border-b border-border bg-paper-50/80 px-4 py-2">
             <h2 className="font-display text-base font-semibold text-text-primary">Agents</h2>
           </div>
           {isLoading ? (
