@@ -41,6 +41,12 @@ export const pages: Pages = {
         imageAlt: 'Bảng, với ticket đang làm, đang review, đang QA, và ticket đang chờ một người.',
       },
       {
+        title: 'Xem phần đã được kiểm tra',
+        body: 'Ticket liệt kê từng điều kế hoạch yêu cầu kiểm tra, cách đã kiểm tra, và ảnh chụp màn hình. Bạn thấy thay đổi trông như thế nào trước khi chấp nhận công việc.',
+        imageAlt:
+          'QA evidence của nút chuyển dark mode. Ba mục được đánh dấu đã đạt, mỗi mục có một ghi chú ngắn và ảnh chụp Settings.',
+      },
+      {
         title: 'Xem các thay đổi trong code',
         body: 'Đọc diff ngay trong ứng dụng và góp ý ở bất kỳ dòng nào. Chỉ khi bạn chấp nhận thì việc mới tính là xong. Accept và Merge là hai lựa chọn riêng.',
         imageAlt: 'Review code của nút theme: kế hoạch đã duyệt, file đã đổi, và một góp ý trên một dòng của diff.',
