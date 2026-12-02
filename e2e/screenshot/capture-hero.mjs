@@ -103,6 +103,27 @@ const SUPPORTING = [
     agent: 'PM',
   },
   {
+    title: 'Choose the theme tokens the toggle should read',
+    description: 'The toggle should use the tokens the rest of the app already has.',
+    status: 'plan_review',
+    priority: 'medium',
+    agent: 'PM',
+  },
+  {
+    title: 'List the screens that follow the theme',
+    description: 'Write down which pages pick up the same theme choice.',
+    status: 'plan_review',
+    priority: 'low',
+    agent: 'PM',
+  },
+  {
+    title: 'Keep the theme choice on this machine',
+    description: 'The choice stays on this machine and is not sent anywhere.',
+    status: 'ready',
+    priority: 'medium',
+    agent: 'Frontend',
+  },
+  {
     title: 'Tighten spacing on the settings form',
     description: 'The fields sit too far apart on a laptop window.',
     status: 'in_progress',
@@ -115,6 +136,13 @@ const SUPPORTING = [
     description: 'The form should fit a laptop window without a long scroll.',
     status: 'in_progress',
     priority: 'medium',
+    agent: 'Frontend',
+  },
+  {
+    title: 'Match the settings labels to the theme names',
+    description: 'The labels should use the same names as the theme control.',
+    status: 'in_progress',
+    priority: 'low',
     agent: 'Frontend',
   },
   {
@@ -1765,9 +1793,18 @@ async function record(scene) {
         el.focus({ focusVisible: true });
         const shell = el.parentElement;
         if (!shell) return;
-        shell.style.boxShadow = '0 0 0 2px var(--color-accent-muted)';
-        shell.style.borderRadius = '6px';
+        // The card animates box-shadow over 120ms. The hero still is the
+        // first frame after this, so the ring has to be painted immediately.
+        shell.style.setProperty('transition', 'none', 'important');
+        shell.style.boxShadow = '0 0 0 3px #2f6b4f';
+        shell.style.borderRadius = '8px';
       });
+      await page.evaluate(
+        () =>
+          new Promise((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(resolve));
+          }),
+      );
     };
     const ensureCaption = async () => {
       if (!captionAt) return;
@@ -1930,6 +1967,7 @@ async function record(scene) {
     await pinBoardLeft(page);
     await assertClean(page, 'scene 1');
     await highlightStory('Backlog');
+    await sleep(160);
     await markStill('write');
     // Idle after the ticket lands, before the card moves. Was ~7s.
     await hold(page, 2500);
@@ -1979,7 +2017,24 @@ async function record(scene) {
       await page.locator('[aria-label="Proposed plan"]').getByRole('button', { name: 'Open', exact: true }).first().waitFor();
       const proposed = page.getByRole('heading', { name: 'Proposed plan' });
       await proposed.waitFor({ timeout: 15_000 });
-      await proposed.evaluate((el) => el.scrollIntoView({ block: 'start', inline: 'nearest' }));
+      await page.evaluate((title) => {
+        const heading = [...document.querySelectorAll('h1, h2, h3')].find(
+          (node) => node.textContent.trim() === title,
+        );
+        if (!heading) return;
+        const top = heading.getBoundingClientRect().top;
+        const delta = top - 88;
+        let node = heading.parentElement;
+        while (node) {
+          const style = getComputedStyle(node);
+          if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 4) {
+            node.scrollTop += delta;
+            return;
+          }
+          node = node.parentElement;
+        }
+        window.scrollBy(0, delta);
+      }, TICKET_TITLE);
       await preparePage(page);
     });
     await assertClean(page, 'scene plan');
@@ -2155,12 +2210,14 @@ async function record(scene) {
     const fitHome = async (name, dest, width, height) => {
       const src = homeShots.get(name);
       if (!src) fail(`missing homepage shot ${name}`);
+      // Keep the top of the plan shot so the ticket title is not cropped off.
+      const cropY = name === 'plan' ? '0' : '(ih-oh)/2';
       await ffmpeg([
         '-y',
         '-i',
         src,
         '-vf',
-        `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}`,
+        `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}:(iw-ow)/2:${cropY}`,
         dest,
       ]);
       console.log(`hero: home ${path.basename(dest)} ${width}x${height}`);
