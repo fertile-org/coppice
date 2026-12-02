@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
 import { useConfirm } from '../../components/ui/confirm-dialog';
@@ -52,18 +52,30 @@ type DrawerState =
   | { type: 'create' }
   | { type: 'edit'; repoId: string };
 
+const PILL =
+  'inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 font-body text-xs';
+
 function statusPillClass(status: VerificationStatus): string {
-  const base =
-    'inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 font-body text-xs';
   switch (status) {
     case 'ready':
-      return `${base} border-success-muted bg-success-muted text-success`;
+      return `${PILL} border-success-muted bg-success-muted text-success`;
     case 'path_missing':
-      return `${base} border-warning-muted bg-warning-muted text-warning`;
+      return `${PILL} border-warning-muted bg-warning-muted text-warning`;
     case 'not_git_repo':
-      return `${base} border-info-muted bg-info-muted text-info`;
+      return `${PILL} border-info-muted bg-info-muted text-info`;
     case 'error':
-      return `${base} border-danger-muted bg-danger-muted/40 text-danger`;
+      return `${PILL} border-danger-muted bg-danger-muted/40 text-danger`;
+  }
+}
+
+function gitPill(tone: 'success' | 'warning' | 'info'): string {
+  switch (tone) {
+    case 'success':
+      return `${PILL} border-success-muted bg-success-muted text-success`;
+    case 'warning':
+      return `${PILL} border-warning-muted bg-warning-muted text-warning`;
+    case 'info':
+      return `${PILL} border-info-muted bg-info-muted text-info`;
   }
 }
 
@@ -494,58 +506,91 @@ interface EditRepoActionsProps {
   onRemoved: () => void;
 }
 
-function RepoGitCell({
+function branchChip(status: DefaultBranchSyncStatus): string {
+  if (status.localSha == null) return status.defaultBranch;
+  return `${status.defaultBranch} · ${status.localSha.slice(0, 7)}`;
+}
+
+function RepoGitRow({
+  repo,
+  isAdmin,
   status,
   isLoading,
 }: {
+  repo: Repo;
+  isAdmin: boolean;
   status: DefaultBranchSyncStatus | undefined;
   isLoading: boolean;
 }) {
-  if (isLoading && !status) {
+  const ready = repo.verificationStatus === 'ready';
+  if (!ready) {
+    if (!repo.verificationError) return null;
     return (
-      <span className="font-body text-xs text-text-muted">…</span>
+      <p
+        className="mt-2.5 font-body text-xs text-danger"
+        title={repo.verificationError}
+      >
+        {repo.verificationError}
+      </p>
     );
   }
+  if (!isAdmin) return null;
   if (!status) {
-    return <span className="font-body text-xs text-text-muted">—</span>;
-  }
-  const parts = syncSummaryParts(status);
-  if (parts.length === 0) {
+    if (!isLoading) return null;
     return (
-      <span className="font-body text-xs text-text-muted">
-        {status.defaultBranch} sync
-      </span>
+      <div className="mt-2.5 flex items-center gap-2" aria-busy="true">
+        <span className="h-5 w-24 rounded-full bg-border motion-safe:animate-pulse" />
+        <span className="font-body text-xs text-text-muted">
+          Checking git status…
+        </span>
+      </div>
     );
   }
+
+  const syncPart = syncSummaryParts(status).find(
+    (part) => part !== 'working tree dirty',
+  );
+  const clean = status.workingTreeClean;
+
   return (
-    <span className="font-body text-xs text-text-muted" data-testid="repo-git-status">
-      {parts.map((part, i) => (
-        <span key={part}>
-          {i > 0 && ' · '}
-          <span
-            className={
-              part === 'working tree dirty'
-                ? 'text-warning'
-                : part.startsWith('ahead ')
-                  ? 'font-medium text-text-primary'
-                  : undefined
-            }
-          >
-            {part}
-          </span>
+    <div
+      className="mt-2.5 flex flex-wrap items-center gap-1.5"
+      data-testid="repo-git-status"
+    >
+      <span className={cn(gitPill('info'), 'font-mono')}>{branchChip(status)}</span>
+      {syncPart && (
+        <span
+          className={gitPill(syncPart === 'in sync with remote' ? 'success' : 'info')}
+        >
+          {syncPart}
         </span>
-      ))}
-    </span>
+      )}
+      <span className={gitPill(clean ? 'success' : 'warning')}>
+        {clean ? 'Clean working tree' : 'working tree dirty'}
+      </span>
+    </div>
   );
 }
 
-interface RepoTableRowProps {
+function openOnCardKey(
+  event: KeyboardEvent<HTMLDivElement>,
+  onEdit: () => void,
+) {
+  if (event.target !== event.currentTarget) return;
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  event.preventDefault();
+  onEdit();
+}
+
+function RepoCard({
+  repo,
+  isAdmin,
+  onEdit,
+}: {
   repo: Repo;
   isAdmin: boolean;
   onEdit: () => void;
-}
-
-function RepoTableRow({ repo, isAdmin, onEdit }: RepoTableRowProps) {
+}) {
   const navigate = useNavigate();
   const toast = useToast();
   const ready = repo.verificationStatus === 'ready';
@@ -571,89 +616,95 @@ function RepoTableRow({ repo, isAdmin, onEdit }: RepoTableRowProps) {
   }
 
   return (
-    <tr className="border-b border-border last:border-b-0">
-      <td className="px-4 py-3">
-        <div className="font-body text-sm font-medium text-text-primary">
-          {repo.name}
+    <div
+      className={cn(
+        'grid items-center gap-4 rounded-xl border border-border bg-surface-raised px-5 py-4 shadow-card md:grid-cols-[minmax(0,1fr)_auto]',
+        isAdmin &&
+          'cursor-pointer transition-colors duration-fast hover:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-muted',
+      )}
+      tabIndex={isAdmin ? 0 : undefined}
+      aria-label={isAdmin ? `Open ${repo.name} details` : undefined}
+      onClick={isAdmin ? onEdit : undefined}
+      onKeyDown={isAdmin ? (event) => openOnCardKey(event, onEdit) : undefined}
+    >
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="font-body text-base font-semibold text-text-primary">
+            {repo.name}
+          </span>
+          <span className={statusPillClass(repo.verificationStatus)}>
+            {STATUS_LABELS[repo.verificationStatus]}
+          </span>
         </div>
-        {repo.remoteUrl && (
-          <div className="mt-0.5 truncate font-mono text-xs text-text-muted">
-            {repo.remoteUrl}
-          </div>
-        )}
-        <div className="mt-0.5 font-body text-xs text-text-muted">
-          Branch: {repo.defaultBranch}
-        </div>
-      </td>
-      <td className="max-w-[200px] truncate px-4 py-3 font-mono text-xs text-text-secondary">
-        {repo.localPath}
-      </td>
-      <td className="px-4 py-3">
-        <span className={statusPillClass(repo.verificationStatus)}>
-          {STATUS_LABELS[repo.verificationStatus]}
-        </span>
-        {repo.verificationError && (
-          <p
-            className="mt-1 max-w-xs font-body text-xs text-danger"
-            title={repo.verificationError}
+        <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted">
+          {repo.remoteUrl && (
+            <span
+              className="max-w-full min-w-0 truncate font-mono"
+              title={repo.remoteUrl}
+            >
+              {repo.remoteUrl}
+            </span>
+          )}
+          <span
+            className="max-w-full min-w-0 truncate font-mono"
+            title={repo.localPath}
           >
-            {repo.verificationError}
-          </p>
+            {repo.localPath}
+          </span>
+          <span className="font-body">Verified {formatDate(repo.lastVerifiedAt)}</span>
+        </div>
+        <RepoGitRow
+          repo={repo}
+          isAdmin={isAdmin}
+          status={status}
+          isLoading={isLoading}
+        />
+      </div>
+      <div
+        className={cn(
+          'grid w-full grid-cols-1 gap-2',
+          isAdmin && 'md:w-auto md:min-w-56 md:grid-cols-2',
+          !isAdmin && 'md:w-auto',
         )}
-      </td>
-      <td className="px-4 py-3">
-        {syncEnabled ? (
-          <RepoGitCell status={status} isLoading={isLoading} />
-        ) : (
-          <span className="font-body text-xs text-text-muted">—</span>
-        )}
-      </td>
-      <td className="px-4 py-3 font-body text-xs text-text-muted">
-        {formatDate(repo.lastVerifiedAt)}
-      </td>
-      <td className="px-4 py-3">
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {isAdmin && (
-            <Button
-              type="button"
-              size="sm"
-              disabled={!canSync}
-              title={
-                !ready
-                  ? 'Repository is not ready'
+        onClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        {isAdmin && (
+          <Button
+            type="button"
+            size="sm"
+            className="w-full"
+            disabled={!canSync}
+            title={
+              !ready
+                ? 'Repository is not ready'
+                : isLoading && !status
+                  ? 'Checking git status…'
                   : status && !status.workingTreeClean
                     ? 'Working tree is dirty'
                     : status && !status.canFetch
                       ? (status.fetchDisabledReason ?? 'Fetch unavailable')
                       : 'Fetch remote, then pull when behind or push when ahead'
-              }
-              onClick={() => void handleSync()}
-            >
-              {busy ? 'Syncing…' : 'Sync'}
-            </Button>
-          )}
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={!ready}
-            onClick={() => {
-              openCodeReview(`/code?repoId=${repo.id}`, navigate);
-            }}
+            }
+            onClick={() => void handleSync()}
           >
-            View code
+            {busy ? 'Syncing…' : 'Sync'}
           </Button>
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={onEdit}
-              className="rounded-md border border-border px-3 py-1.5 font-body text-sm text-text-secondary transition-colors duration-fast hover:border-border-strong hover:text-text-primary"
-            >
-              Edit
-            </button>
-          )}
-        </div>
-      </td>
-    </tr>
+        )}
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          className={cn('w-full', !isAdmin && 'md:w-auto')}
+          disabled={!ready}
+          onClick={() => {
+            openCodeReview(`/code?repoId=${repo.id}`, navigate);
+          }}
+        >
+          View code
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -847,50 +898,38 @@ export function RepositoriesPage() {
           )}
 
           {!isLoading && !isError && repos && (
-            <div className="overflow-hidden rounded-xl border border-border bg-surface-raised shadow-card">
-              {repos.length === 0 ? (
-                <p className="px-4 py-8 text-center font-body text-sm text-text-muted">
-                  No repositories registered yet.
+            repos.length === 0 ? (
+              <div className="rounded-xl border border-border bg-surface-raised px-4 py-8 text-center shadow-card">
+                <p className="font-body text-sm font-medium text-text-primary">
+                  No repositories yet
                 </p>
-              ) : (
-                <table className="w-full text-left">
-                  <thead>
-                    <tr className="border-b border-border bg-paper-100">
-                      <th className="px-4 py-3 font-body text-xs font-medium uppercase tracking-wide text-text-muted">
-                        Name
-                      </th>
-                      <th className="px-4 py-3 font-body text-xs font-medium uppercase tracking-wide text-text-muted">
-                        Local path
-                      </th>
-                      <th className="px-4 py-3 font-body text-xs font-medium uppercase tracking-wide text-text-muted">
-                        Status
-                      </th>
-                      <th className="px-4 py-3 font-body text-xs font-medium uppercase tracking-wide text-text-muted">
-                        Git
-                      </th>
-                      <th className="px-4 py-3 font-body text-xs font-medium uppercase tracking-wide text-text-muted">
-                        Last verified
-                      </th>
-                      <th className="px-4 py-3 text-right font-body text-xs font-medium uppercase tracking-wide text-text-muted">
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {repos.map((repo) => (
-                      <RepoTableRow
-                        key={repo.id}
-                        repo={repo}
-                        isAdmin={isAdmin}
-                        onEdit={() =>
-                          setDrawer({ type: 'edit', repoId: repo.id })
-                        }
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
+                <p className="mt-1 font-body text-xs text-text-muted">
+                  {isAdmin
+                    ? 'Add a local git checkout so agents can work in worktrees.'
+                    : 'No repositories registered yet.'}
+                </p>
+                {isAdmin && (
+                  <Button
+                    type="button"
+                    className="mt-4"
+                    onClick={() => setDrawer({ type: 'create' })}
+                  >
+                    Add repository
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <div className="grid gap-3">
+                {repos.map((repo) => (
+                  <RepoCard
+                    key={repo.id}
+                    repo={repo}
+                    isAdmin={isAdmin}
+                    onEdit={() => setDrawer({ type: 'edit', repoId: repo.id })}
+                  />
+                ))}
+              </div>
+            )
           )}
         </div>
       )}

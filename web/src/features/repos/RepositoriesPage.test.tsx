@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   role: 'admin' as 'admin' | 'member',
   repos: [] as Repo[],
   syncStatus: undefined as DefaultBranchSyncStatus | undefined,
+  syncLoading: false,
   syncEnabledCalls: [] as Array<{ repoId: string; enabled: boolean }>,
   create: vi.fn(),
   update: vi.fn(),
@@ -88,7 +89,10 @@ vi.mock('./useRepos', () => ({
   useSetForgeToken: () => mutation(mocks.setToken),
   useDefaultBranchSync: (repoId: string, enabled: boolean) => {
     mocks.syncEnabledCalls.push({ repoId, enabled });
-    return { data: enabled ? mocks.syncStatus : undefined, isLoading: false };
+    return {
+      data: enabled && !mocks.syncLoading ? mocks.syncStatus : undefined,
+      isLoading: enabled && mocks.syncLoading,
+    };
   },
   useFetchDefaultBranch: () => mutation(mocks.fetch),
   usePushDefaultBranch: () => mutation(mocks.push),
@@ -120,12 +124,17 @@ function renderPage() {
   );
 }
 
+function openEditDrawer() {
+  fireEvent.click(screen.getByLabelText('Open coppice details'));
+}
+
 describe('RepositoriesPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.role = 'admin';
     mocks.repos = [sampleRepo];
     mocks.syncStatus = baseSyncStatus();
+    mocks.syncLoading = false;
     mocks.syncEnabledCalls = [];
     mocks.create.mockResolvedValue(sampleRepo);
     mocks.update.mockResolvedValue(sampleRepo);
@@ -146,6 +155,25 @@ describe('RepositoriesPage', () => {
       message: 'Default branch pulled',
       status: baseSyncStatus({ aheadCount: 0, behindCount: 0, canPull: false }),
     });
+  });
+
+  it('offers Add repository from an empty list for admins only', () => {
+    mocks.repos = [];
+    const admin = renderPage();
+
+    expect(screen.getByText('No repositories yet')).toBeVisible();
+    expect(
+      screen.getByText('Add a local git checkout so agents can work in worktrees.'),
+    ).toBeVisible();
+    expect(screen.getAllByRole('button', { name: 'Add repository' })).toHaveLength(2);
+    admin.unmount();
+
+    mocks.role = 'member';
+    renderPage();
+    expect(screen.getByText('No repositories registered yet.')).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: 'Add repository' }),
+    ).not.toBeInTheDocument();
   });
 
   it('opens a create drawer from Add repository and closes on Escape and backdrop', async () => {
@@ -177,7 +205,7 @@ describe('RepositoriesPage', () => {
   it('opens an edit drawer with verify, remove, and sync controls (no forge token)', () => {
     renderPage();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    openEditDrawer();
 
     const dialog = screen.getByRole('dialog', { name: 'Edit repository' });
     expect(dialog).toBeVisible();
@@ -197,7 +225,7 @@ describe('RepositoriesPage', () => {
     mocks.repos = [{ ...sampleRepo, forgeTokenNeedsReentry: true }];
     renderPage();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    openEditDrawer();
 
     const dialog = screen.getByRole('dialog', { name: 'Edit repository' });
     const field = within(dialog).getByLabelText('Token');
@@ -222,7 +250,9 @@ describe('RepositoriesPage', () => {
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sync' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('repo-git-status')).not.toBeInTheDocument();
-    expect(screen.getByText('—')).toBeVisible();
+    expect(screen.queryByLabelText('Open coppice details')).not.toBeInTheDocument();
+    expect(screen.queryByText('Clean working tree')).not.toBeInTheDocument();
+    expect(screen.queryByText('working tree dirty')).not.toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Token')).not.toBeInTheDocument();
     expect(
@@ -237,6 +267,10 @@ describe('RepositoriesPage', () => {
   it('enables Sync when clean and disables it when dirty', () => {
     const clean = renderPage();
     expect(screen.getByRole('button', { name: 'Sync' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Sync' })).toHaveAttribute(
+      'title',
+      'Fetch remote, then pull when behind or push when ahead',
+    );
     clean.unmount();
 
     mocks.syncStatus = baseSyncStatus({
@@ -245,7 +279,145 @@ describe('RepositoriesPage', () => {
       canPull: false,
     });
     renderPage();
-    expect(screen.getByRole('button', { name: 'Sync' })).toBeDisabled();
+    const sync = screen.getByRole('button', { name: 'Sync' });
+    expect(sync).toBeDisabled();
+    expect(sync).toHaveAttribute('title', 'Working tree is dirty');
+  });
+
+  it('shows branch, sync, and working-tree chips for a clean tree', () => {
+    mocks.syncStatus = baseSyncStatus({
+      localSha: 'a1b2c3d4e5f6789012345678901234567890abcd',
+      aheadCount: 0,
+      behindCount: 0,
+      workingTreeClean: true,
+    });
+    renderPage();
+
+    const git = screen.getByTestId('repo-git-status');
+    expect(within(git).getByText('main · a1b2c3d')).toBeVisible();
+    expect(within(git).getByText('in sync with remote')).toBeVisible();
+    expect(within(git).getByText('Clean working tree')).toBeVisible();
+  });
+
+  it('shows branch, sync, and working-tree chips for a dirty tree', () => {
+    mocks.syncStatus = baseSyncStatus({
+      aheadCount: 2,
+      behindCount: 1,
+      workingTreeClean: false,
+    });
+    renderPage();
+
+    const git = screen.getByTestId('repo-git-status');
+    expect(within(git).getByText('main · aaaaaaa')).toBeVisible();
+    expect(within(git).getByText('ahead 2, behind 1')).toBeVisible();
+    expect(within(git).getByText('working tree dirty')).toBeVisible();
+  });
+
+  it('shows the branch alone when the local SHA is missing', () => {
+    mocks.syncStatus = baseSyncStatus({
+      localSha: null,
+      aheadCount: 0,
+      behindCount: 0,
+    });
+    renderPage();
+
+    const git = screen.getByTestId('repo-git-status');
+    expect(within(git).getByText('main')).toBeVisible();
+    expect(within(git).queryByText(/main ·/)).not.toBeInTheDocument();
+  });
+
+  it('shows a git status skeleton while sync status loads', () => {
+    mocks.syncLoading = true;
+    renderPage();
+
+    expect(screen.getByText('Checking git status…')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Sync' })).toHaveAttribute(
+      'title',
+      'Checking git status…',
+    );
+    expect(screen.queryByTestId('repo-git-status')).not.toBeInTheDocument();
+  });
+
+  it('shows a verification error in the git row when the repo is not ready', () => {
+    mocks.repos = [
+      {
+        ...sampleRepo,
+        verificationStatus: 'path_missing',
+        verificationError: 'Folder not found',
+      },
+    ];
+    renderPage();
+
+    expect(screen.getByText('Folder not found')).toHaveAttribute(
+      'title',
+      'Folder not found',
+    );
+    expect(screen.queryByTestId('repo-git-status')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sync' })).toHaveAttribute(
+      'title',
+      'Repository is not ready',
+    );
+    expect(mocks.syncEnabledCalls.every((call) => !call.enabled)).toBe(true);
+  });
+
+  it('opens the edit drawer from the card, not from Sync or View code', () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    renderPage();
+
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    const sync = screen.getByRole('button', { name: 'Sync' });
+    const view = screen.getByRole('button', { name: 'View code' });
+    for (const button of [sync, view]) {
+      expect(button.className).toContain('px-2.5');
+      expect(button.className).toContain('text-xs');
+      expect(button.className).toContain('w-full');
+      expect(button.className).not.toContain('py-2');
+      expect(button.className).not.toContain('py-1.5');
+    }
+    expect(sync.parentElement?.className).toContain('md:grid-cols-2');
+    expect(sync.parentElement?.className).toContain('grid-cols-1');
+
+    fireEvent.click(sync);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.keyDown(sync, { key: ' ' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    fireEvent.click(view);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(open).toHaveBeenCalledWith(
+      `/code?repoId=${sampleRepo.id}`,
+      '_blank',
+      'noopener,noreferrer',
+    );
+
+    const card = screen.getByLabelText('Open coppice details');
+    fireEvent.keyDown(card, { key: 'Enter' });
+    expect(screen.getByRole('dialog', { name: 'Edit repository' })).toBeVisible();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    fireEvent.keyDown(card, { key: ' ' });
+    expect(screen.getByRole('dialog', { name: 'Edit repository' })).toBeVisible();
+    open.mockRestore();
+  });
+
+  it('puts the full remote and path on truncated meta text', () => {
+    renderPage();
+
+    expect(screen.getByText(sampleRepo.remoteUrl!)).toHaveAttribute(
+      'title',
+      sampleRepo.remoteUrl,
+    );
+    expect(screen.getByText(sampleRepo.localPath)).toHaveAttribute(
+      'title',
+      sampleRepo.localPath,
+    );
+
+    openEditDrawer();
+    const dialog = screen.getByRole('dialog', { name: 'Edit repository' });
+    const path = within(dialog).getByDisplayValue(sampleRepo.localPath);
+    expect(path).toBeVisible();
+    expect(path).not.toHaveAttribute('title');
   });
 
   it('Sync calls the sync endpoint', async () => {
@@ -261,7 +433,7 @@ describe('RepositoriesPage', () => {
   it('keeps Fetch / Pull / Push in the edit drawer', () => {
     renderPage();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    openEditDrawer();
 
     const dialog = screen.getByRole('dialog', { name: 'Edit repository' });
     const sync = within(dialog).getByTestId('default-branch-sync');
@@ -274,7 +446,7 @@ describe('RepositoriesPage', () => {
 
   it('cancel or confirm remove repository', async () => {
     renderPage();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    openEditDrawer();
     const edit = screen.getByRole('dialog', { name: 'Edit repository' });
     fireEvent.click(within(edit).getByRole('button', { name: 'Remove' }));
     let dialog = await screen.findByRole('dialog', { name: 'Remove repository "coppice"?' });
