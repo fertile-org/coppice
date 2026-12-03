@@ -42,6 +42,12 @@ export const pages: Pages = {
         imageAlt: 'Le tableau, avec des tickets en cours, en revue, en QA, et un ticket qui attend une personne.',
       },
       {
+        title: 'Voir comment le changement a été vérifié',
+        body: 'Le ticket liste chaque point du plan à vérifier, comment il a été vérifié, et une capture de l’écran. Vous voyez à quoi le changement ressemble avant d’accepter le travail.',
+        imageAlt:
+          'QA evidence pour un interrupteur de mode sombre. Trois vérifications sont marquées comme faites, chacune avec une courte note et une capture de Settings.',
+      },
+      {
         title: 'Relire les changements de code',
         body: 'Lisez le diff dans l’application et commentez n’importe quelle ligne. Rien ne compte comme terminé tant que vous ne l’avez pas accepté. Accepter et Merge restent deux choix distincts.',
         imageAlt:

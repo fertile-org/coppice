@@ -40,6 +40,12 @@ export const pages = {
         imageAlt: 'The board, with tickets in progress, in review, in QA, and waiting for a person.',
       },
       {
+        title: 'See how it was checked',
+        body: 'The ticket lists each check from the plan, how it was checked, and a screenshot of the screen. You can see whether the change looks right before you accept the work.',
+        imageAlt:
+          'QA evidence for a dark mode toggle. Three checks are marked met, each with a short note and a screenshot of Settings.',
+      },
+      {
         title: 'Review the code changes',
         body: 'Read the diff in the app and comment on any line. Nothing counts as done until you accept it. Accept and Merge stay separate choices.',
         imageAlt:

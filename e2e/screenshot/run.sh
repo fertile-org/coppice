@@ -197,6 +197,12 @@ case "$cmd" in
     cd "$root"
     COPPICE_SCREENSHOT_CONFIG="$COPPICE_SCREENSHOT_CONFIG" node e2e/screenshot/capture-articles.mjs
     ;;
+  qa)
+    if [ "${COPPICE_SCREENSHOT_LOCAL:-}" != 1 ]; then
+      load_pointer
+    fi
+    node e2e/screenshot/capture-qa.mjs
+    ;;
   down)
     if [ -f "$pointer" ]; then
       load_pointer
@@ -208,7 +214,7 @@ case "$cmd" in
     fi
     ;;
   *)
-    printf '%s\n' "usage: run.sh up|stack|docs|articles|down" >&2
+    printf '%s\n' "usage: run.sh up|stack|docs|articles|qa|down" >&2
     exit 1
     ;;
 esac
