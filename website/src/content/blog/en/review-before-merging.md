@@ -3,7 +3,7 @@ title: How to review AI-generated code before merging
 description: "What to check in an AI agent's diff before you merge it, and three ways to review agent code: in git, with a second agent, or with a plan you approve first."
 answer: "Check the diff against what you asked for: files it should not touch, error handling, new dependencies, and tests that really cover the change. You can review in git or a pull request, ask a second agent for a first pass, or use a board like Coppice, where you approve a plan before any code is written and review the diff against that plan before it merges."
 published: "2026-11-07"
-updated: "2026-11-09"
+updated: "2026-12-02"
 author: Coppice
 authorType: Organization
 draft: false
@@ -18,7 +18,7 @@ keywords:
 
 Agents write code faster than you can read it. A small request can come back as a large diff, with changes you didn't ask for, and a summary that says everything works. Reading every line takes too long. Skimming lets mistakes through. The same gap grows when [several agents](/blog/multi-agent-coding) can change the code.
 
-The hard part is knowing what the agent was supposed to do. Without that, you can't tell whether a change belongs in the diff or is scope nobody asked for.
+The hard part is knowing what the agent was supposed to do. Without that, you can't tell whether a change belongs in the diff or is scope nobody asked for. A diff also does not show how a screen looks. [How do you review UI changes made by an AI coding agent?](/blog/review-ui-changes) is about that.
 
 ## What to check in the diff
 
