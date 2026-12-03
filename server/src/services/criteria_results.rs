@@ -262,7 +262,7 @@ pub fn qa_evidence_media_type(file: &str) -> &'static str {
 /// Lowercase, collapse spaces, and drop a trailing "(verified by …)" or
 /// "— verified by …", so an agent's echo of a criterion still matches.
 fn normalize(text: &str) -> String {
-    let lower = text.to_lowercase();
+    let lower = text.to_lowercase().replace('`', "");
     let mut core = lower.as_str();
     for marker in [
         "(verified by",
@@ -371,6 +371,27 @@ mod tests {
             view[0].evidence.as_deref(),
             Some("evidence for refuses the drag")
         );
+    }
+
+    #[test]
+    fn an_echo_without_backticks_still_matches_when_counts_differ() {
+        let criteria = vec![
+            "Returns `matchedIn` and a snippet".to_string(),
+            "Archived tickets need `includeArchived: true`".to_string(),
+        ];
+        let stored = stored(
+            "abc",
+            vec![
+                result("Returns matchedIn and a snippet", CriterionStatus::Met),
+                result("Extra split entry", CriterionStatus::Met),
+                result(
+                    "Archived tickets need includeArchived: true",
+                    CriterionStatus::Met,
+                ),
+            ],
+        );
+        let view = criteria_view(&criteria, Some(&stored), Some("abc"));
+        assert!(view.iter().all(|item| item.status == CriterionStatus::Met));
     }
 
     #[test]

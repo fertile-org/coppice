@@ -1186,7 +1186,10 @@ impl<'a> PlanningService<'a> {
         ticket_id: Id,
     ) -> Result<VerificationBrief, PlanError> {
         let criteria = match self.approved_plan(ticket_id).await? {
-            Some(plan) => plan::plan_criteria(&plan.markdown),
+            Some(plan) => {
+                let ticket = TicketService::new(self.pool).get(ticket_id).await?;
+                plan::current_plan_criteria(&ticket.ticket.description, &plan.markdown)
+            }
             None => {
                 let ticket = TicketService::new(self.pool).get(ticket_id).await?;
                 crate::services::result_contract::criteria_from_description(

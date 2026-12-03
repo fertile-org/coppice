@@ -466,6 +466,21 @@ pub fn approved_plan_section_body(plan_comment: &str) -> String {
     }
 }
 
+/// The criteria agents work to and QC reports against. After approval the Tech
+/// Lead may revise the description's `## Approved plan` section, so its
+/// criteria win over the stored plan's. Without that section, or without
+/// criteria in it, the stored plan's apply.
+pub fn current_plan_criteria(description: &str, plan_markdown: &str) -> Vec<String> {
+    let refined = description.find(APPROVED_PLAN_SECTION).map(|start| {
+        let rest = &description[start + APPROVED_PLAN_SECTION.len()..];
+        plan_criteria(&rest[..rest.find("\n## ").unwrap_or(rest.len())])
+    });
+    match refined {
+        Some(criteria) if !criteria.is_empty() => criteria,
+        _ => plan_criteria(plan_markdown),
+    }
+}
+
 /// Heading a revised plan opens with, one line per change request.
 pub const REVISED_CHANGES_HEADING: &str = "### Changes requested";
 
@@ -720,6 +735,25 @@ mod tests {
             ]
         );
         assert_eq!(format_plan(markdown), markdown.trim());
+    }
+
+    #[test]
+    fn a_refined_description_section_overrides_the_stored_plan_criteria() {
+        let stored = "## Plan\n\n### Acceptance criteria\n- [ ] One\n- [ ] Two\n";
+        let description = "Original.\n\n## Approved plan\n\n### Approach\nX.\n\n### Acceptance criteria\n- [ ] One\n- [ ] Two, refined\n- [ ] Three\n\n### Risks\nNone.\n\n## Other\n- [ ] Not a criterion";
+        assert_eq!(
+            current_plan_criteria(description, stored),
+            vec!["One", "Two, refined", "Three"]
+        );
+        assert_eq!(
+            current_plan_criteria("No section.", stored),
+            vec!["One", "Two"]
+        );
+        let no_criteria = "## Approved plan\n\n### Approach\nX.\n";
+        assert_eq!(
+            current_plan_criteria(no_criteria, stored),
+            vec!["One", "Two"]
+        );
     }
 
     #[test]

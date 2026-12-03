@@ -1410,10 +1410,11 @@ async fn with_approved_plan(
         })?;
     let ticket_id = ticket.ticket.id;
     let status = ticket.ticket.status;
+    let description = ticket.ticket.description.clone();
     let mut response = ticket_to_response(ticket);
     let (criteria_commit_sha, criteria) = match &plan {
         Some(plan) => {
-            let texts = crate::copy::plan::plan_criteria(&plan.markdown);
+            let texts = crate::copy::plan::current_plan_criteria(&description, &plan.markdown);
             let stored = crate::services::criteria_results::CriteriaResultsService::new(pool)
                 .get(ticket_id)
                 .await?;
