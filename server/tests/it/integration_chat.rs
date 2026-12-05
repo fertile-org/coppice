@@ -3442,3 +3442,333 @@ async fn accept_ticket_proposal_rejects_unknown_selected_child_ids() {
     assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
     assert_eq!(ticket_count(pool, &board_id).await, before);
 }
+
+fn copy_tree(src: &std::path::Path, dst: &std::path::Path) {
+    std::fs::create_dir_all(dst).unwrap();
+    for entry in std::fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        let target = dst.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+async fn chat_json(
+    app: &axum::Router,
+    method: &str,
+    path: &str,
+    body: serde_json::Value,
+    cookie: &str,
+    csrf: &str,
+) -> serde_json::Value {
+    let req = if body.is_null() {
+        common::json_request(method, path, "", cookie, csrf)
+    } else {
+        common::json_request(method, path, &body.to_string(), cookie, csrf)
+    };
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert!(
+        res.status().is_success(),
+        "{method} {path} -> {}",
+        res.status()
+    );
+    common::json_body(res).await
+}
+
+async fn add_mcp_fake_plugin(
+    app: &axum::Router,
+    cookie: &str,
+    csrf: &str,
+) -> (Id, tempfile::TempDir) {
+    let plugins = tempfile::tempdir().unwrap();
+    let name = "mcp-fake";
+    copy_tree(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../fixtures/plugins")
+            .join(name),
+        &plugins.path().join(name),
+    );
+    let dir = chat_json(
+        app,
+        "POST",
+        "/api/plugin-dirs",
+        serde_json::json!({ "path": plugins.path().to_string_lossy() }),
+        cookie,
+        csrf,
+    )
+    .await;
+    let listed = chat_json(app, "GET", "/api/plugins", serde_json::Value::Null, cookie, csrf).await;
+    let plugin_id = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["pluginDirId"] == dir["id"] && p["name"] == name)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    chat_json(
+        app,
+        "PUT",
+        &format!("/api/plugins/{plugin_id}/settings"),
+        serde_json::json!({ "values": { "FAKE_MCP_BIN": env!("CARGO_BIN_EXE_fake-mcp") } }),
+        cookie,
+        csrf,
+    )
+    .await;
+    chat_json(
+        app,
+        "PATCH",
+        &format!("/api/plugins/{plugin_id}"),
+        serde_json::json!({ "enabled": true }),
+        cookie,
+        csrf,
+    )
+    .await;
+    (plugin_id.parse().unwrap(), plugins)
+}
+
+async fn await_agent_message(
+    app: &axum::Router,
+    cookie: &str,
+    csrf: &str,
+    session_id: &str,
+) -> serde_json::Value {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let list = app
+            .clone()
+            .oneshot(common::json_request(
+                "GET",
+                &format!("/api/chat/sessions/{session_id}/messages"),
+                "",
+                cookie,
+                csrf,
+            ))
+            .await
+            .unwrap();
+        let messages: serde_json::Value = common::json_body(list).await;
+        if let Some(msg) = messages["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["role"] == "agent")
+        {
+            return msg.clone();
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no agent message"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test]
+async fn chat_granted_write_tool_proposes_call_tool() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+
+    let (_state, app, cookie, csrf, env) = common::bootstrap_and_login_with_state_and_workers(
+        "chat_plugin_call_tool_granted",
+        |_| {},
+    )
+    .await;
+    let (plugin_id, _plugins) = add_mcp_fake_plugin(&app, &cookie, &csrf).await;
+    let agent_id =
+        common::create_agent_with_preset_key(&app, "backend_engineer", "BE", &cookie, &csrf).await;
+    chat_json(
+        &app,
+        "PUT",
+        &format!("/api/agents/{agent_id}/plugins"),
+        serde_json::json!({ "pluginIds": [plugin_id] }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let session_id = start_chat_session(&app, &cookie, &csrf, &agent_id, None).await;
+
+    let posted = app
+        .clone()
+        .oneshot(common::json_request(
+            "POST",
+            &format!("/api/chat/sessions/{session_id}/messages"),
+            r#"{"body":"Please write a note"}"#,
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(posted.status(), StatusCode::CREATED);
+    let post_body: serde_json::Value = common::json_body(posted).await;
+    let run_id = post_body["runId"].as_str().unwrap();
+
+    let (message_id, _proposal_id) =
+        await_agent_proposal(&app, &cookie, &csrf, &session_id).await;
+    let messages = chat_json(
+        &app,
+        "GET",
+        &format!("/api/chat/sessions/{session_id}/messages"),
+        serde_json::Value::Null,
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let agent = messages["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == message_id)
+        .unwrap();
+    assert_eq!(agent["actionMetadata"]["proposals"][0]["type"], "call_tool");
+    assert_eq!(agent["actionMetadata"]["proposals"][0]["plugin"], "mcp-fake");
+    assert_eq!(agent["actionMetadata"]["proposals"][0]["tool"], "write_note");
+
+    let run = chat_json(
+        &app,
+        "GET",
+        &format!("/api/agent-runs/{run_id}"),
+        serde_json::Value::Null,
+        &cookie,
+        &csrf,
+    )
+    .await;
+    assert_eq!(run["run"]["status"], "succeeded");
+    let worktree = run["run"]["worktreePath"].as_str().unwrap();
+    assert!(
+        std::path::Path::new(worktree).starts_with(env.worktrees.path()),
+        "{worktree}"
+    );
+    let context = std::fs::read_to_string(
+        std::path::Path::new(worktree)
+            .join(".agent")
+            .join("context.md"),
+    )
+    .expect("context.md");
+    assert!(context.contains("## What you can do for the user"), "{context}");
+    assert!(context.contains("`mcp-fake/write_note`"), "{context}");
+    assert!(context.contains("(*proposable only*)"), "{context}");
+    assert!(context.contains("coppice-assistant"), "{context}");
+    assert!(!context.contains("# Proposable write tools"), "{context}");
+    assert!(!context.contains("inputSchema"), "{context}");
+}
+
+#[tokio::test]
+async fn chat_without_write_tools_explains_enablement_and_omits_capability() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+
+    let (_state, app, cookie, csrf, env) = common::bootstrap_and_login_with_state_and_workers(
+        "chat_plugin_call_tool_ungranted",
+        |_| {},
+    )
+    .await;
+    let agent_id =
+        common::create_agent_with_preset_key(&app, "backend_engineer", "BE", &cookie, &csrf).await;
+    let session_id = start_chat_session(&app, &cookie, &csrf, &agent_id, None).await;
+
+    let posted = app
+        .clone()
+        .oneshot(common::json_request(
+            "POST",
+            &format!("/api/chat/sessions/{session_id}/messages"),
+            r#"{"body":"Post this to social"}"#,
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(posted.status(), StatusCode::CREATED);
+    let post_body: serde_json::Value = common::json_body(posted).await;
+    let run_id = post_body["runId"].as_str().unwrap();
+
+    let agent = await_agent_message(&app, &cookie, &csrf, &session_id).await;
+    let body = agent["body"].as_str().unwrap();
+    assert!(body.contains("Agent → Skills"), "{body}");
+    assert!(agent["actionMetadata"]["proposals"].is_null() || agent["actionMetadata"]["proposals"]
+        .as_array()
+        .map(|a| a.is_empty())
+        .unwrap_or(true));
+
+    let run = chat_json(
+        &app,
+        "GET",
+        &format!("/api/agent-runs/{run_id}"),
+        serde_json::Value::Null,
+        &cookie,
+        &csrf,
+    )
+    .await;
+    assert_eq!(run["run"]["status"], "succeeded");
+    let worktree = run["run"]["worktreePath"].as_str().unwrap();
+    assert!(std::path::Path::new(worktree).starts_with(env.worktrees.path()));
+    let context = std::fs::read_to_string(
+        std::path::Path::new(worktree)
+            .join(".agent")
+            .join("context.md"),
+    )
+    .expect("context.md");
+    assert!(!context.contains("## What you can do for the user"), "{context}");
+    assert!(!context.contains("# Proposable write tools"), "{context}");
+    assert!(!context.contains("coppice-assistant"), "{context}");
+}
+
+#[tokio::test]
+async fn chat_ambiguous_recipient_asks_one_question_without_call_tool() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+
+    let (_state, app, cookie, csrf, _env) = common::bootstrap_and_login_with_state_and_workers(
+        "chat_plugin_call_tool_ambiguous",
+        |_| {},
+    )
+    .await;
+    let agent_id =
+        common::create_agent_with_preset_key(&app, "backend_engineer", "BE", &cookie, &csrf).await;
+    let session_id = start_chat_session(&app, &cookie, &csrf, &agent_id, None).await;
+
+    let posted = app
+        .clone()
+        .oneshot(common::json_request(
+            "POST",
+            &format!("/api/chat/sessions/{session_id}/messages"),
+            r#"{"body":"Reply to that email"}"#,
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(posted.status(), StatusCode::CREATED);
+
+    let questions_message_id = await_agent_questions(&app, &cookie, &csrf, &session_id).await;
+    let messages = chat_json(
+        &app,
+        "GET",
+        &format!("/api/chat/sessions/{session_id}/messages"),
+        serde_json::Value::Null,
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let agent = messages["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == questions_message_id)
+        .unwrap();
+    let questions = agent["actionMetadata"]["questions"].as_array().unwrap();
+    assert_eq!(questions.len(), 1);
+    assert!(agent["actionMetadata"]["proposals"].is_null() || agent["actionMetadata"]["proposals"]
+        .as_array()
+        .map(|a| a.is_empty())
+        .unwrap_or(true));
+}

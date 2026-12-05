@@ -1,0 +1,13 @@
+{
+  "status": "done",
+  "summary": "Before I draft the reply, one quick question:",
+  "changedFiles": [],
+  "testsRun": [],
+  "blockers": [],
+  "questions": [
+    {
+      "question": "Which recipient should get the email?",
+      "choices": ["alice@example.com", "bob@example.com"]
+    }
+  ]
+}

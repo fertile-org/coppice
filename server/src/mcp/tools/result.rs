@@ -175,7 +175,7 @@ async fn refuse_invalid_call_tool_actions(
     result: &AgentRunResult,
 ) -> Result<(), ToolError> {
     use crate::domain::chat_action::{
-        parse_chat_actions, validate_call_tool_against_lookup, CallToolLookup, ChatAction,
+        parse_chat_actions, validate_call_tool_against_lookup, ChatAction,
     };
     let AgentRunResult::Done {
         actions: Some(actions),
@@ -214,19 +214,13 @@ async fn refuse_invalid_call_tool_actions(
         else {
             continue;
         };
-        let lookup = match ctx
+        let lookup = ctx
             .state
             .tools
-            .lookup_proposable_write_tool(&ctx.scope.plugin_ids, &plugin_names, plugin, tool)
-            .await
-        {
-            Some(found) => CallToolLookup::Found {
-                read_only: false,
-                input_schema: found.input_schema,
-            },
-            None => CallToolLookup::Missing,
-        };
-        validate_call_tool_against_lookup(i, args, &lookup).map_err(ToolError::InvalidArgs)?;
+            .lookup_granted_plugin_tool(&ctx.scope.plugin_ids, &plugin_names, plugin, tool)
+            .await;
+        validate_call_tool_against_lookup(i, plugin, tool, args, &lookup)
+            .map_err(ToolError::InvalidArgs)?;
     }
     Ok(())
 }

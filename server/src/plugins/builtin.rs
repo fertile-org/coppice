@@ -29,7 +29,14 @@ pub const BUILTIN_SKILLS: &[(&str, &str)] = &[
         "coppice-git",
         include_str!("../../builtin-plugins/coppice/skills/coppice-git/SKILL.md"),
     ),
+    (
+        "coppice-assistant",
+        include_str!("../../builtin-plugins/coppice/skills/coppice-assistant/SKILL.md"),
+    ),
 ];
+
+/// Built-in skill listed in Conversation chat only when proposable write tools exist.
+pub const COPPICE_ASSISTANT_SKILL: &str = "coppice-assistant";
 
 const DESIGN_PLUGIN_JSON: &str =
     include_str!("../../builtin-plugins/design/.claude-plugin/plugin.json");
@@ -133,5 +140,12 @@ mod tests {
             .path()
             .join("design/.claude-plugin/plugin.json")
             .is_file());
+        assert!(dir
+            .path()
+            .join("coppice/skills/coppice-assistant/SKILL.md")
+            .is_file());
+        assert!(BUILTIN_SKILLS
+            .iter()
+            .any(|(id, _)| *id == COPPICE_ASSISTANT_SKILL));
     }
 }

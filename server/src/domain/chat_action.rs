@@ -201,15 +201,19 @@ pub enum CallToolLookup {
 /// Reject unknown/ungranted tools, read-only tools, and missing `input_schema.required` keys.
 pub fn validate_call_tool_against_lookup(
     index: usize,
+    plugin: &str,
+    tool: &str,
     args: &Value,
     lookup: &CallToolLookup,
 ) -> Result<(), String> {
     match lookup {
         CallToolLookup::Missing => Err(format!(
-            "call_tool at index {index}: unknown tool or plugin not granted to this agent"
+            "call_tool at index {index}: `{plugin}/{tool}` is not granted. \
+             Install or enable the plugin and assign it under Agent → Skills, then propose again."
         )),
         CallToolLookup::Found { read_only: true, .. } => Err(format!(
-            "call_tool at index {index}: read-only tools are called directly; do not propose them"
+            "call_tool at index {index}: `{plugin}/{tool}` is read-only — \
+             call it directly via MCP; do not propose `call_tool`"
         )),
         CallToolLookup::Found {
             read_only: false,
@@ -515,12 +519,22 @@ mod tests {
 
     #[test]
     fn call_tool_lookup_rejects_unknown_readonly_and_missing_required() {
-        assert!(validate_call_tool_against_lookup(0, &json!({}), &CallToolLookup::Missing)
-            .unwrap_err()
-            .contains("unknown tool"));
+        let missing = validate_call_tool_against_lookup(
+            0,
+            "social",
+            "post",
+            &json!({}),
+            &CallToolLookup::Missing,
+        )
+        .unwrap_err();
+        assert!(missing.contains("not granted"), "{missing}");
+        assert!(missing.contains("Agent → Skills"), "{missing}");
+        assert!(missing.contains("social/post"), "{missing}");
 
         let err = validate_call_tool_against_lookup(
             0,
+            "mail",
+            "list",
             &json!({}),
             &CallToolLookup::Found {
                 read_only: true,
@@ -529,9 +543,13 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("read-only"), "{err}");
+        assert!(err.contains("call it directly via MCP"), "{err}");
+        assert!(err.contains("mail/list"), "{err}");
 
         let err = validate_call_tool_against_lookup(
             0,
+            "mail",
+            "send",
             &json!({ "other": 1 }),
             &CallToolLookup::Found {
                 read_only: false,
@@ -546,6 +564,8 @@ mod tests {
 
         validate_call_tool_against_lookup(
             0,
+            "mail",
+            "send",
             &json!({ "text": "hi", "to": "a@b.c" }),
             &CallToolLookup::Found {
                 read_only: false,

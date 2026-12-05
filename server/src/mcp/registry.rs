@@ -189,6 +189,47 @@ impl ToolRegistry {
             .find(|t| t.plugin == plugin && t.tool == tool)
     }
 
+    /// Classify a proposed `call_tool` against granted plugin tools (write or read-only).
+    pub async fn lookup_granted_plugin_tool(
+        &self,
+        plugin_ids: &[Id],
+        plugin_names: &[(Id, String)],
+        plugin: &str,
+        tool: &str,
+    ) -> crate::domain::chat_action::CallToolLookup {
+        use crate::domain::chat_action::CallToolLookup;
+        if plugin_ids.is_empty() {
+            return CallToolLookup::Missing;
+        }
+        let scope = approved_call_scope(plugin_ids);
+        let exposed = crate::mcp::proxy::naming::exposed_name(plugin, tool);
+        for (_index, sourced) in self.resolve_unfiltered(&scope).await {
+            if sourced.source != SourceKind::Plugin || is_design_tool(&sourced.def.name) {
+                continue;
+            }
+            if sourced.def.name != exposed {
+                continue;
+            }
+            let Some(plugin_id) = sourced.plugin_id else {
+                continue;
+            };
+            if !plugin_ids.contains(&plugin_id) {
+                continue;
+            }
+            if !plugin_names
+                .iter()
+                .any(|(id, name)| *id == plugin_id && name == plugin)
+            {
+                continue;
+            }
+            return CallToolLookup::Found {
+                read_only: sourced.def.read_only,
+                input_schema: sourced.def.input_schema.clone(),
+            };
+        }
+        CallToolLookup::Missing
+    }
+
     /// Run a previously approved plugin write tool. Bypasses `allowed_for`;
     /// unreachable from the `/mcp` handler. Does not write `run_tool_calls`.
     pub async fn call_approved_plugin(

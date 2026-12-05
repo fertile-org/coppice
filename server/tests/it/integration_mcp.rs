@@ -342,6 +342,7 @@ async fn skill_list_returns_builtin_skills() {
         "coppice-tech-lead-review",
         "coppice-qc-verification",
         "coppice-git",
+        "coppice-assistant",
     ] {
         assert!(ids.contains(&id), "missing {id} in {ids:?}");
     }

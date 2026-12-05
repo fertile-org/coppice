@@ -675,6 +675,7 @@ async fn execute_job(
         thread_excerpt: context_thread_excerpt,
         has_attachments: false,
         planning_run: false,
+        proposable_write_tools: &[],
     };
     let skills = state.skills.skills_for(&plugin_ids);
     let required = required_skill(
@@ -1072,6 +1073,7 @@ fn chat_context_input_base<'a>(
         thread_excerpt: None,
         has_attachments: false,
         planning_run: false,
+        proposable_write_tools: &[],
     }
 }
 
@@ -1101,21 +1103,32 @@ async fn write_chat_context(
             mode_label: "Chat",
         });
     }
-    let skills = state.skills.skills_for(plugin_ids);
-    let mut markdown = build_tool_first_context(&input, &skills, None);
-    append_proposable_write_tools(&mut markdown, state, pool, plugin_ids).await;
+    let write_tools = load_proposable_write_tools(state, pool, plugin_ids).await;
+    let capability: Vec<crate::services::context_builder::CapabilityTool<'_>> = write_tools
+        .iter()
+        .map(|t| crate::services::context_builder::CapabilityTool {
+            plugin: t.plugin.as_str(),
+            tool: t.tool.as_str(),
+            description: t.description.as_str(),
+        })
+        .collect();
+    input.proposable_write_tools = &capability;
+    let mut skills = state.skills.skills_for(plugin_ids);
+    if write_tools.is_empty() {
+        skills.retain(|s| s.id != crate::plugins::builtin::COPPICE_ASSISTANT_SKILL);
+    }
+    let markdown = build_tool_first_context(&input, &skills, None);
     write_context_document(cwd, &markdown)?;
     Ok(())
 }
 
-async fn append_proposable_write_tools(
-    markdown: &mut String,
+async fn load_proposable_write_tools(
     state: &AppState,
     pool: &PgPool,
     plugin_ids: &[Id],
-) {
+) -> Vec<crate::mcp::registry::ProposableWriteTool> {
     if plugin_ids.is_empty() {
-        return;
+        return Vec::new();
     }
     let plugin_names: Vec<(Id, String)> =
         match sqlx::query_as("SELECT id, name FROM plugins WHERE id = ANY($1)")
@@ -1126,35 +1139,13 @@ async fn append_proposable_write_tools(
             Ok(rows) => rows,
             Err(err) => {
                 tracing::warn!(error = %err, "failed to load plugin names for proposable tools");
-                return;
+                return Vec::new();
             }
         };
-    let tools = state
+    state
         .tools
         .proposable_write_tools(plugin_ids, &plugin_names)
-        .await;
-    if tools.is_empty() {
-        return;
-    }
-    markdown.push_str(
-        "\n# Proposable write tools\n\n\
-         These tools are **not** callable via `/mcp`. Propose them with \
-         `result_submit` `actions` as `call_tool { plugin, tool, args, summary }`. \
-         Nothing runs until the human Approves.\n\n",
-    );
-    for tool in &tools {
-        markdown.push_str(&format!(
-            "- `{}/{}` — {}\n",
-            tool.plugin, tool.tool, tool.description
-        ));
-        if let Ok(schema) = serde_json::to_string_pretty(&tool.input_schema) {
-            markdown.push_str("  inputSchema:\n");
-            for line in schema.lines() {
-                markdown.push_str(&format!("  {line}\n"));
-            }
-        }
-    }
-    markdown.push('\n');
+        .await
 }
 
 #[allow(clippy::too_many_arguments)]

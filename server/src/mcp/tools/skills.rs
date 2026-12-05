@@ -1,6 +1,9 @@
+use crate::domain::context_profile::ContextProfile;
+use crate::domain::Id;
 use crate::mcp::catalog::object;
 use crate::mcp::protocol::ToolDefinition;
 use crate::mcp::tools::{ToolCtx, ToolError};
+use crate::plugins::builtin::COPPICE_ASSISTANT_SKILL;
 use crate::plugins::coppice_git_skill::{augment_coppice_git_body, is_coppice_git_skill};
 use serde_json::{json, Value};
 
@@ -35,14 +38,34 @@ pub async fn dispatch(name: &str, ctx: &ToolCtx<'_>, args: Value) -> Result<Valu
 }
 
 pub async fn call_skill_list(ctx: &ToolCtx<'_>, _args: Value) -> Result<Value, ToolError> {
-    let skills: Vec<Value> = ctx
-        .state
-        .skills
-        .skills_for(&ctx.scope.plugin_ids)
+    let mut skills = ctx.state.skills.skills_for(&ctx.scope.plugin_ids);
+    if ctx.scope.profile == ContextProfile::Conversation
+        && !conversation_has_proposable_write_tools(ctx).await?
+    {
+        skills.retain(|s| s.id != COPPICE_ASSISTANT_SKILL);
+    }
+    let skills: Vec<Value> = skills
         .into_iter()
         .map(|s| json!({ "id": s.id, "description": s.description }))
         .collect();
     Ok(json!({ "skills": skills }))
+}
+
+async fn conversation_has_proposable_write_tools(ctx: &ToolCtx<'_>) -> Result<bool, ToolError> {
+    if ctx.scope.plugin_ids.is_empty() {
+        return Ok(false);
+    }
+    let plugin_names: Vec<(Id, String)> =
+        sqlx::query_as("SELECT id, name FROM plugins WHERE id = ANY($1)")
+            .bind(&ctx.scope.plugin_ids)
+            .fetch_all(ctx.pool)
+            .await?;
+    Ok(!ctx
+        .state
+        .tools
+        .proposable_write_tools(&ctx.scope.plugin_ids, &plugin_names)
+        .await
+        .is_empty())
 }
 
 pub async fn call_skill_load(ctx: &ToolCtx<'_>, args: Value) -> Result<Value, ToolError> {

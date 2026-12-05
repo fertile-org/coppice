@@ -367,6 +367,7 @@ async fn drive_plan_run(
         thread_excerpt: Some(""),
         has_attachments: false,
         planning_run: true,
+        proposable_write_tools: &[],
     };
     let plugin_ids = super::run_plugin_snapshot(pool, run).await;
     let skills = state.skills.skills_for(&plugin_ids);

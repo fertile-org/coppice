@@ -1,0 +1,16 @@
+{
+  "status": "done",
+  "summary": "Draft ready for you to approve: post a short note via mcp-fake.",
+  "changedFiles": [],
+  "testsRun": [],
+  "blockers": [],
+  "actions": [
+    {
+      "type": "call_tool",
+      "plugin": "mcp-fake",
+      "tool": "write_note",
+      "args": {},
+      "summary": "Write a test note"
+    }
+  ]
+}

@@ -122,6 +122,7 @@ async fn drive(
         thread_excerpt: Some(""),
         has_attachments: false,
         planning_run: planning,
+        proposable_write_tools: &[],
     };
     let mut markdown = build_tool_first_context(&context_input, &[], None);
     markdown.push_str(&format!(

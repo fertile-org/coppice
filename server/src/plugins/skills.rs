@@ -318,7 +318,7 @@ mod tests {
     fn builtin_skills_parse_frontmatter() {
         let (_dir, catalog) = catalog();
         let skills = catalog.skills_for(&[]);
-        assert_eq!(skills.len(), 6);
+        assert_eq!(skills.len(), 7);
         for (id, _) in BUILTIN_SKILLS {
             let info = skills
                 .iter()
@@ -371,12 +371,12 @@ mod tests {
             .into_iter()
             .map(|s| s.id)
             .collect();
-        assert_eq!(ids.len(), 7, "{ids:?}");
+        assert_eq!(ids.len(), 8, "{ids:?}");
         assert_eq!(ids.last().map(String::as_str), Some("sample-plugin:hello"));
         assert!(!ids.iter().any(|i| i.contains("broken")), "{ids:?}");
 
         let builtins = catalog.skills_for(&[]);
-        assert_eq!(builtins.len(), 6);
+        assert_eq!(builtins.len(), 7);
         assert!(builtins.iter().all(|s| !s.id.contains(':')));
     }
 
@@ -434,7 +434,7 @@ mod tests {
         assert!(catalog.get(&[id], "sample-plugin:hello").is_some());
 
         catalog.remove_plugin(id).await;
-        assert_eq!(catalog.skills_for(&[id]).len(), 6);
+        assert_eq!(catalog.skills_for(&[id]).len(), 7);
         assert!(catalog.get(&[id], "sample-plugin:hello").is_none());
     }
 
@@ -546,7 +546,7 @@ mod tests {
         materialize_builtin(dir.path()).unwrap();
         assert!(!stale.exists());
         assert!(sibling.is_file());
-        assert_eq!(load_builtin(dir.path()).unwrap().skills_for(&[]).len(), 6);
+        assert_eq!(load_builtin(dir.path()).unwrap().skills_for(&[]).len(), 7);
     }
 
     #[test]
@@ -557,7 +557,7 @@ mod tests {
         std::fs::create_dir_all(&bad).unwrap();
         std::fs::write(bad.join("SKILL.md"), "no frontmatter here").unwrap();
         let catalog = load_builtin(dir.path()).unwrap();
-        assert_eq!(catalog.skills_for(&[]).len(), 6);
+        assert_eq!(catalog.skills_for(&[]).len(), 7);
         assert!(catalog.get(&[], "broken").is_none());
     }
 
