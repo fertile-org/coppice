@@ -17,6 +17,13 @@ const postMessageMocks = vi.hoisted(() => ({
   isPending: false,
 }));
 
+const proposalMocks = vi.hoisted(() => ({
+  accept: vi.fn(),
+  reject: vi.fn(),
+  acceptPending: false,
+  rejectPending: false,
+}));
+
 vi.mock('./useChat', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./useChat')>();
   return {
@@ -25,8 +32,20 @@ vi.mock('./useChat', async (importOriginal) => {
       mutateAsync: postMessageMocks.mutateAsync,
       isPending: postMessageMocks.isPending,
     }),
+    useAcceptChatProposal: () => ({
+      mutateAsync: proposalMocks.accept,
+      isPending: proposalMocks.acceptPending,
+    }),
+    useRejectChatProposal: () => ({
+      mutateAsync: proposalMocks.reject,
+      isPending: proposalMocks.rejectPending,
+    }),
   };
 });
+
+vi.mock('../boards/useBoards', () => ({
+  useBoards: () => ({ data: [] }),
+}));
 
 const messages: ChatMessage[] = Array.from({ length: 40 }, (_, index) => ({
   id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
@@ -55,6 +74,12 @@ describe('ChatMessageList', () => {
     postMessageMocks.mutateAsync.mockReset();
     postMessageMocks.mutateAsync.mockResolvedValue({});
     postMessageMocks.isPending = false;
+    proposalMocks.accept.mockReset();
+    proposalMocks.reject.mockReset();
+    proposalMocks.accept.mockResolvedValue({});
+    proposalMocks.reject.mockResolvedValue({});
+    proposalMocks.acceptPending = false;
+    proposalMocks.rejectPending = false;
     Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
       configurable: true,
       get() {
@@ -456,5 +481,154 @@ describe('ChatMessageList', () => {
     const image = screen.getByRole('img', { name: 'diagram.png' });
     expect(image).toHaveAttribute('src', `/api/attachments/${attachmentId}`);
     expect(screen.getByText('notes.txt')).toBeInTheDocument();
+  });
+
+  it('renders call_tool pending args and sends edited JSON on approve', async () => {
+    const sessionId = '00000000-0000-4000-8000-000000000099';
+    const messageId = '00000000-0000-4000-8000-000000000002';
+    const proposalId = '00000000-0000-4000-8000-000000000071';
+    renderList(
+      <ChatMessageBubble
+        message={{
+          id: messageId,
+          sessionId,
+          seq: 1,
+          role: 'agent',
+          body: 'Approve the post.',
+          agentRunId: null,
+          actionMetadata: {
+            proposals: [
+              {
+                id: proposalId,
+                type: 'call_tool',
+                status: 'pending',
+                plugin: 'social',
+                tool: 'post_tweet',
+                summary: 'Post the beta launch announcement on X',
+                args: { text: 'Coppice beta is out.' },
+              },
+            ],
+          },
+          attachmentIds: [],
+          attachments: [],
+          createdAt: '2026-09-08T00:00:00Z',
+        }}
+        proposalContext={{ sessionId, boardId: null, readOnly: false }}
+      />,
+    );
+
+    const card = screen.getByTestId('chat-proposal-card');
+    expect(card).toHaveAttribute('data-type', 'call_tool');
+    expect(card).toHaveAttribute('data-status', 'pending');
+    expect(screen.getByText('social')).toBeInTheDocument();
+    expect(screen.getByText('post_tweet')).toBeInTheDocument();
+    expect(screen.getByText('text')).toBeInTheDocument();
+    expect(screen.getByText('Coppice beta is out.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const editor = screen.getByLabelText('Arguments JSON');
+    fireEvent.change(editor, {
+      target: {
+        value: JSON.stringify({ text: 'Edited launch text.' }, null, 2),
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Run with these arguments' }));
+
+    await waitFor(() => {
+      expect(proposalMocks.accept).toHaveBeenCalledWith({
+        messageId,
+        proposalId,
+        args: { text: 'Edited launch text.' },
+      });
+    });
+    expect(proposalMocks.accept).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows call_tool failed state with Try again', () => {
+    const sessionId = '00000000-0000-4000-8000-000000000099';
+    renderList(
+      <ChatMessageBubble
+        message={{
+          id: '00000000-0000-4000-8000-000000000002',
+          sessionId,
+          seq: 1,
+          role: 'agent',
+          body: 'Tool failed.',
+          agentRunId: null,
+          actionMetadata: {
+            proposals: [
+              {
+                id: '00000000-0000-4000-8000-000000000071',
+                type: 'call_tool',
+                status: 'failed',
+                plugin: 'social',
+                tool: 'post_tweet',
+                summary: 'Post the beta launch announcement on X',
+                args: { text: 'hi' },
+                error: '401 token expired',
+              },
+            ],
+          },
+          attachmentIds: [],
+          attachments: [],
+          createdAt: '2026-09-08T00:00:00Z',
+        }}
+        proposalContext={{ sessionId, boardId: null, readOnly: false }}
+      />,
+    );
+
+    const card = screen.getByTestId('chat-proposal-card');
+    expect(card).toHaveAttribute('data-status', 'failed');
+    expect(screen.getByText(/401 token expired/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('guards double Approve with a sync ref before isPending flips', async () => {
+    let resolveAccept: (value: unknown) => void = () => {};
+    proposalMocks.accept.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveAccept = resolve;
+        }),
+    );
+    const sessionId = '00000000-0000-4000-8000-000000000099';
+    const messageId = '00000000-0000-4000-8000-000000000002';
+    const proposalId = '00000000-0000-4000-8000-000000000071';
+    renderList(
+      <ChatMessageBubble
+        message={{
+          id: messageId,
+          sessionId,
+          seq: 1,
+          role: 'agent',
+          body: 'Approve once.',
+          agentRunId: null,
+          actionMetadata: {
+            proposals: [
+              {
+                id: proposalId,
+                type: 'call_tool',
+                status: 'pending',
+                plugin: 'social',
+                tool: 'post_tweet',
+                summary: 'Post once',
+                args: { text: 'once' },
+              },
+            ],
+          },
+          attachmentIds: [],
+          attachments: [],
+          createdAt: '2026-09-08T00:00:00Z',
+        }}
+        proposalContext={{ sessionId, boardId: null, readOnly: false }}
+      />,
+    );
+
+    const approve = screen.getByRole('button', { name: 'Approve and run' });
+    fireEvent.click(approve);
+    fireEvent.click(approve);
+    expect(proposalMocks.accept).toHaveBeenCalledTimes(1);
+    resolveAccept({});
+    await waitFor(() => expect(proposalMocks.accept).toHaveBeenCalledTimes(1));
   });
 });

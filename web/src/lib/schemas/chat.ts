@@ -39,7 +39,7 @@ export const chatProposalChildSchema = z.object({
 export const chatProposalSchema = z.object({
   id: idSchema,
   type: z.enum(['create_ticket', 'create_knowledge', 'call_tool']),
-  status: z.enum(['pending', 'created', 'rejected', 'executed', 'failed']),
+  status: z.enum(['pending', 'created', 'rejected', 'executed', 'failed', 'running']),
   title: z.string().optional(),
   description: z.string().optional(),
   content: z.string().optional(),

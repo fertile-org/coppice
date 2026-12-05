@@ -2733,6 +2733,104 @@ async fn chat_call_tool_approve_runs_nothing_before_approve_and_audits() {
 }
 
 #[tokio::test]
+async fn chat_call_tool_concurrent_accept_runs_once() {
+    use axum::http::StatusCode;
+    use tower::ServiceExt;
+
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
+    let pool = state.db.as_ref().expect("db");
+    let (plugin_id, _dir) = add_mcp_plugin(&app, &cookie, &csrf, "mcp-fake").await;
+    let board_id = common::create_test_board(&app, &cookie, &csrf).await;
+    let agent_id = common::create_test_agent_from_preset(&app, "ChatRace", &cookie, &csrf).await;
+    api(
+        &app,
+        "PUT",
+        &format!("/api/agents/{agent_id}/plugins"),
+        json!({ "pluginIds": [plugin_id] }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let session = api(
+        &app,
+        "POST",
+        "/api/chat/sessions",
+        json!({ "agentId": agent_id, "boardId": board_id }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let session_id = session["id"].as_str().unwrap();
+    let (message_id, proposal_id) = seed_chat_proposal(
+        pool,
+        session_id,
+        json!({
+            "type": "call_tool",
+            "plugin": "mcp-fake",
+            "tool": "sleep",
+            "args": { "ms": 800 },
+            "summary": "Sleep once",
+            "status": "pending",
+        }),
+    )
+    .await;
+
+    let path = chat_proposal_url(session_id, &message_id, &proposal_id, "accept");
+    let req = |app: &Router| {
+        let app = app.clone();
+        let cookie = cookie.clone();
+        let csrf = csrf.clone();
+        let path = path.clone();
+        async move {
+            app.oneshot(common::json_request(
+                "POST",
+                &path,
+                "{}",
+                &cookie,
+                &csrf,
+            ))
+            .await
+            .unwrap()
+        }
+    };
+    let (a, b) = tokio::join!(req(&app), req(&app));
+    let statuses = [a.status(), b.status()];
+    assert!(
+        statuses.contains(&StatusCode::OK) && statuses.contains(&StatusCode::CONFLICT),
+        "expected one 200 and one 409, got {statuses:?}"
+    );
+
+    let approve_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM chat_tool_approval_audit \
+         WHERE proposal_id = $1 AND action IN ('approved', 'retried')",
+    )
+    .bind(&proposal_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(approve_rows, 1, "tool must run once");
+
+    let status: String = sqlx::query_scalar(
+        r#"
+        SELECT p->>'status'
+        FROM chat_messages m,
+             jsonb_array_elements(m.action_metadata->'proposals') p
+        WHERE m.id = $1 AND p->>'id' = $2
+        "#,
+    )
+    .bind(Id::parse_str(&message_id).unwrap())
+    .bind(&proposal_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "executed");
+}
+
+#[tokio::test]
 async fn chat_call_tool_edit_reject_and_retry_audit() {
     let _guard = common::DB_TEST_LOCK.lock().await;
     if !common::db_available().await {

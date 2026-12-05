@@ -1233,10 +1233,9 @@ impl<'a> ChatService<'a> {
         let proposal = proposal_mut(&mut metadata, &pid)
             .ok_or(ChatError::NotFound)?
             .clone();
-        ensure_proposal_actionable(&proposal)?;
 
         if proposal.get("type").and_then(serde_json::Value::as_str) == Some("call_tool") {
-            // Release the row lock before the MCP call; re-lock when writing the result.
+            // Claim + MCP call happen in accept_call_tool_proposal (advisory + row lock).
             drop(tx);
             return self
                 .accept_call_tool_proposal(
@@ -1250,6 +1249,8 @@ impl<'a> ChatService<'a> {
                 )
                 .await;
         }
+
+        ensure_proposal_actionable(&proposal)?;
 
         // Removes a copied design folder if accept fails after the FS write.
         let mut staged_design = StagedDesignDir::empty();
@@ -1586,12 +1587,14 @@ impl<'a> ChatService<'a> {
             .get("plugin")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("")
-            .trim();
+            .trim()
+            .to_string();
         let tool = proposal
             .get("tool")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("")
-            .trim();
+            .trim()
+            .to_string();
         if plugin.is_empty() || tool.is_empty() {
             return Err(ChatError::Validation(
                 "call_tool proposal needs plugin and tool".into(),
@@ -1622,7 +1625,7 @@ impl<'a> ChatService<'a> {
         };
         let Some(found) = state
             .tools
-            .lookup_proposable_write_tool(&plugin_ids, &plugin_names, plugin, tool)
+            .lookup_proposable_write_tool(&plugin_ids, &plugin_names, &plugin, &tool)
             .await
         else {
             return Err(ChatError::Validation(
@@ -1632,11 +1635,64 @@ impl<'a> ChatService<'a> {
         crate::domain::chat_action::missing_required_keys(0, &found.input_schema, &args)
             .map_err(ChatError::Validation)?;
 
-        let prior_status = proposal
+        // Session advisory lock: concurrent Approves conflict; a dead connection
+        // releases it so a stuck `running` card stays retryable.
+        let mut lock_conn = self.pool.acquire().await?;
+        if !try_proposal_advisory_lock(&mut lock_conn, proposal_id).await? {
+            return Err(ChatError::ProposalNotPending);
+        }
+
+        let result = self
+            .accept_call_tool_claimed(
+                session_id,
+                message_id,
+                proposal_id,
+                owner_user_id,
+                &plugin,
+                &tool,
+                args,
+                &plugin_ids,
+                &plugin_names,
+                state,
+            )
+            .await;
+        let _ = unlock_proposal_advisory_lock(&mut lock_conn, proposal_id).await;
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn accept_call_tool_claimed(
+        &self,
+        session_id: Id,
+        message_id: Id,
+        proposal_id: Id,
+        owner_user_id: Id,
+        plugin: &str,
+        tool: &str,
+        args: serde_json::Value,
+        plugin_ids: &[Id],
+        plugin_names: &[(Id, String)],
+        state: &crate::AppState,
+    ) -> Result<AcceptedProposal, ChatError> {
+        let mut tx = self.pool.begin().await?;
+        let mut metadata = lock_proposal_message(&mut tx, session_id, message_id).await?;
+        let pid = proposal_id.to_string();
+        let live = proposal_mut(&mut metadata, &pid).ok_or(ChatError::NotFound)?;
+        ensure_call_tool_claimable(live)?;
+        let prior_status = live
             .get("status")
             .and_then(serde_json::Value::as_str)
-            .unwrap_or("pending");
-        let audit_action = if prior_status == "failed" {
+            .unwrap_or("pending")
+            .to_string();
+        live["status"] = "running".into();
+        live["args"] = args.clone();
+        if let Some(obj) = live.as_object_mut() {
+            obj.remove("error");
+        }
+        update_message_metadata(&mut tx, message_id, &metadata).await?;
+        tx.commit().await?;
+
+        let audit_action = if prior_status == "failed" || prior_status == "running" {
             "retried"
         } else {
             "approved"
@@ -1644,7 +1700,7 @@ impl<'a> ChatService<'a> {
 
         let call_result = state
             .tools
-            .call_approved_plugin(state, &plugin_ids, &plugin_names, plugin, tool, args.clone())
+            .call_approved_plugin(state, plugin_ids, plugin_names, plugin, tool, args.clone())
             .await;
         let (ok, result_text, error_text) = match call_result {
             Ok(result) if !result.is_error => {
@@ -1669,9 +1725,10 @@ impl<'a> ChatService<'a> {
 
         let mut tx = self.pool.begin().await?;
         let mut metadata = lock_proposal_message(&mut tx, session_id, message_id).await?;
-        let pid = proposal_id.to_string();
         let live = proposal_mut(&mut metadata, &pid).ok_or(ChatError::NotFound)?;
-        ensure_proposal_actionable(live)?;
+        if live.get("status").and_then(serde_json::Value::as_str) != Some("running") {
+            return Err(ChatError::ProposalNotPending);
+        }
         live["args"] = args.clone();
         if ok {
             live["status"] = "executed".into();
@@ -1865,9 +1922,54 @@ fn ensure_proposal_actionable(proposal: &serde_json::Value) -> Result<(), ChatEr
     let typ = proposal.get("type").and_then(serde_json::Value::as_str);
     match (typ, status) {
         (_, Some("pending")) => Ok(()),
-        (Some("call_tool"), Some("failed")) => Ok(()),
+        (Some("call_tool"), Some("failed") | Some("running")) => Ok(()),
         _ => Err(ChatError::ProposalNotPending),
     }
+}
+
+/// Claim for Approve: pending, failed, or stuck running (crash mid-call).
+fn ensure_call_tool_claimable(proposal: &serde_json::Value) -> Result<(), ChatError> {
+    if proposal.get("type").and_then(serde_json::Value::as_str) != Some("call_tool") {
+        return Err(ChatError::Validation("expected call_tool proposal".into()));
+    }
+    match proposal.get("status").and_then(serde_json::Value::as_str) {
+        Some("pending" | "failed" | "running") => Ok(()),
+        _ => Err(ChatError::ProposalNotPending),
+    }
+}
+
+fn proposal_lock_keys(proposal_id: Id) -> (i32, i32) {
+    use sha2::{Digest, Sha256};
+    let dig = Sha256::digest(proposal_id.to_string().as_bytes());
+    let k1 = i32::from_le_bytes([dig[0], dig[1], dig[2], dig[3]]);
+    let k2 = i32::from_le_bytes([dig[4], dig[5], dig[6], dig[7]]);
+    (k1, k2)
+}
+
+async fn try_proposal_advisory_lock(
+    conn: &mut sqlx::pool::PoolConnection<Postgres>,
+    proposal_id: Id,
+) -> Result<bool, ChatError> {
+    let (k1, k2) = proposal_lock_keys(proposal_id);
+    let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1, $2)")
+        .bind(k1)
+        .bind(k2)
+        .fetch_one(&mut **conn)
+        .await?;
+    Ok(locked)
+}
+
+async fn unlock_proposal_advisory_lock(
+    conn: &mut sqlx::pool::PoolConnection<Postgres>,
+    proposal_id: Id,
+) -> Result<(), ChatError> {
+    let (k1, k2) = proposal_lock_keys(proposal_id);
+    let _: bool = sqlx::query_scalar("SELECT pg_advisory_unlock($1, $2)")
+        .bind(k1)
+        .bind(k2)
+        .fetch_one(&mut **conn)
+        .await?;
+    Ok(())
 }
 
 fn args_hash(args: &serde_json::Value) -> String {

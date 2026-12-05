@@ -160,6 +160,8 @@ function CallToolProposalCard({
 }) {
   const accept = useAcceptChatProposal(context.sessionId);
   const reject = useRejectChatProposal(context.sessionId);
+  // Sync lock: accept.isPending flips one render late and lets double Approve through.
+  const submittingRef = useRef(false);
   const [editing, setEditing] = useState(false);
   const [argsJson, setArgsJson] = useState(() =>
     JSON.stringify(proposal.args ?? {}, null, 2),
@@ -221,13 +223,24 @@ function CallToolProposalCard({
     );
   }
 
-  const failed = proposal.status === 'failed';
-  const badgeLabel = editing ? 'Editing' : failed ? 'Failed' : 'Needs approval';
-  const badgeClass = failed
-    ? 'border-danger text-danger'
-    : 'border-amber-700/50 text-amber-800';
+  const failed = proposal.status === 'failed' || proposal.status === 'running';
+  const badgeLabel = editing
+    ? 'Editing'
+    : proposal.status === 'running'
+      ? 'Running…'
+      : failed
+        ? 'Failed'
+        : 'Needs approval';
+  const badgeClass =
+    proposal.status === 'running'
+      ? 'border-accent text-accent'
+      : failed
+        ? 'border-danger text-danger'
+        : 'border-amber-700/50 text-amber-800';
 
   async function runWithArgs(parsedArgs: Record<string, unknown>) {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setError(null);
     try {
       await accept.mutateAsync({
@@ -239,10 +252,13 @@ function CallToolProposalCard({
       setJsonError(null);
     } catch (err) {
       setError(parseApiErrorMessage(err, 'Could not run this tool.'));
+    } finally {
+      submittingRef.current = false;
     }
   }
 
   async function handleApprove() {
+    if (submittingRef.current || busy) return;
     if (editing) {
       try {
         const parsed = JSON.parse(argsJson) as unknown;
@@ -265,11 +281,15 @@ function CallToolProposalCard({
   }
 
   async function handleReject() {
+    if (submittingRef.current || busy) return;
+    submittingRef.current = true;
     setError(null);
     try {
       await reject.mutateAsync({ messageId, proposalId: proposal.id });
     } catch (err) {
       setError(parseApiErrorMessage(err, 'Could not reject this proposal.'));
+    } finally {
+      submittingRef.current = false;
     }
   }
 
