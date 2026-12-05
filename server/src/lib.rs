@@ -53,6 +53,8 @@ pub struct AppState {
     pub secret_store: crate::crypto::SecretStore,
     pub skills: Arc<crate::plugins::skills::SkillCatalog>,
     pub tools: Arc<crate::mcp::registry::ToolRegistry>,
+    /// Shared desktop browser bridge client (same Arc as in `tools`), when env is set.
+    pub browser: Option<Arc<crate::mcp::browser_source::BrowserToolSource>>,
     pub plugin_mcp: Arc<crate::mcp::proxy::McpServerPool>,
     pub connector_probes: Arc<crate::services::connector_probe_service::ConnectorProbes>,
     /// Shared per-connector in-flight counts. `AppState` is `Clone`; workers
@@ -228,14 +230,17 @@ impl AppState {
         secret_store: &crate::crypto::SecretStore,
         plugin_mcp: Arc<crate::mcp::proxy::McpServerPool>,
         list_timeout: std::time::Duration,
-    ) -> Arc<crate::mcp::registry::ToolRegistry> {
+    ) -> (
+        Arc<crate::mcp::registry::ToolRegistry>,
+        Option<Arc<crate::mcp::browser_source::BrowserToolSource>>,
+    ) {
         use crate::mcp::source::{CoreToolSource, SkillToolSource, ToolSource};
         let mut sources: Vec<Arc<dyn ToolSource>> =
             vec![Arc::new(CoreToolSource), Arc::new(SkillToolSource)];
-        if let Some(browser) =
-            crate::mcp::browser_source::BrowserToolSource::from_env(db.cloned())
-        {
-            sources.push(browser);
+        let browser =
+            crate::mcp::browser_source::BrowserToolSource::from_env(db.cloned());
+        if let Some(ref browser) = browser {
+            sources.push(browser.clone());
         }
         if let Some(db) = db {
             sources.push(Arc::new(crate::mcp::design_source::DesignToolSource {
@@ -249,7 +254,10 @@ impl AppState {
                 list_timeout * 4 / 5,
             )));
         }
-        Arc::new(crate::mcp::registry::ToolRegistry::new(sources).with_list_timeout(list_timeout))
+        (
+            Arc::new(crate::mcp::registry::ToolRegistry::new(sources).with_list_timeout(list_timeout)),
+            browser,
+        )
     }
 
     pub fn load_agent_templates() -> HashMap<String, String> {
@@ -263,7 +271,7 @@ pub async fn test_state() -> Arc<AppState> {
     let secret_store = crate::crypto::SecretStore::from_master_key(&config.secrets.master_key);
     let opencode_runs = AppState::test_opencode_runs();
     let plugin_mcp = AppState::plugin_mcp_from_config(&config);
-    let tools = AppState::build_tool_registry(
+    let (tools, browser) = AppState::build_tool_registry(
         None,
         &secret_store,
         plugin_mcp.clone(),
@@ -285,6 +293,7 @@ pub async fn test_state() -> Arc<AppState> {
         secret_store,
         skills: AppState::test_skills(),
         tools,
+        browser,
         plugin_mcp,
         connector_probes: Arc::new(
             crate::services::connector_probe_service::ConnectorProbes::new(),

@@ -115,6 +115,212 @@ function roundBounds(bounds) {
   return { x, y, width, height };
 }
 
+/** @internal Screenshot highlight overlay element id. */
+export const SCREENSHOT_OUTLINE_OVERLAY_ID = 'coppice-agent-screenshot-outline';
+
+export const TYPED_FIELD_VALUE_MAX_LEN = 200;
+
+/**
+ * Optional screenshot bounds outline from bridge `{ x, y, width, height }`.
+ * @param {unknown} outline
+ * @returns {{ x: number, y: number, width: number, height: number } | null}
+ */
+export function normalizeScreenshotOutline(outline) {
+  if (!outline || typeof outline !== 'object') return null;
+  const x = Number(/** @type {{ x?: unknown }} */ (outline).x);
+  const y = Number(/** @type {{ y?: unknown }} */ (outline).y);
+  const width = Number(/** @type {{ width?: unknown }} */ (outline).width);
+  const height = Number(/** @type {{ height?: unknown }} */ (outline).height);
+  if (![x, y, width, height].every((n) => Number.isFinite(n))) return null;
+  if (width <= 0 || height <= 0) return null;
+  return {
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.round(width),
+    height: Math.round(height),
+  };
+}
+
+/**
+ * JS snippet injected before capturePage to draw the audit outline.
+ * @param {{ x: number, y: number, width: number, height: number }} bounds
+ */
+export function screenshotOutlineInjectScript(bounds) {
+  const id = SCREENSHOT_OUTLINE_OVERLAY_ID;
+  const { x, y, width, height } = bounds;
+  return `(function(){var el=document.getElementById(${JSON.stringify(id)});if(!el){el=document.createElement("div");el.id=${JSON.stringify(id)};document.documentElement.appendChild(el);}el.style.cssText="position:fixed;pointer-events:none;z-index:2147483647;border:3px dashed #c2410c;box-sizing:border-box;background:transparent;left:${x}px;top:${y}px;width:${width}px;height:${height}px;";})();`;
+}
+
+/** Remove the screenshot outline overlay if present. */
+export function screenshotOutlineRemoveScript() {
+  const id = SCREENSHOT_OUTLINE_OVERLAY_ID;
+  return `(function(){var el=document.getElementById(${JSON.stringify(id)});if(el)el.remove();})();`;
+}
+
+/** Truncate form field values for describe `typedFields`. */
+export function truncateTypedFieldValue(value) {
+  const text = value == null ? '' : String(value);
+  if (text.length <= TYPED_FIELD_VALUE_MAX_LEN) return text;
+  return `${text.slice(0, TYPED_FIELD_VALUE_MAX_LEN)}…`;
+}
+
+/**
+ * Label for a form control (mirrors in-page collection in describeElement).
+ * @param {Record<string, unknown> | null | undefined} el
+ */
+export function formFieldLabel(el) {
+  if (!el || typeof el !== 'object') return '';
+  const tag = String(el.tagName ?? '').toLowerCase();
+  if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') return '';
+
+  const aria =
+    (typeof el.getAttribute === 'function' ? el.getAttribute('aria-label') : null) ||
+    el['aria-label'] ||
+    '';
+  if (typeof aria === 'string' && aria.trim()) return aria.trim();
+
+  const id = el.id;
+  if (id && el.ownerDocument?.querySelector) {
+    const forLabel = el.ownerDocument.querySelector(`label[for="${String(id).replace(/"/g, '\\"')}"]`);
+    const forText = forLabel?.textContent?.trim();
+    if (forText) return forText;
+  }
+
+  if (typeof el.labels !== 'undefined' && el.labels?.length) {
+    const fromLabels = [...el.labels]
+      .map((node) => node.textContent?.trim() || '')
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    if (fromLabels) return fromLabels;
+  }
+
+  if (typeof el.closest === 'function') {
+    const wrap = el.closest('label');
+    const wrapText = wrap?.textContent?.trim();
+    if (wrapText) return wrapText;
+  }
+
+  const name =
+    (typeof el.getAttribute === 'function' ? el.getAttribute('name') : null) || el.name || '';
+  if (typeof name === 'string' && name.trim()) return name.trim();
+
+  const placeholder =
+    (typeof el.getAttribute === 'function' ? el.getAttribute('placeholder') : null) ||
+    el.placeholder ||
+    '';
+  if (typeof placeholder === 'string' && placeholder.trim()) return placeholder.trim();
+
+  return '';
+}
+
+/** Stable click-target fingerprint (matches server `ElementFingerprint`). */
+export function fingerprintFromDescribe(desc) {
+  const d = desc && typeof desc === 'object' ? desc : {};
+  return {
+    role: String(d.role ?? ''),
+    name: String(d.name ?? ''),
+    ariaLabel: String(d.ariaLabel ?? d.aria_label ?? ''),
+    tag: String(d.tag ?? ''),
+    type: String(d.type ?? d.inputType ?? ''),
+    isSubmit: Boolean(d.isSubmit),
+  };
+}
+
+/**
+ * Collect typed field rows from form controls (unit-testable; no DOM required).
+ * @param {Iterable<Record<string, unknown>>} controls
+ */
+export function collectTypedFieldsFromControls(controls) {
+  const rows = [];
+  for (const control of controls) {
+    const tag = String(control.tagName ?? '').toLowerCase();
+    if (tag === 'input') {
+      const type = (
+        (typeof control.getAttribute === 'function' ? control.getAttribute('type') : null) ||
+        control.type ||
+        'text'
+      )
+        .toString()
+        .toLowerCase();
+      if (type === 'hidden' || type === 'submit' || type === 'button' || type === 'reset') {
+        continue;
+      }
+    } else if (tag !== 'textarea' && tag !== 'select') {
+      continue;
+    }
+
+    const label = formFieldLabel(control);
+    let value = '';
+    if (tag === 'select' && 'value' in control) value = String(control.value ?? '');
+    else if ('value' in control) value = String(control.value ?? '');
+
+    if (!label && !value) continue;
+    rows.push({
+      label,
+      value: truncateTypedFieldValue(value),
+    });
+  }
+  return rows;
+}
+
+/** Inline JS: label + value for controls in the target element's form. */
+const DESCRIBE_TYPED_FIELDS_FN = `function() {
+  const el = this;
+  if (!el || !el.tagName) return [];
+  const form = typeof el.closest === "function" ? el.closest("form") : null;
+  if (!form) return [];
+  const maxLen = ${TYPED_FIELD_VALUE_MAX_LEN};
+  function trunc(v) {
+    const s = v == null ? "" : String(v);
+    return s.length <= maxLen ? s : s.slice(0, maxLen) + "\\u2026";
+  }
+  function labelFor(control) {
+    const tag = control.tagName.toLowerCase();
+    if (tag !== "input" && tag !== "textarea" && tag !== "select") return "";
+    const aria = control.getAttribute("aria-label") || "";
+    if (aria.trim()) return aria.trim();
+    const id = control.id;
+    if (id) {
+      const forLabel = form.querySelector('label[for="' + id.replace(/"/g, "\\\\\\"") + '"]');
+      if (forLabel && forLabel.textContent && forLabel.textContent.trim()) {
+        return forLabel.textContent.trim();
+      }
+    }
+  if (control.labels && control.labels.length) {
+      const bits = [];
+      for (const node of control.labels) {
+        const t = node.textContent ? node.textContent.trim() : "";
+        if (t) bits.push(t);
+      }
+      if (bits.length) return bits.join(" ");
+    }
+    const wrap = typeof control.closest === "function" ? control.closest("label") : null;
+    if (wrap && wrap.textContent && wrap.textContent.trim()) return wrap.textContent.trim();
+    const name = control.getAttribute("name") || control.name || "";
+    if (name.trim()) return name.trim();
+    const placeholder = control.getAttribute("placeholder") || "";
+    if (placeholder.trim()) return placeholder.trim();
+    return "";
+  }
+  const rows = [];
+  const controls = form.querySelectorAll("input, textarea, select");
+  for (const control of controls) {
+    const tag = control.tagName.toLowerCase();
+    if (tag === "input") {
+      const type = (control.getAttribute("type") || "text").toLowerCase();
+      if (type === "hidden" || type === "submit" || type === "button" || type === "reset") continue;
+    }
+    const label = labelFor(control);
+    let value = "";
+    if (tag === "select") value = control.value;
+    else if ("value" in control) value = control.value;
+    if (!label && !value) continue;
+    rows.push({ label: label, value: trunc(value) });
+  }
+  return rows;
+}`;
+
 /**
  * @param {object} deps
  * @param {new (options?: object) => import('electron').WebContentsView} deps.WebContentsView
@@ -612,6 +818,7 @@ export function createAgentBrowser(deps) {
       let isSubmit = Boolean(entry.isSubmit);
       let bounds = entry.bounds || null;
       let ariaLabel = entry.ariaLabel || '';
+      let typedFields = [];
 
       if (entry.backendDOMNodeId != null) {
         try {
@@ -657,6 +864,25 @@ export function createAgentBrowser(deps) {
               isSubmit = Boolean(meta.isSubmit);
               bounds = meta.bounds || bounds;
             }
+
+            try {
+              const typed = await dbg.sendCommand('Runtime.callFunctionOn', {
+                objectId,
+                returnByValue: true,
+                functionDeclaration: DESCRIBE_TYPED_FIELDS_FN,
+              });
+              const raw = typed?.result?.value;
+              if (Array.isArray(raw)) {
+                typedFields = raw
+                  .filter((row) => row && typeof row === 'object')
+                  .map((row) => ({
+                    label: String(row.label ?? ''),
+                    value: truncateTypedFieldValue(row.value),
+                  }));
+              }
+            } catch {
+              typedFields = [];
+            }
           }
         } catch {
           /* keep AX-only metadata when DOM resolve fails */
@@ -676,6 +902,7 @@ export function createAgentBrowser(deps) {
         inForm,
         isSubmit,
         bounds,
+        typedFields,
       };
     });
   }
@@ -789,22 +1016,42 @@ export function createAgentBrowser(deps) {
   }
 
   /** PNG screenshot of an agent-partition tab via capturePage. */
-  async function screenshot({ tabId = null } = {}) {
+  async function screenshot({ tabId = null, outline = null } = {}) {
     const tab = resolveTab(tabId);
     selectDrivenTab(tab);
     const wc = tab.view.webContents;
     if (typeof wc.capturePage !== 'function') {
       throw new Error('capturePage is not available on this tab.');
     }
-    const image = await wc.capturePage();
-    const png = image.toPNG();
-    return {
-      tabId: tab.id,
-      url: tab.url,
-      title: tabLabel(tab.title, tab.url),
-      mimeType: 'image/png',
-      data: Buffer.from(png).toString('base64'),
-    };
+    const outlineBounds = normalizeScreenshotOutline(outline);
+    let outlined = false;
+    if (outlineBounds && typeof wc.executeJavaScript === 'function') {
+      try {
+        await wc.executeJavaScript(screenshotOutlineInjectScript(outlineBounds), true);
+        outlined = true;
+      } catch {
+        outlined = false;
+      }
+    }
+    try {
+      const image = await wc.capturePage();
+      const png = image.toPNG();
+      return {
+        tabId: tab.id,
+        url: tab.url,
+        title: tabLabel(tab.title, tab.url),
+        mimeType: 'image/png',
+        data: Buffer.from(png).toString('base64'),
+      };
+    } finally {
+      if (outlined && typeof wc.executeJavaScript === 'function') {
+        try {
+          await wc.executeJavaScript(screenshotOutlineRemoveScript(), true);
+        } catch {
+          /* best-effort cleanup */
+        }
+      }
+    }
   }
 
   function goBack(tabId) {

@@ -21,7 +21,7 @@ These tools exist only in the **desktop app** (Electron agent pane). They are ab
 When `browser__click` / `browser__type` / `browser__select` / `browser__press` appear in the tool list, this agent opted in and you are in a chat profile:
 1. Snapshot first and use a fresh `ref` from that snapshot.
 2. Act only on allowlisted hosts; off-list hosts are refused before mutation.
-3. Posting, sending, deleting, form submits, and Enter-in-form are refused with an error containing `needs approval` — the page is not changed. Do not invent an approve button; ask the human in chat.
+3. Posting, sending, deleting, form submits, and Enter-in-form are held, not performed. The tool returns `Held for approval (proposal …)` and Coppice posts a pending approval card in the chat. The page is not changed until the human approves it there. Do not ask the human to invent an approve path, and do not wait or retry: continue with other work or tell them the card is pending. Pass `checkpoint: true` on any act tool to request the same card for a step you want checked first. If no chat card can be posted, the call is refused with an error containing `needs approval`.
 4. Empty allowlist means every act is refused as off-list.
 
 ### Out of scope

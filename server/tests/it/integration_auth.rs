@@ -26,6 +26,7 @@ async fn test_state_with_db() -> Arc<AppState> {
         secret_store: gateway.secret_store,
         skills: AppState::test_skills(),
         tools: gateway.tools,
+        browser: None,
         plugin_mcp: gateway.plugin_mcp,
         connector_probes: Arc::new(
             coppice_server::services::connector_probe_service::ConnectorProbes::new(),

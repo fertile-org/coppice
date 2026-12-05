@@ -1250,6 +1250,21 @@ impl<'a> ChatService<'a> {
                 .await;
         }
 
+        if proposal.get("type").and_then(serde_json::Value::as_str) == Some("browser_act") {
+            drop(tx);
+            return self
+                .accept_browser_act_proposal(
+                    session_id,
+                    message_id,
+                    proposal_id,
+                    owner_user_id,
+                    &session,
+                    &proposal,
+                    input,
+                )
+                .await;
+        }
+
         ensure_proposal_actionable(&proposal)?;
 
         // Removes a copied design folder if accept fails after the FS write.
@@ -1528,7 +1543,7 @@ impl<'a> ChatService<'a> {
 
         let mut lock_conn = None;
         if self
-            .call_tool_proposal_exists(session_id, message_id, proposal_id)
+            .locked_proposal_exists(session_id, message_id, proposal_id)
             .await?
         {
             let mut conn = self.pool.acquire().await?;
@@ -1547,7 +1562,8 @@ impl<'a> ChatService<'a> {
         result
     }
 
-    async fn call_tool_proposal_exists(
+    /// `call_tool` and `browser_act` proposals take the Approve advisory lock on Reject.
+    async fn locked_proposal_exists(
         &self,
         session_id: Id,
         message_id: Id,
@@ -1570,7 +1586,10 @@ impl<'a> ChatService<'a> {
         let Some(proposal) = proposal_mut(&mut meta, proposal_id.as_ref()) else {
             return Ok(false);
         };
-        Ok(proposal.get("type").and_then(serde_json::Value::as_str) == Some("call_tool"))
+        Ok(matches!(
+            proposal.get("type").and_then(serde_json::Value::as_str),
+            Some("call_tool" | "browser_act")
+        ))
     }
 
     async fn reject_proposal_locked(
@@ -1585,8 +1604,10 @@ impl<'a> ChatService<'a> {
         let pid = proposal_id.to_string();
         let proposal = proposal_mut(&mut metadata, &pid).ok_or(ChatError::NotFound)?;
         ensure_proposal_actionable(proposal)?;
-        let is_call_tool =
-            proposal.get("type").and_then(serde_json::Value::as_str) == Some("call_tool");
+        let typ = proposal.get("type").and_then(serde_json::Value::as_str);
+        let is_call_tool = typ == Some("call_tool");
+        let is_browser_act = typ == Some("browser_act");
+        let browser_audit = is_browser_act.then(|| BrowserActAuditRow::from_proposal(proposal));
         let plugin = proposal
             .get("plugin")
             .and_then(serde_json::Value::as_str)
@@ -1622,8 +1643,212 @@ impl<'a> ChatService<'a> {
             )
             .await?;
         }
+        if let Some(row) = browser_audit {
+            let agent_id = self.get_session_by_id(session_id).await?.agent_id;
+            insert_browser_act_audit(
+                &mut tx,
+                agent_id,
+                session_id,
+                &row,
+                "rejected",
+                None,
+                owner_user_id,
+            )
+            .await?;
+            lock_chat_session(&mut tx, session_id).await?;
+            append_message_in_tx(
+                &mut tx,
+                session_id,
+                ChatMessageRole::System,
+                "Browser action rejected. Nothing was clicked.",
+                None,
+                None,
+            )
+            .await?;
+        }
         tx.commit().await?;
         Ok(message)
+    }
+
+    /// Approve a held `browser_act`: re-describe the stored ref, compare it to
+    /// the held fingerprint, and only then perform the stored act. Never retargets.
+    #[allow(clippy::too_many_arguments)]
+    async fn accept_browser_act_proposal(
+        &self,
+        session_id: Id,
+        message_id: Id,
+        proposal_id: Id,
+        owner_user_id: Id,
+        session: &ChatSession,
+        proposal: &serde_json::Value,
+        input: AcceptProposalInput<'_>,
+    ) -> Result<AcceptedProposal, ChatError> {
+        use crate::domain::browser_act_hold::{match_held_target, ElementFingerprint};
+
+        let str_of = |key: &str| {
+            proposal
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        };
+        let (Some(action), Some(ref_id), Some(held_url), Some(_tool)) =
+            (str_of("action"), str_of("ref"), str_of("url"), str_of("tool"))
+        else {
+            return Err(ChatError::Validation(
+                "browser_act proposal needs tool, action, ref and url".into(),
+            ));
+        };
+        let Some(element) = proposal.get("element").filter(|e| e.is_object()) else {
+            return Err(ChatError::Validation(
+                "browser_act proposal needs an element".into(),
+            ));
+        };
+        let browser = input
+            .app_state
+            .and_then(|state| state.browser.as_ref())
+            .ok_or_else(|| ChatError::Validation("browser bridge unavailable".into()))?;
+        let held_fp = ElementFingerprint::from_json(element);
+        let tab_id = str_of("tabId");
+        let text = proposal.get("text").and_then(serde_json::Value::as_str);
+        let key = proposal.get("key").and_then(serde_json::Value::as_str);
+        let audit_row = BrowserActAuditRow::from_proposal(proposal);
+
+        let mut lock_conn = self.pool.acquire().await?;
+        if !try_proposal_advisory_lock(&mut lock_conn, proposal_id).await? {
+            return Err(ChatError::ProposalNotPending);
+        }
+        let result: Result<AcceptedProposal, ChatError> = async {
+            // Claim: pending (or stuck running after a crash) -> running.
+            let mut tx = self.pool.begin().await?;
+            let mut metadata = lock_proposal_message(&mut tx, session_id, message_id).await?;
+            let pid = proposal_id.to_string();
+            let live = proposal_mut(&mut metadata, &pid).ok_or(ChatError::NotFound)?;
+            ensure_browser_act_claimable(live)?;
+            live["status"] = "running".into();
+            if let Some(obj) = live.as_object_mut() {
+                obj.remove("error");
+            }
+            update_message_metadata(&mut tx, message_id, &metadata).await?;
+            tx.commit().await?;
+
+            let agent_name: String = sqlx::query_scalar("SELECT name FROM agents WHERE id = $1")
+                .bind(session.agent_id)
+                .fetch_optional(self.pool)
+                .await?
+                .unwrap_or_else(|| "Agent".into());
+            let holder = serde_json::json!({
+                "agentName": agent_name,
+                "contextLabel": "chat",
+                "mode": "acting",
+            });
+
+            let described = browser.bridge_describe(tab_id, ref_id, &holder).await;
+            let mismatch = match &described {
+                Err(err) => Some(format!(
+                    "The page changed since this was shown ({}). Nothing was clicked. Ask the agent to try again.",
+                    err.message()
+                )),
+                Ok(live) => {
+                    let live_url = live
+                        .get("url")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default();
+                    match_held_target(
+                        held_url,
+                        &held_fp,
+                        live_url,
+                        &ElementFingerprint::from_json(live),
+                    )
+                    .err()
+                }
+            };
+
+            // (status, error, note, audit outcome)
+            let (status, error, note, outcome): (&str, Option<String>, String, &str) =
+                if let Some(reason) = mismatch {
+                    ("page_changed", Some(reason.clone()), reason, "page_changed")
+                } else {
+                    match browser
+                        .bridge_act(action, tab_id, ref_id, text, key, &holder)
+                        .await
+                    {
+                        Ok(done) => {
+                            let after = done
+                                .get("urlAfter")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or(held_url);
+                            (
+                                "executed",
+                                None,
+                                format!(
+                                    "{} The tab is now on {after}.",
+                                    browser_act_done_note(action, &audit_row.label)
+                                ),
+                                "approved",
+                            )
+                        }
+                        Err(err) => {
+                            let msg = err.message();
+                            (
+                                "failed",
+                                Some(msg.clone()),
+                                format!("Browser action failed: {msg}"),
+                                "approved",
+                            )
+                        }
+                    }
+                };
+
+            let mut tx = self.pool.begin().await?;
+            let mut metadata = lock_proposal_message(&mut tx, session_id, message_id).await?;
+            let live = proposal_mut(&mut metadata, &pid).ok_or(ChatError::NotFound)?;
+            if live.get("status").and_then(serde_json::Value::as_str) != Some("running") {
+                return Err(ChatError::ProposalNotPending);
+            }
+            live["status"] = status.into();
+            match &error {
+                Some(e) => live["error"] = e.clone().into(),
+                None => {
+                    if let Some(obj) = live.as_object_mut() {
+                        obj.remove("error");
+                    }
+                }
+            }
+            let message = update_message_metadata(&mut tx, message_id, &metadata).await?;
+            lock_chat_session(&mut tx, session_id).await?;
+            let system_message = append_message_in_tx(
+                &mut tx,
+                session_id,
+                ChatMessageRole::System,
+                &note,
+                None,
+                None,
+            )
+            .await?;
+            insert_browser_act_audit(
+                &mut tx,
+                session.agent_id,
+                session_id,
+                &audit_row,
+                outcome,
+                error.as_deref(),
+                owner_user_id,
+            )
+            .await?;
+            tx.commit().await?;
+
+            Ok(AcceptedProposal {
+                message,
+                system_message,
+                ticket: None,
+                children: Vec::new(),
+                knowledge: None,
+            })
+        }
+        .await;
+        let _ = unlock_proposal_advisory_lock(&mut lock_conn, proposal_id).await;
+        result
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1980,6 +2205,7 @@ fn ensure_proposal_actionable(proposal: &serde_json::Value) -> Result<(), ChatEr
     match (typ, status) {
         (_, Some("pending")) => Ok(()),
         (Some("call_tool"), Some("failed") | Some("running")) => Ok(()),
+        (Some("browser_act"), Some("running")) => Ok(()),
         _ => Err(ChatError::ProposalNotPending),
     }
 }
@@ -1993,6 +2219,101 @@ fn ensure_call_tool_claimable(proposal: &serde_json::Value) -> Result<(), ChatEr
         Some("pending" | "failed" | "running") => Ok(()),
         _ => Err(ChatError::ProposalNotPending),
     }
+}
+
+/// Claim for browser_act Approve: pending, or stuck running (crash mid-act).
+fn ensure_browser_act_claimable(proposal: &serde_json::Value) -> Result<(), ChatError> {
+    if proposal.get("type").and_then(serde_json::Value::as_str) != Some("browser_act") {
+        return Err(ChatError::Validation("expected browser_act proposal".into()));
+    }
+    match proposal.get("status").and_then(serde_json::Value::as_str) {
+        Some("pending" | "running") => Ok(()),
+        _ => Err(ChatError::ProposalNotPending),
+    }
+}
+
+fn browser_act_done_note(action: &str, label: &str) -> String {
+    match action {
+        "click" => format!("Clicked “{label}”."),
+        "type" => format!("Typed into “{label}”."),
+        "select" => format!("Selected on “{label}”."),
+        "press" => format!("Pressed a key on “{label}”."),
+        other => format!("Did {other} on “{label}”."),
+    }
+}
+
+/// Proposal fields copied into a `browser_act_audit` row.
+struct BrowserActAuditRow {
+    tool: String,
+    url: Option<String>,
+    element_summary: Option<String>,
+    screenshot_path: Option<String>,
+    /// Control name for chat notes.
+    label: String,
+}
+
+impl BrowserActAuditRow {
+    fn from_proposal(proposal: &serde_json::Value) -> Self {
+        let text = |key: &str| {
+            proposal
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        };
+        let element = proposal.get("element").cloned().unwrap_or_default();
+        let fp = crate::domain::browser_act_hold::ElementFingerprint::from_json(&element);
+        let label = [&fp.name, &fp.aria_label, &fp.tag]
+            .into_iter()
+            .find(|s| !s.trim().is_empty())
+            .cloned()
+            .unwrap_or_default();
+        let element_summary = text("ref").map(|r| {
+            format!(
+                "ref={r} role={} name={} tag={} type={}",
+                fp.role, fp.name, fp.tag, fp.input_type
+            )
+        });
+        Self {
+            tool: text("tool").unwrap_or_default(),
+            url: text("url"),
+            element_summary,
+            screenshot_path: text("screenshotPath"),
+            label,
+        }
+    }
+}
+
+async fn insert_browser_act_audit(
+    tx: &mut Transaction<'_, Postgres>,
+    agent_id: Id,
+    session_id: Id,
+    row: &BrowserActAuditRow,
+    outcome: &str,
+    error_text: Option<&str>,
+    approver_user_id: Id,
+) -> Result<(), ChatError> {
+    sqlx::query(
+        r#"
+        INSERT INTO browser_act_audit (
+            id, agent_id, run_id, chat_session_id, tool_name, url,
+            element_summary, screenshot_path, outcome, error_text, approver_user_id
+        )
+        VALUES ($1, $2, NULL, $3, $4, $5, $6, $7, $8, $9, $10)
+        "#,
+    )
+    .bind(Id::new())
+    .bind(agent_id)
+    .bind(session_id)
+    .bind(&row.tool)
+    .bind(row.url.as_deref())
+    .bind(row.element_summary.as_deref())
+    .bind(row.screenshot_path.as_deref())
+    .bind(outcome)
+    .bind(error_text)
+    .bind(approver_user_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 fn proposal_lock_keys(proposal_id: Id) -> (i32, i32) {

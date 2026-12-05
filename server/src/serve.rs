@@ -363,7 +363,7 @@ pub async fn serve(
         .map_err(|e| anyhow::anyhow!("failed to mark stale plugin installs: {e}"))?;
     let secret_store = crate::crypto::SecretStore::from_master_key(&config.secrets.master_key);
     let plugin_mcp = AppState::plugin_mcp_from_config(&config);
-    let tools = AppState::build_tool_registry(
+    let (tools, browser) = AppState::build_tool_registry(
         Some(&db),
         &secret_store,
         plugin_mcp.clone(),
@@ -387,6 +387,7 @@ pub async fn serve(
         secret_store,
         skills,
         tools,
+        browser,
         plugin_mcp: plugin_mcp.clone(),
         connector_probes: Arc::new(
             crate::services::connector_probe_service::ConnectorProbes::new(),

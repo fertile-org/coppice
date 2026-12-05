@@ -36,10 +36,23 @@ export const chatProposalChildSchema = z.object({
   description: z.string().optional(),
 });
 
+export const chatBrowserActTypedFieldSchema = z.object({
+  label: z.string(),
+  value: z.string(),
+});
+
 export const chatProposalSchema = z.object({
   id: idSchema,
-  type: z.enum(['create_ticket', 'create_knowledge', 'call_tool']),
-  status: z.enum(['pending', 'created', 'rejected', 'executed', 'failed', 'running']),
+  type: z.enum(['create_ticket', 'create_knowledge', 'call_tool', 'browser_act']),
+  status: z.enum([
+    'pending',
+    'created',
+    'rejected',
+    'executed',
+    'failed',
+    'running',
+    'page_changed',
+  ]),
   title: z.string().optional(),
   description: z.string().optional(),
   content: z.string().optional(),
@@ -57,6 +70,14 @@ export const chatProposalSchema = z.object({
   args: z.record(z.string(), z.unknown()).optional(),
   summary: z.string().optional(),
   error: z.string().optional(),
+  action: z.string().optional(),
+  url: z.string().optional(),
+  tabId: z.string().optional(),
+  ref: z.string().optional(),
+  element: z.record(z.string(), z.unknown()).optional(),
+  typedFields: z.array(chatBrowserActTypedFieldSchema).optional(),
+  holdReason: z.string().optional(),
+  screenshotPath: z.string().optional(),
 });
 
 const chatProposalMetadataSchema = z.object({

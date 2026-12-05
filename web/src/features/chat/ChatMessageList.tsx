@@ -149,6 +149,258 @@ function formatArgValue(value: unknown): string {
   }
 }
 
+function browserActScreenshotFilename(screenshotPath: string): string {
+  const segments = screenshotPath.split(/[/\\]/);
+  return segments[segments.length - 1] ?? screenshotPath;
+}
+
+function browserActButtonLabel(element: Record<string, unknown> | undefined): string | null {
+  if (!element) return null;
+  const nameValue = element.name;
+  const ariaValue = element.ariaLabel ?? element.aria_label;
+  const name =
+    typeof nameValue === 'string' && nameValue.trim()
+      ? nameValue.trim()
+      : typeof ariaValue === 'string' && ariaValue.trim()
+        ? ariaValue.trim()
+        : '(unnamed)';
+  const kind =
+    typeof element.role === 'string' && element.role
+      ? element.role
+      : typeof element.tag === 'string' && element.tag
+        ? element.tag
+        : 'control';
+  return `${name} (${kind})`;
+}
+
+function BrowserActProposalCard({
+  proposal,
+  messageId,
+  context,
+}: {
+  proposal: ChatProposal;
+  messageId: string;
+  context: ChatProposalContext;
+}) {
+  const accept = useAcceptChatProposal(context.sessionId);
+  const reject = useRejectChatProposal(context.sessionId);
+  const submittingRef = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  const busy = accept.isPending || reject.isPending;
+  const interactive = !context.readOnly;
+  const action = proposal.action ?? '';
+  const summary = proposal.summary ?? '';
+  const url = proposal.url ?? '';
+  const buttonLabel = browserActButtonLabel(proposal.element);
+  const typedFields = proposal.typedFields ?? [];
+  const holdReason = proposal.holdReason ?? '';
+  const screenshotPath = proposal.screenshotPath;
+  const screenshotSrc =
+    screenshotPath != null && screenshotPath !== ''
+      ? `/api/chat/sessions/${context.sessionId}/browser-act/${browserActScreenshotFilename(screenshotPath)}`
+      : null;
+
+  const chips = (
+    <>
+      <span className="rounded-md border border-border bg-paper-50 px-1.5 font-mono text-[11px]">
+        browser
+      </span>
+      {action ? (
+        <span className="rounded-md border border-border bg-paper-50 px-1.5 font-mono text-[11px]">
+          {action}
+        </span>
+      ) : null}
+    </>
+  );
+
+  if (proposal.status === 'executed') {
+    return (
+      <section
+        className="mt-2 rounded-lg border border-moss-200 bg-paper-50 px-3 py-2 font-body text-xs text-text-secondary"
+        data-testid="chat-proposal-card"
+        data-status="executed"
+        data-type="browser_act"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full border border-moss-600 px-2 py-0.5 text-moss-700">
+            Clicked
+          </span>
+          {chips}
+        </div>
+        <p className="mt-1.5 font-medium text-text-primary">{summary}</p>
+      </section>
+    );
+  }
+
+  if (proposal.status === 'rejected') {
+    return (
+      <section
+        className="mt-2 rounded-lg border border-border px-3 py-2 font-body text-xs text-text-secondary"
+        data-testid="chat-proposal-card"
+        data-status="rejected"
+        data-type="browser_act"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full border border-border px-2 py-0.5">Rejected</span>
+          {chips}
+        </div>
+        <p className="mt-1.5 line-through">{summary}</p>
+        <p className="mt-0.5">Nothing was clicked.</p>
+      </section>
+    );
+  }
+
+  if (proposal.status === 'running') {
+    return (
+      <section
+        className="mt-2 rounded-lg border border-amber-700/30 bg-amber-50/60 px-3 py-2 font-body text-xs"
+        data-testid="chat-proposal-card"
+        data-status="running"
+        data-type="browser_act"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full border border-accent bg-paper-50 px-2 py-0.5 text-accent">
+            Running…
+          </span>
+          {chips}
+        </div>
+        <p className="mt-1.5 font-medium text-text-primary">{summary}</p>
+        <div className="mt-2.5">
+          <Button type="button" size="sm" disabled>
+            Running…
+          </Button>
+        </div>
+      </section>
+    );
+  }
+
+  if (proposal.status === 'page_changed') {
+    return (
+      <section
+        className="mt-2 rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 font-body text-xs"
+        data-testid="chat-proposal-card"
+        data-status="page_changed"
+        data-type="browser_act"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full border border-danger px-2 py-0.5 text-danger">
+            Not clicked
+          </span>
+          {chips}
+        </div>
+        <p className="mt-1.5 font-medium text-text-primary">{summary}</p>
+        {proposal.error ? (
+          <p className="mt-1.5 text-danger" role="alert">
+            {proposal.error}
+          </p>
+        ) : null}
+      </section>
+    );
+  }
+
+  async function handleApprove() {
+    if (submittingRef.current || busy) return;
+    submittingRef.current = true;
+    setError(null);
+    try {
+      await accept.mutateAsync({ messageId, proposalId: proposal.id });
+    } catch (err) {
+      setError(parseApiErrorMessage(err, 'Could not run this browser action.'));
+    } finally {
+      submittingRef.current = false;
+    }
+  }
+
+  async function handleReject() {
+    if (submittingRef.current || busy) return;
+    submittingRef.current = true;
+    setError(null);
+    try {
+      await reject.mutateAsync({ messageId, proposalId: proposal.id });
+    } catch (err) {
+      setError(parseApiErrorMessage(err, 'Could not reject this proposal.'));
+    } finally {
+      submittingRef.current = false;
+    }
+  }
+
+  return (
+    <section
+      className="mt-2 rounded-lg border border-amber-700/30 bg-amber-50/60 px-3 py-2 font-body text-xs"
+      data-testid="chat-proposal-card"
+      data-status={proposal.status}
+      data-type="browser_act"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="rounded-full border border-amber-700/50 bg-paper-50 px-2 py-0.5 text-amber-800">
+          Needs approval
+        </span>
+        {chips}
+      </div>
+      <p className="mt-1.5 font-medium text-text-primary">{summary}</p>
+      {screenshotSrc ? (
+        <img
+          src={screenshotSrc}
+          alt="Screenshot of the page with the target outlined"
+          className="mt-2 mb-2 block w-full rounded-md border border-border bg-paper-50"
+        />
+      ) : null}
+      <dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 rounded-md border border-border bg-paper-50 px-2.5 py-2">
+        {url ? (
+          <div className="contents">
+            <dt className="font-mono text-[11px] text-text-secondary">url</dt>
+            <dd className="whitespace-pre-wrap break-words text-text-primary">{url}</dd>
+          </div>
+        ) : null}
+        {buttonLabel ? (
+          <div className="contents">
+            <dt className="font-mono text-[11px] text-text-secondary">button</dt>
+            <dd className="whitespace-pre-wrap break-words text-text-primary">{buttonLabel}</dd>
+          </div>
+        ) : null}
+        {typedFields.map((field) => (
+          <div key={field.label} className="contents">
+            <dt className="font-mono text-[11px] text-text-secondary">typed: {field.label}</dt>
+            <dd className="whitespace-pre-wrap break-words text-text-primary">{field.value}</dd>
+          </div>
+        ))}
+        {holdReason ? (
+          <div className="contents">
+            <dt className="font-mono text-[11px] text-text-secondary">why held</dt>
+            <dd className="whitespace-pre-wrap break-words text-text-primary">{holdReason}</dd>
+          </div>
+        ) : null}
+      </dl>
+      {error ? (
+        <p className="mt-2 text-danger" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {interactive ? (
+        <div className="mt-2.5 flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy}
+            onClick={() => void handleApprove()}
+          >
+            {accept.isPending ? 'Running…' : 'Approve and click'}
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={busy}
+            onClick={() => void handleReject()}
+          >
+            Reject
+          </Button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function CallToolProposalCard({
   proposal,
   messageId,
@@ -454,6 +706,15 @@ function ChatProposalCard({
   if (proposal.type === 'call_tool') {
     return (
       <CallToolProposalCard
+        proposal={proposal}
+        messageId={messageId}
+        context={context}
+      />
+    );
+  }
+  if (proposal.type === 'browser_act') {
+    return (
+      <BrowserActProposalCard
         proposal={proposal}
         messageId={messageId}
         context={context}

@@ -671,4 +671,172 @@ describe('ChatMessageList', () => {
     resolveAccept({});
     await waitFor(() => expect(proposalMocks.accept).toHaveBeenCalledTimes(1));
   });
+
+  it('renders browser_act pending with screenshot and Approve and click', async () => {
+    const sessionId = '00000000-0000-4000-8000-000000000099';
+    const messageId = '00000000-0000-4000-8000-000000000002';
+    const proposalId = '00000000-0000-4000-8000-000000000072';
+    renderList(
+      <ChatMessageBubble
+        message={{
+          id: messageId,
+          sessionId,
+          seq: 1,
+          role: 'agent',
+          body: 'Approve the publish click.',
+          agentRunId: null,
+          actionMetadata: {
+            proposals: [
+              {
+                id: proposalId,
+                type: 'browser_act',
+                status: 'pending',
+                action: 'click',
+                summary: 'Click “Publish” on substack.com',
+                url: 'https://substack.com/publish/post/1882',
+                element: { role: 'button', name: 'Publish', tag: 'button' },
+                typedFields: [{ label: 'Title', value: 'Coppice beta is out' }],
+                holdReason: 'Label matches “publish”',
+                screenshotPath: '/data/shots/0190-abc_1.png',
+              },
+            ],
+          },
+          attachmentIds: [],
+          attachments: [],
+          createdAt: '2026-09-08T00:00:00Z',
+        }}
+        proposalContext={{ sessionId, boardId: null, readOnly: false }}
+      />,
+    );
+
+    const card = screen.getByTestId('chat-proposal-card');
+    expect(card).toHaveAttribute('data-type', 'browser_act');
+    expect(card).toHaveAttribute('data-status', 'pending');
+    const image = screen.getByRole('img', {
+      name: 'Screenshot of the page with the target outlined',
+    });
+    expect(image).toHaveAttribute(
+      'src',
+      `/api/chat/sessions/${sessionId}/browser-act/0190-abc_1.png`,
+    );
+    expect(screen.getByText('Publish (button)')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve and click' }));
+    await waitFor(() => {
+      expect(proposalMocks.accept).toHaveBeenCalledWith({ messageId, proposalId });
+    });
+  });
+
+  it('shows browser_act page_changed without action buttons', () => {
+    const sessionId = '00000000-0000-4000-8000-000000000099';
+    renderList(
+      <ChatMessageBubble
+        message={{
+          id: '00000000-0000-4000-8000-000000000002',
+          sessionId,
+          seq: 1,
+          role: 'agent',
+          body: 'Page changed.',
+          agentRunId: null,
+          actionMetadata: {
+            proposals: [
+              {
+                id: '00000000-0000-4000-8000-000000000072',
+                type: 'browser_act',
+                status: 'page_changed',
+                action: 'click',
+                summary: 'Click “Publish” on substack.com',
+                error:
+                  'The page changed since this was shown (the tab is now on substack.com/home). Nothing was clicked. Ask the agent to try again.',
+              },
+            ],
+          },
+          attachmentIds: [],
+          attachments: [],
+          createdAt: '2026-09-08T00:00:00Z',
+        }}
+        proposalContext={{ sessionId, boardId: null, readOnly: false }}
+      />,
+    );
+
+    const card = screen.getByTestId('chat-proposal-card');
+    expect(card).toHaveAttribute('data-status', 'page_changed');
+    expect(screen.getByText('Not clicked')).toBeInTheDocument();
+    expect(screen.getByText(/The page changed since this was shown/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve and click' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
+  });
+
+  it('shows browser_act executed with Clicked badge', () => {
+    const sessionId = '00000000-0000-4000-8000-000000000099';
+    renderList(
+      <ChatMessageBubble
+        message={{
+          id: '00000000-0000-4000-8000-000000000002',
+          sessionId,
+          seq: 1,
+          role: 'agent',
+          body: 'Done.',
+          agentRunId: null,
+          actionMetadata: {
+            proposals: [
+              {
+                id: '00000000-0000-4000-8000-000000000072',
+                type: 'browser_act',
+                status: 'executed',
+                action: 'click',
+                summary: 'Click “Publish” on substack.com',
+              },
+            ],
+          },
+          attachmentIds: [],
+          attachments: [],
+          createdAt: '2026-09-08T00:00:00Z',
+        }}
+        proposalContext={{ sessionId, boardId: null, readOnly: false }}
+      />,
+    );
+
+    const card = screen.getByTestId('chat-proposal-card');
+    expect(card).toHaveAttribute('data-status', 'executed');
+    expect(screen.getByText('Clicked')).toBeInTheDocument();
+  });
+
+  it('shows browser_act rejected with struck summary', () => {
+    const sessionId = '00000000-0000-4000-8000-000000000099';
+    renderList(
+      <ChatMessageBubble
+        message={{
+          id: '00000000-0000-4000-8000-000000000002',
+          sessionId,
+          seq: 1,
+          role: 'agent',
+          body: 'Rejected.',
+          agentRunId: null,
+          actionMetadata: {
+            proposals: [
+              {
+                id: '00000000-0000-4000-8000-000000000072',
+                type: 'browser_act',
+                status: 'rejected',
+                action: 'click',
+                summary: 'Click “Publish” on substack.com',
+              },
+            ],
+          },
+          attachmentIds: [],
+          attachments: [],
+          createdAt: '2026-09-08T00:00:00Z',
+        }}
+        proposalContext={{ sessionId, boardId: null, readOnly: false }}
+      />,
+    );
+
+    const card = screen.getByTestId('chat-proposal-card');
+    expect(card).toHaveAttribute('data-status', 'rejected');
+    expect(screen.getByText('Nothing was clicked.')).toBeInTheDocument();
+    const summary = screen.getByText('Click “Publish” on substack.com');
+    expect(summary).toHaveClass('line-through');
+  });
 });

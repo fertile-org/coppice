@@ -247,4 +247,38 @@ describe('chat schemas', () => {
     expect(proposals[0]?.args).toEqual({ text: 'hello' });
     expect(proposals[0]?.error).toBe('401 token expired');
   });
+
+  it('parses browser_act proposals with screenshot and page_changed status', () => {
+    const proposals = parseChatProposals({
+      proposals: [
+        {
+          id: '00000000-0000-4000-8000-000000000072',
+          type: 'browser_act',
+          status: 'pending',
+          action: 'click',
+          summary: 'Click “Publish” on substack.com',
+          url: 'https://substack.com/publish/post/1882',
+          tabId: 't1',
+          ref: 'e3',
+          element: { role: 'button', name: 'Publish', tag: 'button' },
+          typedFields: [{ label: 'Title', value: 'Coppice beta is out' }],
+          holdReason: 'Label matches “publish”',
+          screenshotPath: '/data/shots/0190-abc_1.png',
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000073',
+          type: 'browser_act',
+          status: 'page_changed',
+          action: 'click',
+          summary: 'Click “Publish” on substack.com',
+          error: 'The page changed since this was shown.',
+        },
+      ],
+    });
+    expect(proposals).toHaveLength(2);
+    expect(proposals[0]?.type).toBe('browser_act');
+    expect(proposals[0]?.typedFields?.[0]?.value).toBe('Coppice beta is out');
+    expect(proposals[0]?.screenshotPath).toBe('/data/shots/0190-abc_1.png');
+    expect(proposals[1]?.status).toBe('page_changed');
+  });
 });

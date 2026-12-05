@@ -3189,12 +3189,14 @@ async fn plugin_source_hung_server_does_not_block_list() {
     }
     let (fx, plugin_id, _dir) = queued_run_with_mcp_plugin("mcp-fake-slow").await;
     let mut state = (*fx.state).clone();
-    state.tools = AppState::build_tool_registry(
+    let (tools, browser) = AppState::build_tool_registry(
         state.db.as_ref(),
         &state.secret_store,
         state.plugin_mcp.clone(),
         Duration::from_millis(300),
     );
+    state.tools = tools;
+    state.browser = browser;
     let addr = common::spawn_test_server(coppice_server::app(Arc::new(state))).await;
     let url = format!("http://{addr}/mcp");
     let token = common::mint_test_token_with_plugins(
@@ -3281,12 +3283,14 @@ async fn slow_plugin_server_does_not_hide_healthy_plugin_tools() {
     let (slow_id, _slow_dir) = add_mcp_plugin(&fx.app, &fx.cookie, &fx.csrf, "mcp-fake-slow").await;
     let list_timeout = Duration::from_millis(1500);
     let mut state = (*fx.state).clone();
-    state.tools = AppState::build_tool_registry(
+    let (tools, browser) = AppState::build_tool_registry(
         state.db.as_ref(),
         &state.secret_store,
         state.plugin_mcp.clone(),
         list_timeout,
     );
+    state.tools = tools;
+    state.browser = browser;
     let addr = common::spawn_test_server(coppice_server::app(Arc::new(state))).await;
     let url = format!("http://{addr}/mcp");
     let token = common::mint_test_token_with_plugins(

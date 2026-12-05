@@ -1,5 +1,6 @@
 //! Desktop-only agent browser tools: loopback HTTP to Electron's agent partition.
 
+use crate::domain::browser_act_hold::{hold_summary, ElementFingerprint};
 use crate::domain::browser_commit::{classify_commit, ElementDescribe};
 use crate::domain::browser_host::url_host_allowed;
 use crate::domain::context_profile::ContextProfile;
@@ -10,6 +11,7 @@ use crate::mcp::protocol::{ToolContent, ToolDefinition, ToolResult};
 use crate::mcp::source::{SourceKind, SourcedTool, ToolSource};
 use crate::mcp::token::RunToolScope;
 use crate::mcp::tools::{ToolCtx, ToolError};
+use crate::services::chat_service::ChatService;
 use async_trait::async_trait;
 use base64::Engine;
 use serde_json::{json, Value};
@@ -210,14 +212,15 @@ impl BrowserToolSource {
         screenshot_path: Option<&str>,
         outcome: &str,
         error_text: Option<&str>,
+        approver_user_id: Option<Id>,
     ) {
         let insert = sqlx::query(
             r#"
             INSERT INTO browser_act_audit (
                 id, agent_id, run_id, chat_session_id, tool_name, url,
-                element_summary, screenshot_path, outcome, error_text
+                element_summary, screenshot_path, outcome, error_text, approver_user_id
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             "#,
         )
         .bind(audit_id)
@@ -230,6 +233,7 @@ impl BrowserToolSource {
         .bind(screenshot_path)
         .bind(outcome)
         .bind(error_text)
+        .bind(approver_user_id)
         .execute(pool)
         .await;
 
@@ -247,9 +251,9 @@ impl BrowserToolSource {
                 r#"
                 INSERT INTO browser_act_audit (
                     id, agent_id, run_id, chat_session_id, tool_name, url,
-                    element_summary, screenshot_path, outcome, error_text
+                    element_summary, screenshot_path, outcome, error_text, approver_user_id
                 )
-                VALUES ($1, $2, NULL, NULL, $3, $4, $5, $6, $7, $8)
+                VALUES ($1, $2, NULL, NULL, $3, $4, $5, $6, $7, $8, $9)
                 "#,
             )
             .bind(audit_id)
@@ -260,6 +264,7 @@ impl BrowserToolSource {
             .bind(screenshot_path)
             .bind(outcome)
             .bind(error_text)
+            .bind(approver_user_id)
             .execute(pool)
             .await;
         }
@@ -271,10 +276,14 @@ impl BrowserToolSource {
         audit_id: &Id,
         tab_id: Option<&str>,
         holder: &Value,
+        outline: Option<&Value>,
     ) -> Option<String> {
         let mut body = json!({ "holder": holder.clone() });
         if let Some(t) = tab_id {
             body["tabId"] = json!(t);
+        }
+        if let Some(o) = outline {
+            body["outline"] = o.clone();
         }
         let value = self.post_json("/screenshot", body).await.ok()?;
         let data = value.get("data").and_then(Value::as_str)?;
@@ -367,6 +376,51 @@ impl BrowserToolSource {
         )
     }
 
+    fn typed_fields_from_describe(describe: &Value) -> Value {
+        describe
+            .get("typedFields")
+            .filter(|v| v.is_array())
+            .cloned()
+            .unwrap_or_else(|| json!([]))
+    }
+
+    /// Describe a ref via the bridge (used by approve to re-check the target).
+    pub async fn bridge_describe(
+        &self,
+        tab_id: Option<&str>,
+        ref_id: &str,
+        holder: &Value,
+    ) -> Result<Value, ToolError> {
+        let mut body = json!({ "ref": ref_id, "holder": holder.clone() });
+        if let Some(t) = tab_id {
+            body["tabId"] = json!(t);
+        }
+        self.with_lock(|| self.post_json("/describe", body)).await
+    }
+
+    /// Perform a held act via the bridge (used by approve).
+    pub async fn bridge_act(
+        &self,
+        action: &str,
+        tab_id: Option<&str>,
+        ref_id: &str,
+        text: Option<&str>,
+        key: Option<&str>,
+        holder: &Value,
+    ) -> Result<Value, ToolError> {
+        let mut body = json!({ "action": action, "ref": ref_id, "holder": holder.clone() });
+        if let Some(t) = tab_id {
+            body["tabId"] = json!(t);
+        }
+        if let Some(t) = text {
+            body["text"] = json!(t);
+        }
+        if let Some(k) = key {
+            body["key"] = json!(k);
+        }
+        self.with_lock(|| self.post_json("/act", body)).await
+    }
+
     fn action_for_tool(tool_key: &str) -> Option<&'static str> {
         match tool_key {
             "browser__click" => Some("click"),
@@ -430,6 +484,7 @@ impl BrowserToolSource {
                 None,
                 "error",
                 Some("browser act tools are chat-only"),
+                None,
             )
             .await;
             return Err(ToolError::Denied(
@@ -450,6 +505,7 @@ impl BrowserToolSource {
                 None,
                 "refused_not_opted_in",
                 Some("browser actions not enabled for this agent"),
+                None,
             )
             .await;
             return Err(ToolError::Denied(
@@ -478,6 +534,7 @@ impl BrowserToolSource {
                     None,
                     "error",
                     Some(&e.message()),
+                    None,
                 )
                 .await;
                 return Err(e);
@@ -496,7 +553,7 @@ impl BrowserToolSource {
         // Allowlist against the live URL before any mutation or screenshot work.
         if !url_host_allowed(&live_url, &allowlist) {
             let screenshot_path = self
-                .capture_audit_screenshot(ctx, &audit_id, tab_id, &holder)
+                .capture_audit_screenshot(ctx, &audit_id, tab_id, &holder, None)
                 .await;
             Self::write_act_audit(
                 pool,
@@ -508,6 +565,7 @@ impl BrowserToolSource {
                 screenshot_path.as_deref(),
                 "refused_off_list",
                 Some("URL host not on agent browser site allowlist"),
+                None,
             )
             .await;
             return Err(ToolError::Denied(
@@ -515,11 +573,74 @@ impl BrowserToolSource {
             ));
         }
 
-        if let Some(reason) = classify_commit(action, &el, key) {
-            let msg = reason.as_message();
-            let screenshot_path = self
-                .capture_audit_screenshot(ctx, &audit_id, tab_id, &holder)
+        let checkpoint = args
+            .get("checkpoint")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let hold_reason = match classify_commit(action, &el, key) {
+            Some(reason) => Some(reason.as_message()),
+            None if checkpoint => {
+                Some("agent checkpoint: asked for approval before this action".to_string())
+            }
+            None => None,
+        };
+        if let Some(hold_reason) = hold_reason {
+            let Some(chat_session_id) = ctx.scope.chat_session_id else {
+                // No chat to post a card into: keep the terminal refusal.
+                let screenshot_path = self
+                    .capture_audit_screenshot(ctx, &audit_id, tab_id, &holder, None)
+                    .await;
+                Self::write_act_audit(
+                    pool,
+                    &audit_id,
+                    ctx.scope,
+                    tool_key,
+                    Some(&live_url),
+                    Some(&element_summary),
+                    screenshot_path.as_deref(),
+                    "refused_commit",
+                    Some(&hold_reason),
+                    None,
+                )
                 .await;
+                return Err(ToolError::InvalidArgs(hold_reason));
+            };
+
+            let outline = describe.get("bounds").filter(|b| b.is_object());
+            let screenshot_path = self
+                .capture_audit_screenshot(ctx, &audit_id, tab_id, &holder, outline)
+                .await;
+            let proposal_id = Id::new();
+            let mut proposal = json!({
+                "id": proposal_id,
+                "type": "browser_act",
+                "status": "pending",
+                "tool": tool_key,
+                "action": action,
+                "summary": hold_summary(action, &el, &live_url),
+                "tabId": describe.get("tabId").and_then(Value::as_str).or(tab_id),
+                "ref": ref_id,
+                "url": live_url,
+                "element": ElementFingerprint::from_element(&el).to_json(),
+                "typedFields": Self::typed_fields_from_describe(&describe),
+                "holdReason": hold_reason,
+                "screenshotPath": screenshot_path,
+            });
+            if let Some(t) = text {
+                proposal["text"] = json!(t);
+            }
+            if let Some(k) = key {
+                proposal["key"] = json!(k);
+            }
+            ChatService::new(pool)
+                .append_agent_message_with_proposals(
+                    chat_session_id,
+                    ctx.scope.run_id,
+                    "Browser action needs your approval.",
+                    Some(json!({ "proposals": [proposal] })),
+                )
+                .await
+                .map_err(|e| ToolError::Internal(anyhow::anyhow!("post approval card: {e}")))?;
             Self::write_act_audit(
                 pool,
                 &audit_id,
@@ -528,16 +649,22 @@ impl BrowserToolSource {
                 Some(&live_url),
                 Some(&element_summary),
                 screenshot_path.as_deref(),
-                "refused_commit",
-                Some(&msg),
+                "held_pending",
+                Some(&hold_reason),
+                None,
             )
             .await;
-            return Err(ToolError::InvalidArgs(msg));
+            return Ok(ToolResult::text(
+                format!(
+                    "Held for approval (proposal {proposal_id}): {hold_reason}. A chat card was posted; continue without waiting."
+                ),
+                false,
+            ));
         }
 
         // Capture after allowlist/commit checks pass, immediately before /act.
         let screenshot_path = self
-            .capture_audit_screenshot(ctx, &audit_id, tab_id, &holder)
+            .capture_audit_screenshot(ctx, &audit_id, tab_id, &holder, None)
             .await;
 
         let mut act_body = json!({
@@ -567,6 +694,7 @@ impl BrowserToolSource {
                     screenshot_path.as_deref(),
                     "allowed",
                     None,
+                    None,
                 )
                 .await;
                 Ok(json_text(value))
@@ -582,6 +710,7 @@ impl BrowserToolSource {
                     screenshot_path.as_deref(),
                     "error",
                     Some(&e.message()),
+                    None,
                 )
                 .await;
                 Err(e)
@@ -738,7 +867,7 @@ fn description(name: &str) -> &'static str {
         }
         "browser__list_tabs" => "List open agent browser tabs and the active tab id.",
         "browser__click" => {
-            "Click a snapshot ref in the agent browser. Requires admin opt-in and site allowlist."
+            "Click a snapshot ref in the agent browser. Requires admin opt-in and site allowlist. Commit-like clicks (or checkpoint: true) post a chat approval card and are not performed until the human approves."
         }
         "browser__type" => {
             "Type text into an input ref. Requires admin opt-in and site allowlist."
@@ -747,10 +876,17 @@ fn description(name: &str) -> &'static str {
             "Select an option on a control ref (text is the option value). Requires opt-in and allowlist."
         }
         "browser__press" => {
-            "Press a key on a focused ref (e.g. Enter). Commit-like actions need human approval."
+            "Press a key on a focused ref (e.g. Enter). Commit-like actions (or checkpoint: true) post a chat approval card and are not performed until the human approves."
         }
         _ => "",
     }
+}
+
+fn checkpoint_prop() -> Value {
+    json!({
+        "type": "boolean",
+        "description": "Set true to ask the human to approve this action first (a chat card is posted; do not wait)."
+    })
 }
 
 fn input_schema(name: &str) -> Value {
@@ -772,6 +908,7 @@ fn input_schema(name: &str) -> Value {
             json!({
                 "ref": { "type": "string", "description": "Snapshot ref (e.g. e3)." },
                 "tabId": { "type": "string", "description": "Optional agent tab id." },
+                "checkpoint": checkpoint_prop(),
             }),
             &["ref"],
         ),
@@ -780,6 +917,7 @@ fn input_schema(name: &str) -> Value {
                 "ref": { "type": "string" },
                 "text": { "type": "string" },
                 "tabId": { "type": "string", "description": "Optional agent tab id." },
+                "checkpoint": checkpoint_prop(),
             }),
             &["ref", "text"],
         ),
@@ -788,6 +926,7 @@ fn input_schema(name: &str) -> Value {
                 "ref": { "type": "string" },
                 "key": { "type": "string", "description": "Key name (e.g. Enter)." },
                 "tabId": { "type": "string", "description": "Optional agent tab id." },
+                "checkpoint": checkpoint_prop(),
             }),
             &["ref", "key"],
         ),
@@ -1015,19 +1154,32 @@ mod tests {
         assert!(row.2.as_deref().is_some_and(|e| e.contains("not enabled")));
     }
 
-    #[tokio::test]
-    async fn refused_commit_writes_audit_row_via_stub_bridge() {
+    struct HoldFixture {
+        pool: PgPool,
+        state: Arc<crate::AppState>,
+        source: Arc<BrowserToolSource>,
+        scope: RunToolScope,
+        agent_id: Id,
+        user_id: Id,
+        session_id: Id,
+        /// Name the stub `/describe` reports for the target button (mutable mid-test).
+        live_button: Arc<std::sync::Mutex<String>>,
+        act_hits: Arc<std::sync::atomic::AtomicUsize>,
+        screenshot_bodies: Arc<std::sync::Mutex<Vec<Value>>>,
+        server: tokio::task::JoinHandle<()>,
+    }
+
+    /// Stub bridge + opted-in agent + real chat session/run. `None` when no test DB.
+    async fn hold_fixture(button: &str) -> Option<HoldFixture> {
         use axum::routing::post;
         use axum::{Json, Router};
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        let pool = match crate::db::shared_test_pool().await {
-            Ok(pool) => pool,
-            Err(_) => return,
-        };
+        let pool = crate::db::shared_test_pool().await.ok()?;
         crate::db::truncate_test_workspace(&pool).await.ok();
 
-        let agent = crate::services::agent_service::AgentService::new(&pool)
+        let agents = crate::services::agent_service::AgentService::new(&pool);
+        let agent = agents
             .create(
                 "Browser commit",
                 "Operator",
@@ -1042,52 +1194,88 @@ mod tests {
             .await
             .expect("create agent");
         let sites = vec!["example.com".into()];
-        let agent = crate::services::agent_service::AgentService::new(&pool)
+        agents
             .update(
-                agent.id,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                Some(true),
-                Some(&sites),
-                None,
+                agent.id, None, None, None, None, None, None, None, None,
+                Some(true), Some(&sites), None,
             )
             .await
             .expect("opt in");
 
+        let user_id = Id::new();
+        sqlx::query(
+            "INSERT INTO users (id, email, password_hash, role) VALUES ($1, $2, 'x', 'member')",
+        )
+        .bind(user_id)
+        .bind(format!("browser-hold-{user_id}@example.com"))
+        .execute(&pool)
+        .await
+        .expect("user");
+        let session_id = Id::new();
+        sqlx::query(
+            "INSERT INTO chat_sessions (id, owner_user_id, agent_id, status) VALUES ($1, $2, $3, 'active')",
+        )
+        .bind(session_id)
+        .bind(user_id)
+        .bind(agent.id)
+        .execute(&pool)
+        .await
+        .expect("session");
+        let run_id = Id::new();
+        sqlx::query(
+            r#"
+            INSERT INTO agent_runs (
+                id, ticket_id, chat_session_id, agent_id, job_type, status,
+                sandbox_profile_id, context_profile
+            )
+            VALUES ($1, NULL, $2, $3, 'chat_turn', 'running', 'default', 'conversation')
+            "#,
+        )
+        .bind(run_id)
+        .bind(session_id)
+        .bind(agent.id)
+        .execute(&pool)
+        .await
+        .expect("run");
+
         let act_hits = Arc::new(AtomicUsize::new(0));
         let act_hits_route = act_hits.clone();
+        let screenshot_bodies = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let shots = screenshot_bodies.clone();
+        let live_button = Arc::new(std::sync::Mutex::new(button.to_string()));
+        let button_route = live_button.clone();
         let app = Router::new()
             .route(
                 "/describe",
-                post(|| async {
-                    Json(json!({
-                        "tabId": "t1",
-                        "url": "https://example.com/compose",
-                        "ref": "e3",
-                        "role": "button",
-                        "name": "Publish",
-                        "value": "",
-                        "ariaLabel": "",
-                        "tag": "button",
-                        "type": "button",
-                        "inForm": false,
-                        "isSubmit": false,
-                    }))
+                post(move || {
+                    let button = button_route.lock().unwrap().clone();
+                    async move {
+                        Json(json!({
+                            "tabId": "t1",
+                            "url": "https://example.com/compose",
+                            "ref": "e3",
+                            "role": "button",
+                            "name": button,
+                            "value": "",
+                            "ariaLabel": "",
+                            "tag": "button",
+                            "type": "button",
+                            "inForm": false,
+                            "isSubmit": false,
+                            "bounds": { "x": 10, "y": 20, "width": 80, "height": 30 },
+                            "typedFields": [{ "label": "Title", "value": "Hello" }],
+                        }))
+                    }
                 }),
             )
             .route(
                 "/screenshot",
-                post(|| async {
-                    Json(json!({
-                        "mimeType": "image/png",
-                        "data": "cG5n",
-                    }))
+                post(move |Json(body): Json<Value>| {
+                    let shots = shots.clone();
+                    async move {
+                        shots.lock().unwrap().push(body);
+                        Json(json!({ "mimeType": "image/png", "data": "cG5n" }))
+                    }
                 }),
             )
             .route(
@@ -1100,7 +1288,6 @@ mod tests {
                     }
                 }),
             );
-
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind stub");
@@ -1109,46 +1296,298 @@ mod tests {
             axum::serve(listener, app).await.expect("serve stub");
         });
 
-        let mut run_scope = conversation_scope();
-        run_scope.agent_id = agent.id;
-        let state = crate::test_state().await;
-        let source = test_source(&format!("http://{addr}"), "tok", Some(pool.clone()));
-        let tool = sourced_tool("browser__click", false);
-        let ctx = crate::mcp::tools::ToolCtx {
-            state: &state,
-            pool: &pool,
-            scope: &run_scope,
+        let mut scope = conversation_scope();
+        scope.agent_id = agent.id;
+        scope.run_id = run_id;
+        scope.chat_session_id = Some(session_id);
+        Some(HoldFixture {
+            state: crate::test_state().await,
+            source: test_source(&format!("http://{addr}"), "tok", Some(pool.clone())),
+            pool,
+            scope,
+            agent_id: agent.id,
+            user_id,
+            session_id,
+            live_button,
+            act_hits,
+            screenshot_bodies,
+            server,
+        })
+    }
+
+    async fn assert_held(fx: &HoldFixture, result: ToolResult, reason_part: &str) -> Value {
+        use std::sync::atomic::Ordering;
+        assert!(!result.is_error);
+        let ToolContent::Text(text) = &result.content[0] else {
+            panic!("expected text");
         };
+        assert!(text.contains("Held for approval (proposal "), "got: {text}");
+        assert!(text.contains(reason_part), "got: {text}");
+        assert_eq!(fx.act_hits.load(Ordering::SeqCst), 0, "must not call /act");
 
-        let err = source
-            .call(&ctx, &tool, json!({ "ref": "e3" }))
+        let row: (String, Option<String>, Option<String>, Option<String>, Option<String>) =
+            sqlx::query_as(
+                r#"
+                SELECT outcome, tool_name, url, error_text, approver_user_id
+                FROM browser_act_audit
+                WHERE agent_id = $1
+                ORDER BY created_at DESC
+                LIMIT 1
+                "#,
+            )
+            .bind(fx.agent_id)
+            .fetch_one(&fx.pool)
             .await
-            .expect_err("Publish must be refused");
-        assert!(
-            err.message().contains("needs approval"),
-            "got: {}",
-            err.message()
-        );
-        assert_eq!(act_hits.load(Ordering::SeqCst), 0, "must not call /act");
-
-        let row: (String, Option<String>, Option<String>, Option<String>) = sqlx::query_as(
-            r#"
-            SELECT outcome, tool_name, url, error_text
-            FROM browser_act_audit
-            WHERE agent_id = $1
-            ORDER BY created_at DESC
-            LIMIT 1
-            "#,
-        )
-        .bind(agent.id)
-        .fetch_one(&pool)
-        .await
-        .expect("audit row");
-        assert_eq!(row.0, "refused_commit");
+            .expect("audit row");
+        assert_eq!(row.0, "held_pending");
         assert_eq!(row.1.as_deref(), Some("browser__click"));
         assert_eq!(row.2.as_deref(), Some("https://example.com/compose"));
-        assert!(row.3.as_deref().is_some_and(|e| e.contains("needs approval")));
+        assert!(row.3.as_deref().is_some_and(|e| e.contains(reason_part)));
+        assert!(row.4.is_none(), "approver is null on hold");
 
-        server.abort();
+        let meta: Value = sqlx::query_scalar(
+            "SELECT action_metadata FROM chat_messages WHERE session_id = $1 AND role = 'agent'",
+        )
+        .bind(fx.session_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("proposal message");
+        let proposal = meta["proposals"][0].clone();
+        assert_eq!(proposal["type"], "browser_act");
+        assert_eq!(proposal["status"], "pending");
+        assert_eq!(proposal["tool"], "browser__click");
+        assert_eq!(proposal["ref"], "e3");
+        assert_eq!(proposal["tabId"], "t1");
+        assert_eq!(proposal["url"], "https://example.com/compose");
+        assert_eq!(proposal["typedFields"][0]["label"], "Title");
+        assert!(proposal["screenshotPath"].is_string());
+        assert!(text.contains(proposal["id"].as_str().unwrap()));
+
+        let shots = fx.screenshot_bodies.lock().unwrap();
+        assert_eq!(shots[0]["outline"]["width"], 80, "outline passed to /screenshot");
+        proposal
+    }
+
+    #[tokio::test]
+    async fn commit_click_is_held_with_chat_proposal_via_stub_bridge() {
+        let Some(fx) = hold_fixture("Publish").await else {
+            return;
+        };
+        let ctx = crate::mcp::tools::ToolCtx {
+            state: &fx.state,
+            pool: &fx.pool,
+            scope: &fx.scope,
+        };
+        let tool = sourced_tool("browser__click", false);
+        let result = fx
+            .source
+            .call(&ctx, &tool, json!({ "ref": "e3" }))
+            .await
+            .expect("hold is Ok, not an error");
+        let proposal = assert_held(&fx, result, "needs approval").await;
+        assert_eq!(proposal["element"]["name"], "Publish");
+        assert!(proposal["holdReason"]
+            .as_str()
+            .is_some_and(|r| r.contains("needs approval")));
+        fx.server.abort();
+    }
+
+    #[tokio::test]
+    async fn checkpoint_true_holds_a_non_commit_click() {
+        let Some(fx) = hold_fixture("Preview").await else {
+            return;
+        };
+        let ctx = crate::mcp::tools::ToolCtx {
+            state: &fx.state,
+            pool: &fx.pool,
+            scope: &fx.scope,
+        };
+        let tool = sourced_tool("browser__click", false);
+        let result = fx
+            .source
+            .call(&ctx, &tool, json!({ "ref": "e3", "checkpoint": true }))
+            .await
+            .expect("checkpoint hold is Ok");
+        let proposal = assert_held(&fx, result, "agent checkpoint").await;
+        assert_eq!(proposal["element"]["name"], "Preview");
+        fx.server.abort();
+    }
+
+    /// Hold a `Publish` click and return `(message_id, proposal_id)`.
+    async fn hold_publish(fx: &HoldFixture) -> (Id, Id) {
+        let ctx = crate::mcp::tools::ToolCtx {
+            state: &fx.state,
+            pool: &fx.pool,
+            scope: &fx.scope,
+        };
+        let tool = sourced_tool("browser__click", false);
+        fx.source
+            .call(&ctx, &tool, json!({ "ref": "e3" }))
+            .await
+            .expect("hold");
+        let (message_id, meta): (Id, Value) = sqlx::query_as(
+            "SELECT id, action_metadata FROM chat_messages WHERE session_id = $1 AND role = 'agent'",
+        )
+        .bind(fx.session_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("proposal message");
+        let proposal_id = Id::parse_str(meta["proposals"][0]["id"].as_str().unwrap()).unwrap();
+        (message_id, proposal_id)
+    }
+
+    async fn accept_held(
+        fx: &HoldFixture,
+        message_id: Id,
+        proposal_id: Id,
+    ) -> Result<crate::services::chat_service::AcceptedProposal, crate::services::chat_service::ChatError>
+    {
+        use crate::services::chat_service::{AcceptProposalInput, ChatService};
+        let mut state = (*fx.state).clone();
+        state.browser = Some(fx.source.clone());
+        ChatService::new(&fx.pool)
+            .accept_proposal(
+                fx.session_id,
+                message_id,
+                proposal_id,
+                fx.user_id,
+                &coppice_config::KnowledgeConfig::default(),
+                AcceptProposalInput {
+                    title: None,
+                    description: None,
+                    board_id: None,
+                    knowledge_type: None,
+                    scope: None,
+                    created_by: "tester",
+                    selected_child_ids: None,
+                    artifacts_dir: std::path::Path::new("."),
+                    args: None,
+                    app_state: Some(&state),
+                },
+            )
+            .await
+    }
+
+    async fn proposal_state(fx: &HoldFixture, message_id: Id) -> Value {
+        let meta: Value =
+            sqlx::query_scalar("SELECT action_metadata FROM chat_messages WHERE id = $1")
+                .bind(message_id)
+                .fetch_one(&fx.pool)
+                .await
+                .expect("metadata");
+        meta["proposals"][0].clone()
+    }
+
+    async fn audit_with_outcome(
+        fx: &HoldFixture,
+        outcome: &str,
+    ) -> Option<(Option<String>, Option<String>, Option<String>)> {
+        sqlx::query_as(
+            r#"
+            SELECT approver_user_id, error_text, screenshot_path
+            FROM browser_act_audit
+            WHERE agent_id = $1 AND outcome = $2
+            "#,
+        )
+        .bind(fx.agent_id)
+        .bind(outcome)
+        .fetch_optional(&fx.pool)
+        .await
+        .expect("audit query")
+    }
+
+    async fn no_tool_approval_audit(fx: &HoldFixture) {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM chat_tool_approval_audit WHERE session_id = $1",
+        )
+        .bind(fx.session_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("count");
+        assert_eq!(n, 0, "browser acts must not write chat_tool_approval_audit");
+    }
+
+    #[tokio::test]
+    async fn reject_leaves_page_unchanged_and_audits_rejected() {
+        use std::sync::atomic::Ordering;
+        let Some(fx) = hold_fixture("Publish").await else {
+            return;
+        };
+        let (message_id, proposal_id) = hold_publish(&fx).await;
+        crate::services::chat_service::ChatService::new(&fx.pool)
+            .reject_proposal(fx.session_id, message_id, proposal_id, fx.user_id)
+            .await
+            .expect("reject");
+
+        assert_eq!(proposal_state(&fx, message_id).await["status"], "rejected");
+        assert_eq!(fx.act_hits.load(Ordering::SeqCst), 0, "must not call /act");
+        let (approver, _, _) = audit_with_outcome(&fx, "rejected").await.expect("audit");
+        assert_eq!(approver, Some(fx.user_id.to_string()));
+        no_tool_approval_audit(&fx).await;
+        fx.server.abort();
+    }
+
+    #[tokio::test]
+    async fn approve_runs_stored_act_and_audits_approved() {
+        use std::sync::atomic::Ordering;
+        let Some(fx) = hold_fixture("Publish").await else {
+            return;
+        };
+        let (message_id, proposal_id) = hold_publish(&fx).await;
+        let accepted = accept_held(&fx, message_id, proposal_id)
+            .await
+            .expect("accept");
+
+        let proposal = proposal_state(&fx, message_id).await;
+        assert_eq!(proposal["status"], "executed");
+        assert_eq!(fx.act_hits.load(Ordering::SeqCst), 1);
+        assert!(accepted.ticket.is_none());
+        assert!(
+            accepted.system_message.body.contains("Clicked “Publish”"),
+            "got: {}",
+            accepted.system_message.body
+        );
+        let (approver, error, screenshot) =
+            audit_with_outcome(&fx, "approved").await.expect("audit");
+        assert_eq!(approver, Some(fx.user_id.to_string()));
+        assert!(error.is_none());
+        assert!(screenshot.is_some());
+
+        // A second Approve cannot re-run the act.
+        assert!(
+            accept_held(&fx, message_id, proposal_id).await.is_err(),
+            "already executed"
+        );
+        assert_eq!(fx.act_hits.load(Ordering::SeqCst), 1);
+        no_tool_approval_audit(&fx).await;
+        fx.server.abort();
+    }
+
+    #[tokio::test]
+    async fn approve_after_page_change_does_not_act() {
+        use std::sync::atomic::Ordering;
+        let Some(fx) = hold_fixture("Publish").await else {
+            return;
+        };
+        let (message_id, proposal_id) = hold_publish(&fx).await;
+        *fx.live_button.lock().unwrap() = "Delete".into();
+        accept_held(&fx, message_id, proposal_id)
+            .await
+            .expect("page_changed is a settled outcome, not an error");
+
+        let proposal = proposal_state(&fx, message_id).await;
+        assert_eq!(proposal["status"], "page_changed");
+        assert!(proposal["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("Nothing was clicked")));
+        assert_eq!(fx.act_hits.load(Ordering::SeqCst), 0, "must not call /act");
+        let (approver, error, _) = audit_with_outcome(&fx, "page_changed")
+            .await
+            .expect("audit");
+        assert_eq!(approver, Some(fx.user_id.to_string()));
+        assert!(error.is_some());
+        assert!(audit_with_outcome(&fx, "approved").await.is_none());
+        no_tool_approval_audit(&fx).await;
+        fx.server.abort();
     }
 }

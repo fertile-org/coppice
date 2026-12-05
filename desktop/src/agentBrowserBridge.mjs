@@ -145,6 +145,7 @@ export function startAgentBrowserBridge({
           () =>
             agentBrowser.screenshot({
               tabId: body.tabId ?? null,
+              outline: body.outline ?? null,
             }),
           pauseWaitMs,
         );

@@ -16,7 +16,9 @@ function fakeWebContents() {
   let title = '';
   let destroyed = false;
   let debuggerAttached = false;
+  const jsCalls = [];
   return {
+    jsCalls,
     isDestroyed: () => destroyed,
     getURL: () => url,
     getTitle: () => title,
@@ -43,6 +45,9 @@ function fakeWebContents() {
       if (listeners.get(event) === handler) listeners.delete(event);
     },
     setWindowOpenHandler() {},
+    async executeJavaScript(code, userGesture) {
+      jsCalls.push({ code, userGesture });
+    },
     debugger: {
       isAttached: () => debuggerAttached,
       attach() {
@@ -248,6 +253,7 @@ test('bridge listens on 127.0.0.1 only and serves agent-partition tabs', async (
   assert.equal(desc.json.name, 'Preview');
   assert.equal(desc.json.tag, 'button');
   assert.equal(desc.json.url, 'https://example.com');
+  assert.deepEqual(desc.json.typedFields, []);
 
   const act = await request(`${url}/act`, {
     method: 'POST',
@@ -279,6 +285,39 @@ test('bridge listens on 127.0.0.1 only and serves agent-partition tabs', async (
   // Never expose or mutate the default (app) session via bridge APIs.
   assert.equal(browser.defaultSession().id, 'default');
   assert.equal(browser.agentSession().id, 'agent');
+
+  await bridge.close();
+});
+
+test('bridge POST /screenshot passes outline to agent screenshot', async () => {
+  const token = generateBridgeToken();
+  let drivenContents = null;
+  function TrackingView(options = {}) {
+    const view = FakeWebContentsView(options);
+    drivenContents = view.webContents;
+    return view;
+  }
+  const browser = createAgentBrowser({
+    WebContentsView: TrackingView,
+    sessionModule: {
+      defaultSession: { id: 'default' },
+      fromPartition: () => ({ id: 'agent' }),
+    },
+    getWindow: () => fakeWindow(),
+  });
+  const tab = browser.createTab('https://outline.example');
+  const bridge = startAgentBrowserBridge({ agentBrowser: browser, token });
+  const { url } = await bridge.ready;
+
+  const res = await request(`${url}/screenshot`, {
+    method: 'POST',
+    token,
+    body: { tabId: tab.id, outline: { x: 4, y: 5, width: 60, height: 24 } },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(drivenContents.jsCalls.length, 2);
+  assert.match(drivenContents.jsCalls[0].code, /width:60px/);
+  assert.match(drivenContents.jsCalls[1].code, /remove\(\)/);
 
   await bridge.close();
 });

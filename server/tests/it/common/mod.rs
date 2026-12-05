@@ -259,7 +259,7 @@ impl GatewayParts {
         let secret_store =
             coppice_server::crypto::SecretStore::from_master_key(&config.secrets.master_key);
         let plugin_mcp = AppState::plugin_mcp_from_config(config);
-        let tools = AppState::build_tool_registry(
+        let (tools, _browser) = AppState::build_tool_registry(
             Some(pool),
             &secret_store,
             plugin_mcp.clone(),
@@ -310,6 +310,7 @@ where
         secret_store: gateway.secret_store,
         skills,
         tools: gateway.tools,
+        browser: None,
         plugin_mcp: gateway.plugin_mcp,
         connector_probes: Arc::new(ConnectorProbes::new()),
         connector_slots: Arc::new(coppice_server::workers::connector_slots::ConnectorSlots::new()),
@@ -368,6 +369,7 @@ where
         secret_store: gateway.secret_store,
         skills,
         tools: gateway.tools,
+        browser: None,
         plugin_mcp: gateway.plugin_mcp,
         connector_probes: Arc::new(ConnectorProbes::new()),
         connector_slots: Arc::new(coppice_server::workers::connector_slots::ConnectorSlots::new()),
@@ -424,6 +426,7 @@ where
         secret_store: gateway.secret_store,
         skills,
         tools: gateway.tools,
+        browser: None,
         plugin_mcp: gateway.plugin_mcp,
         connector_probes: Arc::new(ConnectorProbes::new()),
         connector_slots: Arc::new(coppice_server::workers::connector_slots::ConnectorSlots::new()),

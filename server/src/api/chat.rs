@@ -12,8 +12,9 @@ use crate::services::run_service::{RunError, RunService};
 use crate::sessions::chat_partial_reply::partial_chat_reply;
 use crate::AppState;
 use axum::{
+    body::Body,
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{header, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -48,6 +49,10 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route(
             "/api/chat/sessions/{session_id}/messages/{message_id}/proposals/{proposal_id}/reject",
             post(reject_proposal),
+        )
+        .route(
+            "/api/chat/sessions/{session_id}/browser-act/{file}",
+            get(get_browser_act_screenshot),
         )
 }
 
@@ -554,4 +559,68 @@ async fn reject_proposal(
         .map_err(map_error)?;
     let attachments_by_id = attachments_for_messages(pool, std::slice::from_ref(&message)).await?;
     Ok(Json(message_response(message, &attachments_by_id)))
+}
+
+/// `^[A-Za-z0-9._-]+\.png$` as a single path segment, never `..`.
+fn is_browser_act_screenshot_name(file: &str) -> bool {
+    let Some(stem) = file.strip_suffix(".png") else {
+        return false;
+    };
+    !stem.is_empty()
+        && !file.contains("..")
+        && file
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Session members only. Serves the screenshot captured for a held browser act.
+async fn get_browser_act_screenshot(
+    State(state): State<Arc<AppState>>,
+    AuthUser { user, .. }: AuthUser,
+    Path((session_id, file)): Path<(Id, String)>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let pool = pool_from_state(&state)?;
+    ChatService::new(pool)
+        .get_session(session_id, user.id)
+        .await
+        .map_err(map_error)?;
+    if !is_browser_act_screenshot_name(&file) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let session = session_id.to_string();
+    let path = crate::providers::artifacts_path(
+        &state.config.storage.artifacts_dir,
+        &["chat-sessions", &session, "browser-act", &file],
+    )
+    .map_err(|_| StatusCode::BAD_REQUEST)?;
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/png".to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; sandbox".to_string(),
+            ),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        Body::from(bytes),
+    ))
+}
+
+#[cfg(test)]
+mod browser_act_screenshot_tests {
+    use super::is_browser_act_screenshot_name;
+
+    #[test]
+    fn screenshot_name_allows_only_simple_png_names() {
+        assert!(is_browser_act_screenshot_name("0190-abc_1.png"));
+        assert!(!is_browser_act_screenshot_name("../a.png"));
+        assert!(!is_browser_act_screenshot_name("a..png"));
+        assert!(!is_browser_act_screenshot_name("a/b.png"));
+        assert!(!is_browser_act_screenshot_name(".png"));
+        assert!(!is_browser_act_screenshot_name("a.jpg"));
+    }
 }
