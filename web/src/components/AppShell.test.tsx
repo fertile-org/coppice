@@ -45,15 +45,20 @@ describe('AppShell', () => {
     document.documentElement.removeAttribute('data-theme');
   });
 
-  it('lists primary sidebar links as Boards, Chat, Agents, Knowledge', () => {
+  it('lists work-zone links as Boards, Chat, Agents, Knowledge, Repositories, Plugins', () => {
     renderShell(['/boards']);
 
-    const sidebar = screen.getByTestId('app-shell-sidebar');
-    const labels = ['Boards', 'Chat', 'Agents', 'Knowledge'] as const;
-    const links = within(sidebar)
-      .getAllByRole('link')
-      .filter((link) => labels.includes(link.textContent?.trim() as (typeof labels)[number]));
-    expect(links.map((link) => link.textContent?.trim())).toEqual([...labels]);
+    const work = screen.getByTestId('nav-zone-work');
+    expect(
+      within(work)
+        .getAllByRole('link')
+        .map((link) => link.textContent?.trim()),
+    ).toEqual(['Boards', 'Chat', 'Agents', 'Knowledge', 'Repositories', 'Plugins']);
+
+    const footer = screen.getByTestId('nav-zone-footer');
+    expect(within(footer).getByRole('button', { name: 'System' })).toBeInTheDocument();
+    expect(within(footer).getByRole('button', { name: 'Help' })).toBeInTheDocument();
+    expect(within(work).queryByRole('button', { name: 'System' })).not.toBeInTheDocument();
   });
 
   it('puts Skip to board first on a board route', () => {
@@ -144,12 +149,12 @@ describe('AppShell', () => {
       screen.queryByRole('button', { name: 'Sign out' }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole('link', { name: 'Users' }),
-    ).not.toBeInTheDocument();
-    expect(
       screen.getByRole('button', { name: 'Notifications' }),
     ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'System' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'System' }));
+    expect(
+      screen.queryByRole('link', { name: 'Users' }),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
       'href',
       '/settings',
@@ -157,7 +162,7 @@ describe('AppShell', () => {
     expect(screen.getByTestId('theme-toggle')).toBeInTheDocument();
   });
 
-  it('groups Backup, Connectors, and Logs under System', () => {
+  it('lists Settings, Usage, Users, Connectors, Backup, and Logs under System in web mode', () => {
     renderShell(['/boards']);
 
     const toggle = screen.getByRole('button', { name: 'System' });
@@ -166,12 +171,19 @@ describe('AppShell', () => {
 
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('link', { name: 'Backup' })).toHaveAttribute('href', '/system/backup');
-    expect(screen.getByRole('link', { name: 'Connectors' })).toHaveAttribute(
-      'href',
-      '/system/connectors',
-    );
-    expect(screen.getByRole('link', { name: 'Logs' })).toHaveAttribute('href', '/system/logs');
+    const system = screen.getByTestId('nav-group-system');
+    expect(
+      within(system)
+        .getAllByRole('link')
+        .map((link) => [link.textContent?.trim(), link.getAttribute('href')]),
+    ).toEqual([
+      ['Settings', '/settings'],
+      ['Usage', '/settings/usage'],
+      ['Users', '/settings/users'],
+      ['Connectors', '/system/connectors'],
+      ['Backup', '/system/backup'],
+      ['Logs', '/system/logs'],
+    ]);
   });
 
   it('lists Updates under System only inside the desktop app', () => {
@@ -191,14 +203,76 @@ describe('AppShell', () => {
     }
   });
 
-  it('hides Settings from members', () => {
+  it('opens System on /settings/usage but keeps Repositories in the work zone', () => {
+    renderShell(['/settings/usage']);
+
+    expect(screen.getByRole('button', { name: 'System' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(screen.getByRole('link', { name: 'Usage' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    cleanup();
+
+    renderShell(['/settings/repositories']);
+    expect(screen.getByRole('button', { name: 'System' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(screen.getByRole('link', { name: 'Repositories' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(
+      within(screen.getByTestId('nav-zone-work')).getByRole('link', {
+        name: 'Repositories',
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('hides System, Settings, and Usage from members', () => {
     sessionState.user = { ...sessionState.user, role: 'member' };
 
     renderShell(['/boards']);
 
+    const work = screen.getByTestId('nav-zone-work');
+    expect(
+      within(work)
+        .getAllByRole('link')
+        .map((link) => link.textContent?.trim()),
+    ).toEqual(['Boards', 'Chat', 'Agents', 'Knowledge', 'Repositories']);
+
+    const footer = screen.getByTestId('nav-zone-footer');
+    expect(within(footer).queryByRole('button', { name: 'System' })).not.toBeInTheDocument();
+    expect(within(footer).getByRole('button', { name: 'Help' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Logs' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Boards' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Usage' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Plugins' })).not.toBeInTheDocument();
+  });
+
+  it('expands the rail and opens System or Help from collapsed icons', () => {
+    renderShell(['/boards']);
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+
+    expect(screen.getByTestId('app-shell-sidebar')).toHaveAttribute(
+      'data-collapsed',
+      'true',
+    );
+    expect(screen.getByTestId('nav-zone-work').querySelectorAll('a')).toHaveLength(6);
+    expect(screen.getByTestId('nav-group-system-collapsed')).toBeInTheDocument();
+    expect(screen.getByTestId('nav-group-help-collapsed')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('nav-group-system-collapsed'));
+    expect(screen.getByTestId('app-shell-sidebar')).toHaveAttribute(
+      'data-collapsed',
+      'false',
+    );
+    expect(screen.getByRole('button', { name: 'System' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
   });
 
   it('opens Documentation in a new tab and never marks it active', () => {

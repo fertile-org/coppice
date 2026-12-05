@@ -23,7 +23,7 @@ import {
   Users,
   Wrench,
 } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useSession } from '../features/auth/useSession';
 import { NotificationBell } from '../features/notifications/NotificationBell';
@@ -51,28 +51,36 @@ type NavItem = {
   end?: boolean;
 };
 
-const NAV_ITEMS: NavItem[] = [
+/** Work areas stay in the top zone. */
+const WORK_NAV_ITEMS: NavItem[] = [
   { to: '/boards', label: 'Boards', icon: LayoutGrid },
   { to: '/chat', label: 'Chat', icon: MessageSquare },
   { to: '/agents', label: 'Agents', icon: Bot },
   { to: '/knowledge', label: 'Knowledge', icon: BookOpen },
   { to: '/settings/repositories', label: 'Repositories', icon: FolderGit2 },
   { to: '/settings/plugins', label: 'Plugins', icon: Puzzle, adminOnly: true },
-  { to: '/settings/users', label: 'Users', icon: Users, adminOnly: true },
-  { to: '/settings/usage', label: 'Usage', icon: ChartColumn, adminOnly: true },
-  { to: '/settings', label: 'Settings', icon: Settings, adminOnly: true, end: true },
 ];
 
-/** Admin-only group shown above Settings. */
+/**
+ * Admin System group (bottom zone). Settings/Usage/Users keep their URLs;
+ * open this group on those routes too (not on Repositories or Plugins).
+ */
 const SYSTEM_ITEMS: NavItem[] = [
-  { to: SYSTEM_PATHS.backup, label: 'Backup', icon: DatabaseBackup, adminOnly: true },
+  { to: '/settings', label: 'Settings', icon: Settings, adminOnly: true, end: true },
+  { to: '/settings/usage', label: 'Usage', icon: ChartColumn, adminOnly: true },
+  { to: '/settings/users', label: 'Users', icon: Users, adminOnly: true },
   { to: SYSTEM_PATHS.connectors, label: 'Connectors', icon: Plug, adminOnly: true },
+  { to: SYSTEM_PATHS.backup, label: 'Backup', icon: DatabaseBackup, adminOnly: true },
   { to: SYSTEM_PATHS.logs, label: LOGS_COPY.nav, icon: ScrollText, adminOnly: true },
   { to: SYSTEM_PATHS.updates, label: 'Updates', icon: RefreshCw, adminOnly: true, desktopOnly: true },
 ];
 
 function isSystemRoute(pathname: string): boolean {
-  return pathname === '/system' || pathname.startsWith('/system/');
+  if (pathname === '/system' || pathname.startsWith('/system/')) return true;
+  if (pathname === '/settings' || pathname === '/settings/') return true;
+  if (pathname === '/settings/usage' || pathname.startsWith('/settings/usage/')) return true;
+  if (pathname === '/settings/users' || pathname.startsWith('/settings/users/')) return true;
+  return false;
 }
 
 function isHelpRoute(pathname: string): boolean {
@@ -195,13 +203,20 @@ export function AppShell() {
   }, []);
 
   const showSystem = user?.role === 'admin';
-  const systemItems = SYSTEM_ITEMS.filter((item) => !item.desktopOnly || isDesktopShell());
-  const visibleNavItems = NAV_ITEMS.filter((item) => {
-    if (desktopMode && item.to === '/settings/users') {
-      return false;
-    }
-    return !item.adminOnly || user?.role === 'admin';
+  const systemItems = SYSTEM_ITEMS.filter((item) => {
+    if (item.desktopOnly && !isDesktopShell()) return false;
+    if (desktopMode && item.to === '/settings/users') return false;
+    return !item.adminOnly || showSystem;
   });
+  const workNavItems = WORK_NAV_ITEMS.filter(
+    (item) => !item.adminOnly || showSystem,
+  );
+
+  const expandWithGroup = useCallback((group: 'system' | 'help') => {
+    setSidebarCollapsed(false);
+    if (group === 'system') setSystemOpen(true);
+    else setHelpOpen(true);
+  }, []);
 
   return (
     <div
@@ -239,87 +254,118 @@ export function AppShell() {
           className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2"
           aria-label="Main"
         >
-          {visibleNavItems.map((item) => (
-            <Fragment key={item.to}>
-              {item.to === '/settings' && showSystem ? (
-                sidebarCollapsed ? (
-                  systemItems.map((child) => (
-                    <SidebarLink key={child.to} item={child} collapsed />
-                  ))
-                ) : (
-                  <div data-testid="nav-group-system">
-                    <button
-                      type="button"
-                      onClick={() => setSystemOpen((open) => !open)}
-                      aria-expanded={systemOpen}
-                      aria-controls="nav-group-system-items"
-                      className={cn(
-                        navLinkClass({ isActive: false, collapsed: false }),
-                        'w-full',
-                        onSystemRoute && !systemOpen && 'text-accent',
-                      )}
-                    >
-                      <Wrench className="h-[1.125rem] w-[1.125rem] shrink-0" aria-hidden />
-                      <span className="flex-1 text-left">{SYSTEM_LABEL}</span>
-                      {systemOpen ? (
-                        <ChevronDown className="h-4 w-4 shrink-0" aria-hidden />
-                      ) : (
-                        <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />
-                      )}
-                    </button>
+          <div
+            data-testid="nav-zone-work"
+            className="flex flex-col gap-0.5"
+          >
+            {workNavItems.map((item) => (
+              <SidebarLink key={item.to} item={item} collapsed={sidebarCollapsed} />
+            ))}
+          </div>
+
+          <div className="min-h-2 flex-1" aria-hidden />
+
+          <div
+            data-testid="nav-zone-footer"
+            className="flex flex-col gap-0.5 border-t border-border pt-2"
+          >
+            {showSystem ? (
+              sidebarCollapsed ? (
+                <button
+                  type="button"
+                  data-testid="nav-group-system-collapsed"
+                  onClick={() => expandWithGroup('system')}
+                  aria-label={SYSTEM_LABEL}
+                  title={SYSTEM_LABEL}
+                  className={cn(
+                    navLinkClass({ isActive: onSystemRoute, collapsed: true }),
+                    'w-full',
+                  )}
+                >
+                  <Wrench className="h-[1.125rem] w-[1.125rem] shrink-0" aria-hidden />
+                </button>
+              ) : (
+                <div data-testid="nav-group-system">
+                  <button
+                    type="button"
+                    onClick={() => setSystemOpen((open) => !open)}
+                    aria-expanded={systemOpen}
+                    aria-controls="nav-group-system-items"
+                    className={cn(
+                      navLinkClass({ isActive: false, collapsed: false }),
+                      'w-full',
+                      onSystemRoute && !systemOpen && 'text-accent',
+                    )}
+                  >
+                    <Wrench className="h-[1.125rem] w-[1.125rem] shrink-0" aria-hidden />
+                    <span className="flex-1 text-left">{SYSTEM_LABEL}</span>
                     {systemOpen ? (
-                      <div
-                        id="nav-group-system-items"
-                        className="mt-0.5 flex flex-col gap-0.5 pl-4"
-                      >
-                        {systemItems.map((child) => (
-                          <SidebarLink key={child.to} item={child} collapsed={false} />
-                        ))}
-                      </div>
-                    ) : null}
-                  </div>
-                )
-              ) : null}
-              <SidebarLink item={item} collapsed={sidebarCollapsed} />
-            </Fragment>
-          ))}
-          {sidebarCollapsed ? (
-            <>
-              <DocsSidebarLink collapsed />
-              <SidebarLink item={HELP_SHORTCUTS} collapsed />
-            </>
-          ) : (
-            <div data-testid="nav-group-help">
+                      <ChevronDown className="h-4 w-4 shrink-0" aria-hidden />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />
+                    )}
+                  </button>
+                  {systemOpen ? (
+                    <div
+                      id="nav-group-system-items"
+                      className="mt-0.5 flex flex-col gap-0.5 pl-4"
+                    >
+                      {systemItems.map((child) => (
+                        <SidebarLink key={child.to} item={child} collapsed={false} />
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              )
+            ) : null}
+
+            {sidebarCollapsed ? (
               <button
                 type="button"
-                onClick={() => setHelpOpen((open) => !open)}
-                aria-expanded={helpOpen}
-                aria-controls="nav-group-help-items"
+                data-testid="nav-group-help-collapsed"
+                onClick={() => expandWithGroup('help')}
+                aria-label="Help"
+                title="Help"
                 className={cn(
-                  navLinkClass({ isActive: false, collapsed: false }),
+                  navLinkClass({ isActive: onHelpRoute, collapsed: true }),
                   'w-full',
-                  onHelpRoute && !helpOpen && 'text-accent',
                 )}
               >
                 <CircleHelp className="h-[1.125rem] w-[1.125rem] shrink-0" aria-hidden />
-                <span className="flex-1 text-left">Help</span>
-                {helpOpen ? (
-                  <ChevronDown className="h-4 w-4 shrink-0" aria-hidden />
-                ) : (
-                  <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />
-                )}
               </button>
-              {helpOpen ? (
-                <div
-                  id="nav-group-help-items"
-                  className="mt-0.5 flex flex-col gap-0.5 pl-4"
+            ) : (
+              <div data-testid="nav-group-help">
+                <button
+                  type="button"
+                  onClick={() => setHelpOpen((open) => !open)}
+                  aria-expanded={helpOpen}
+                  aria-controls="nav-group-help-items"
+                  className={cn(
+                    navLinkClass({ isActive: false, collapsed: false }),
+                    'w-full',
+                    onHelpRoute && !helpOpen && 'text-accent',
+                  )}
                 >
-                  <DocsSidebarLink collapsed={false} />
-                  <SidebarLink item={HELP_SHORTCUTS} collapsed={false} />
-                </div>
-              ) : null}
-            </div>
-          )}
+                  <CircleHelp className="h-[1.125rem] w-[1.125rem] shrink-0" aria-hidden />
+                  <span className="flex-1 text-left">Help</span>
+                  {helpOpen ? (
+                    <ChevronDown className="h-4 w-4 shrink-0" aria-hidden />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />
+                  )}
+                </button>
+                {helpOpen ? (
+                  <div
+                    id="nav-group-help-items"
+                    className="mt-0.5 flex flex-col gap-0.5 pl-4"
+                  >
+                    <DocsSidebarLink collapsed={false} />
+                    <SidebarLink item={HELP_SHORTCUTS} collapsed={false} />
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </div>
         </nav>
 
         <div className="shrink-0 border-t border-border p-2">

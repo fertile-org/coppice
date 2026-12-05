@@ -19,7 +19,7 @@ On Linux, if `XDG_CONFIG_HOME` is set, the file is at `$XDG_CONFIG_HOME/Coppice/
 A folder setting can be relative, like `./worktrees`. It then starts at the folder that holds `config.toml`. A path that starts with `~/` starts at your home folder.
 
 ## Edit it in the app
-Open **Settings** in the sidebar. It lists every setting below, grouped like this page, with a search box.
+Open **System → Settings** in the sidebar. It lists every setting below, grouped like this page, with a search box.
 
 - If your file doesn't include a setting, the page shows that setting's default. When you change it, Coppice writes that one line to `config.toml`. The setting is then **Modified**, even if you picked the default value.
 - **Reset** removes the line again, so the default applies.
