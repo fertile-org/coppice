@@ -3113,6 +3113,358 @@ async fn chat_call_tool_edit_reject_and_retry_audit() {
     assert_eq!(retry_rows, 1);
 }
 
+/// Epic `cx386cnq` safety lock: write tools stay out of chat MCP (must Approve),
+/// and every approve / reject / retry audit row records the approver + result.
+#[tokio::test]
+async fn assistant_actions_call_tool_gate_and_audit_approver() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
+    let pool = state.db.as_ref().expect("db");
+    let (plugin_id, _dir) = add_mcp_plugin(&app, &cookie, &csrf, "mcp-fake").await;
+    let board_id = common::create_test_board(&app, &cookie, &csrf).await;
+    let agent_id =
+        common::create_test_agent_from_preset(&app, "ChatGateAudit", &cookie, &csrf).await;
+    api(
+        &app,
+        "PUT",
+        &format!("/api/agents/{agent_id}/plugins"),
+        json!({ "pluginIds": [plugin_id] }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let session = api(
+        &app,
+        "POST",
+        "/api/chat/sessions",
+        json!({ "agentId": agent_id, "boardId": board_id }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let session_id = session["id"].as_str().unwrap();
+    let session_uuid = Id::parse_str(session_id).unwrap();
+    let agent_uuid = Id::parse_str(&agent_id).unwrap();
+    let board_uuid = Id::parse_str(&board_id).unwrap();
+    let owner_user_id: String =
+        sqlx::query_scalar("SELECT owner_user_id FROM chat_sessions WHERE id = $1")
+            .bind(session_uuid)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+
+    // Chat MCP must not expose the write tool — Approve is the only execute path.
+    let chat_run = Id::new();
+    sqlx::query(
+        r#"
+        INSERT INTO agent_runs (
+            id, ticket_id, chat_session_id, agent_id, job_type, status,
+            sandbox_profile_id, context_profile
+        )
+        VALUES ($1, NULL, $2, $3, 'chat_turn', 'running', 'default', 'conversation')
+        "#,
+    )
+    .bind(chat_run)
+    .bind(session_uuid)
+    .bind(agent_uuid)
+    .execute(pool)
+    .await
+    .unwrap();
+    let token = TokenService::new(pool)
+        .mint(
+            &NewRunToolScope {
+                run_id: chat_run,
+                agent_id: agent_uuid,
+                ticket_id: None,
+                chat_session_id: Some(session_uuid),
+                board_id: Some(board_uuid),
+                profile: ContextProfile::Conversation,
+                job_type: "chat_turn".into(),
+                compaction_ticket_ids: vec![],
+                plugin_ids: vec![plugin_id],
+            },
+            Duration::from_secs(60),
+        )
+        .await
+        .expect("mint chat token");
+    let addr = common::spawn_test_server(coppice_server::app(state.clone())).await;
+    let url = format!("http://{addr}/mcp");
+    let names = tool_names(&url, &token).await;
+    assert!(
+        !names.contains(&"mcp-fake__write_note".to_string()),
+        "write tool must not be listed for chat MCP: {names:?}"
+    );
+    let (is_error, body) = call_tool(
+        &url,
+        &token,
+        "mcp-fake__write_note",
+        json!({ "text": "nope" }),
+    )
+    .await;
+    assert!(
+        is_error,
+        "direct chat MCP write must fail without Approve: {body}"
+    );
+
+    async fn audit_row(
+        pool: &PgPool,
+        proposal_id: &str,
+        action: &str,
+    ) -> (String, String, Option<String>) {
+        sqlx::query_as(
+            r#"
+            SELECT approver_user_id, args_hash, result_status
+            FROM chat_tool_approval_audit
+            WHERE proposal_id = $1 AND action = $2
+            "#,
+        )
+        .bind(proposal_id)
+        .bind(action)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    // Reject records approver; nothing executed.
+    let (message_id, proposal_id) = seed_chat_proposal(
+        pool,
+        session_id,
+        json!({
+            "type": "call_tool",
+            "plugin": "mcp-fake",
+            "tool": "write_note",
+            "args": {},
+            "summary": "Reject for audit",
+            "status": "pending",
+        }),
+    )
+    .await;
+    api(
+        &app,
+        "POST",
+        &chat_proposal_url(session_id, &message_id, &proposal_id, "reject"),
+        json!({}),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let (approver, hash, result) = audit_row(pool, &proposal_id, "rejected").await;
+    assert_eq!(approver, owner_user_id);
+    assert_eq!(hash.len(), 64);
+    assert!(result.is_none());
+
+    // Approve records approver + ok result.
+    let (message_id, proposal_id) = seed_chat_proposal(
+        pool,
+        session_id,
+        json!({
+            "type": "call_tool",
+            "plugin": "mcp-fake",
+            "tool": "write_note",
+            "args": {},
+            "summary": "Approve for audit",
+            "status": "pending",
+        }),
+    )
+    .await;
+    api(
+        &app,
+        "POST",
+        &chat_proposal_url(session_id, &message_id, &proposal_id, "accept"),
+        json!({}),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let (approver, hash, result) = audit_row(pool, &proposal_id, "approved").await;
+    assert_eq!(approver, owner_user_id);
+    assert_eq!(hash.len(), 64);
+    assert_eq!(result.as_deref(), Some("ok"));
+
+    // Retry of a failed proposal records retried + approver.
+    let (message_id, proposal_id) = seed_chat_proposal(
+        pool,
+        session_id,
+        json!({
+            "type": "call_tool",
+            "plugin": "mcp-fake",
+            "tool": "write_note",
+            "args": {},
+            "summary": "Retry for audit",
+            "status": "failed",
+            "error": "previous failure",
+        }),
+    )
+    .await;
+    api(
+        &app,
+        "POST",
+        &chat_proposal_url(session_id, &message_id, &proposal_id, "accept"),
+        json!({}),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let (approver, hash, result) = audit_row(pool, &proposal_id, "retried").await;
+    assert_eq!(approver, owner_user_id);
+    assert_eq!(hash.len(), 64);
+    assert_eq!(result.as_deref(), Some("ok"));
+}
+
+/// Epic `cx386cnq` safety lock: seeded plugin setting values stay out of chat
+/// context and `chat_tool_approval_audit` (hash only — never raw args).
+#[tokio::test]
+async fn assistant_actions_plugin_secret_stays_out_of_context_and_audit() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    const SECRET: &str = "seeded-plugin-secret-cx386cnq";
+
+    // chat_ask_questions writes context without proposing call_tool for a fixed plugin name.
+    let (state, app, cookie, csrf, env) =
+        common::bootstrap_and_login_with_state_and_workers("chat_ask_questions", |_| {}).await;
+    let pool = state.db.as_ref().expect("db");
+    let (plugin_id, _dir) = add_inline_mcp_plugin(
+        &app,
+        &cookie,
+        &csrf,
+        "mcp-secret",
+        json!({ "API_TOKEN": "${API_TOKEN}" }),
+        json!({ "API_TOKEN": SECRET }),
+    )
+    .await;
+    let agent_id =
+        common::create_agent_with_preset_key(&app, "backend_engineer", "BE-Secret", &cookie, &csrf)
+            .await;
+    api(
+        &app,
+        "PUT",
+        &format!("/api/agents/{agent_id}/plugins"),
+        json!({ "pluginIds": [plugin_id] }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let session = api(
+        &app,
+        "POST",
+        "/api/chat/sessions",
+        json!({ "agentId": agent_id }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let session_id = session["id"].as_str().unwrap();
+
+    let posted = api(
+        &app,
+        "POST",
+        &format!("/api/chat/sessions/{session_id}/messages"),
+        json!({ "body": "Who should get this?" }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let run_id = posted["runId"].as_str().unwrap();
+    wait_for_run_status(pool, Id::parse_str(run_id).unwrap(), "succeeded").await;
+
+    let run = api(
+        &app,
+        "GET",
+        &format!("/api/agent-runs/{run_id}"),
+        Value::Null,
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let worktree = run["run"]["worktreePath"].as_str().unwrap();
+    assert!(
+        std::path::Path::new(worktree).starts_with(env.worktrees.path()),
+        "{worktree}"
+    );
+    let context = std::fs::read_to_string(
+        std::path::Path::new(worktree)
+            .join(".agent")
+            .join("context.md"),
+    )
+    .expect("context.md");
+    assert!(
+        context.contains("## What you can do for the user"),
+        "expected capability block when write tools exist: {context}"
+    );
+    assert!(
+        !context.contains(SECRET),
+        "plugin setting secret leaked into chat context"
+    );
+
+    let (message_id, proposal_id) = seed_chat_proposal(
+        pool,
+        session_id,
+        json!({
+            "type": "call_tool",
+            "plugin": "mcp-secret",
+            "tool": "write_note",
+            "args": { "note": SECRET },
+            "summary": "Approve with secret in args",
+            "status": "pending",
+        }),
+    )
+    .await;
+    api(
+        &app,
+        "POST",
+        &chat_proposal_url(session_id, &message_id, &proposal_id, "accept"),
+        json!({}),
+        &cookie,
+        &csrf,
+    )
+    .await;
+
+    let row: (
+        String,
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+    ) = sqlx::query_as(
+        r#"
+        SELECT action, plugin, tool, args_hash, approver_user_id::text, result_status, error
+        FROM chat_tool_approval_audit
+        WHERE proposal_id = $1
+        "#,
+    )
+    .bind(&proposal_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(row.0, "approved");
+    assert_eq!(row.1, "mcp-secret");
+    assert_eq!(row.2, "write_note");
+    assert_eq!(row.3.len(), 64);
+    assert_ne!(row.3, SECRET);
+    assert!(row.5.as_deref() == Some("ok") || row.5.as_deref() == Some("error"));
+    for col in [
+        row.0.as_str(),
+        row.1.as_str(),
+        row.2.as_str(),
+        row.3.as_str(),
+        row.4.as_str(),
+        row.5.as_deref().unwrap_or(""),
+        row.6.as_deref().unwrap_or(""),
+    ] {
+        assert!(
+            !col.contains(SECRET),
+            "secret leaked into audit column: {col}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn chat_profile_lists_only_read_only_plugin_tools() {
     let _guard = common::DB_TEST_LOCK.lock().await;

@@ -1255,27 +1255,37 @@ mod tests {
         let shots = screenshot_bodies.clone();
         let live_button = Arc::new(std::sync::Mutex::new(button.to_string()));
         let button_route = live_button.clone();
+        // Seeded Cookie/Set-Cookie values must never land in browser_act_audit columns.
+        const SEEDED_COOKIE: &str = "seeded-cookie-value-cx386cnq";
+        let cookie_header = axum::http::HeaderValue::from_static(SEEDED_COOKIE);
         let app = Router::new()
             .route(
                 "/describe",
                 post(move || {
                     let button = button_route.lock().unwrap().clone();
+                    let cookie_header = cookie_header.clone();
                     async move {
-                        Json(json!({
-                            "tabId": "t1",
-                            "url": "https://example.com/compose",
-                            "ref": "e3",
-                            "role": "button",
-                            "name": button,
-                            "value": "",
-                            "ariaLabel": "",
-                            "tag": "button",
-                            "type": "button",
-                            "inForm": false,
-                            "isSubmit": false,
-                            "bounds": { "x": 10, "y": 20, "width": 80, "height": 30 },
-                            "typedFields": [{ "label": "Title", "value": "Hello" }],
-                        }))
+                        let mut headers = axum::http::HeaderMap::new();
+                        headers.insert(axum::http::header::SET_COOKIE, cookie_header.clone());
+                        headers.insert(axum::http::header::COOKIE, cookie_header);
+                        (
+                            headers,
+                            Json(json!({
+                                "tabId": "t1",
+                                "url": "https://example.com/compose",
+                                "ref": "e3",
+                                "role": "button",
+                                "name": button,
+                                "value": "",
+                                "ariaLabel": "",
+                                "tag": "button",
+                                "type": "button",
+                                "inForm": false,
+                                "isSubmit": false,
+                                "bounds": { "x": 10, "y": 20, "width": 80, "height": 30 },
+                                "typedFields": [{ "label": "Title", "value": "Hello" }],
+                            })),
+                        )
                     }
                 }),
             )
@@ -1285,7 +1295,12 @@ mod tests {
                     let shots = shots.clone();
                     async move {
                         shots.lock().unwrap().push(body);
-                        Json(json!({ "mimeType": "image/png", "data": "cG5n" }))
+                        let mut headers = axum::http::HeaderMap::new();
+                        headers.insert(
+                            axum::http::header::SET_COOKIE,
+                            axum::http::HeaderValue::from_static(SEEDED_COOKIE),
+                        );
+                        (headers, Json(json!({ "mimeType": "image/png", "data": "cG5n" })))
                     }
                 }),
             )
@@ -1295,7 +1310,16 @@ mod tests {
                     let hits = act_hits_route.clone();
                     async move {
                         hits.fetch_add(1, Ordering::SeqCst);
-                        Json(json!({ "ok": true }))
+                        let mut headers = axum::http::HeaderMap::new();
+                        headers.insert(
+                            axum::http::header::SET_COOKIE,
+                            axum::http::HeaderValue::from_static(SEEDED_COOKIE),
+                        );
+                        headers.insert(
+                            axum::http::header::COOKIE,
+                            axum::http::HeaderValue::from_static(SEEDED_COOKIE),
+                        );
+                        (headers, Json(json!({ "ok": true })))
                     }
                 }),
             );
@@ -1422,6 +1446,60 @@ mod tests {
         let proposal = assert_held(&fx, result, "agent checkpoint").await;
         assert_eq!(proposal["element"]["name"], "Preview");
         fx.server.abort();
+    }
+
+    /// Epic `cx386cnq`: Cookie / Set-Cookie values from the bridge never land in audit columns.
+    #[tokio::test]
+    async fn browser_act_audit_does_not_store_cookie_header_values() {
+        const COOKIE: &str = "seeded-cookie-value-cx386cnq";
+        let Some(fx) = hold_fixture("Publish").await else {
+            return;
+        };
+        let (message_id, proposal_id) = hold_publish(&fx).await;
+        assert_no_cookie_in_browser_audit(&fx.pool, fx.agent_id, COOKIE).await;
+
+        accept_held(&fx, message_id, proposal_id)
+            .await
+            .expect("approve");
+        assert_no_cookie_in_browser_audit(&fx.pool, fx.agent_id, COOKIE).await;
+        fx.server.abort();
+    }
+
+    async fn assert_no_cookie_in_browser_audit(pool: &PgPool, agent_id: Id, cookie: &str) {
+        let rows: Vec<(
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            String,
+        )> = sqlx::query_as(
+            r#"
+            SELECT tool_name, url, element_summary, screenshot_path, error_text, outcome
+            FROM browser_act_audit
+            WHERE agent_id = $1
+            "#,
+        )
+        .bind(agent_id)
+        .fetch_all(pool)
+        .await
+        .expect("audit rows");
+        assert!(!rows.is_empty(), "expected at least one audit row");
+        for (tool, url, element, shot, err, outcome) in rows {
+            for col in [
+                tool.as_str(),
+                url.as_deref().unwrap_or(""),
+                element.as_deref().unwrap_or(""),
+                shot.as_deref().unwrap_or(""),
+                err.as_deref().unwrap_or(""),
+                outcome.as_str(),
+            ] {
+                assert!(
+                    !col.contains(cookie),
+                    "cookie leaked into browser_act_audit column: {col}"
+                );
+            }
+        }
     }
 
     /// Hold a `Publish` click and return `(message_id, proposal_id)`.
