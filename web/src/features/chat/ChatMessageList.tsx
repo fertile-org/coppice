@@ -138,7 +138,297 @@ function ActionMetadataChip({ message }: { message: ChatMessage }) {
   return null;
 }
 
+function formatArgValue(value: unknown): string {
+  if (value == null) return '—';
+  if (typeof value === 'string') return value || '—';
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
+function CallToolProposalCard({
+  proposal,
+  messageId,
+  context,
+}: {
+  proposal: ChatProposal;
+  messageId: string;
+  context: ChatProposalContext;
+}) {
+  const accept = useAcceptChatProposal(context.sessionId);
+  const reject = useRejectChatProposal(context.sessionId);
+  const [editing, setEditing] = useState(false);
+  const [argsJson, setArgsJson] = useState(() =>
+    JSON.stringify(proposal.args ?? {}, null, 2),
+  );
+  const [jsonError, setJsonError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const busy = accept.isPending || reject.isPending;
+  const interactive = !context.readOnly;
+  const plugin = proposal.plugin ?? '';
+  const tool = proposal.tool ?? '';
+  const summary = proposal.summary ?? '';
+  const args = proposal.args ?? {};
+  const argEntries = Object.entries(args);
+
+  if (proposal.status === 'executed') {
+    return (
+      <section
+        className="mt-2 rounded-lg border border-moss-200 bg-paper-50 px-3 py-2 font-body text-xs text-text-secondary"
+        data-testid="chat-proposal-card"
+        data-status="executed"
+        data-type="call_tool"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full border border-moss-600 px-2 py-0.5 text-moss-700">
+            Ran
+          </span>
+          <span className="rounded-md border border-border bg-paper-50 px-1.5 font-mono text-[11px]">
+            {plugin}
+          </span>
+          <span className="rounded-md border border-border bg-paper-50 px-1.5 font-mono text-[11px]">
+            {tool}
+          </span>
+        </div>
+        <p className="mt-1.5 font-medium text-text-primary">{summary}</p>
+      </section>
+    );
+  }
+
+  if (proposal.status === 'rejected') {
+    return (
+      <section
+        className="mt-2 rounded-lg border border-border px-3 py-2 font-body text-xs text-text-secondary"
+        data-testid="chat-proposal-card"
+        data-status="rejected"
+        data-type="call_tool"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full border border-border px-2 py-0.5">Rejected</span>
+          <span className="rounded-md border border-border bg-paper-50 px-1.5 font-mono text-[11px]">
+            {plugin}
+          </span>
+          <span className="rounded-md border border-border bg-paper-50 px-1.5 font-mono text-[11px]">
+            {tool}
+          </span>
+        </div>
+        <p className="mt-1.5 line-through">{summary}</p>
+        <p className="mt-0.5">Nothing ran.</p>
+      </section>
+    );
+  }
+
+  const failed = proposal.status === 'failed';
+  const badgeLabel = editing ? 'Editing' : failed ? 'Failed' : 'Needs approval';
+  const badgeClass = failed
+    ? 'border-danger text-danger'
+    : 'border-amber-700/50 text-amber-800';
+
+  async function runWithArgs(parsedArgs: Record<string, unknown>) {
+    setError(null);
+    try {
+      await accept.mutateAsync({
+        messageId,
+        proposalId: proposal.id,
+        args: parsedArgs,
+      });
+      setEditing(false);
+      setJsonError(null);
+    } catch (err) {
+      setError(parseApiErrorMessage(err, 'Could not run this tool.'));
+    }
+  }
+
+  async function handleApprove() {
+    if (editing) {
+      try {
+        const parsed = JSON.parse(argsJson) as unknown;
+        if (
+          parsed == null ||
+          typeof parsed !== 'object' ||
+          Array.isArray(parsed)
+        ) {
+          setJsonError('Arguments must be a JSON object.');
+          return;
+        }
+        setJsonError(null);
+        await runWithArgs(parsed as Record<string, unknown>);
+      } catch {
+        setJsonError('Fix the JSON to run it.');
+      }
+      return;
+    }
+    await runWithArgs(args);
+  }
+
+  async function handleReject() {
+    setError(null);
+    try {
+      await reject.mutateAsync({ messageId, proposalId: proposal.id });
+    } catch (err) {
+      setError(parseApiErrorMessage(err, 'Could not reject this proposal.'));
+    }
+  }
+
+  return (
+    <section
+      className={cn(
+        'mt-2 rounded-lg border px-3 py-2 font-body text-xs',
+        failed
+          ? 'border-danger/40 bg-danger/5'
+          : 'border-amber-700/30 bg-amber-50/60',
+      )}
+      data-testid="chat-proposal-card"
+      data-status={proposal.status}
+      data-type="call_tool"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={cn('rounded-full border bg-paper-50 px-2 py-0.5', badgeClass)}>
+          {badgeLabel}
+        </span>
+        <span className="rounded-md border border-border bg-paper-50 px-1.5 font-mono text-[11px]">
+          {plugin}
+        </span>
+        <span className="rounded-md border border-border bg-paper-50 px-1.5 font-mono text-[11px]">
+          {tool}
+        </span>
+      </div>
+      <p className="mt-1.5 font-medium text-text-primary">{summary}</p>
+      {editing ? (
+        <div className="mt-2 space-y-1">
+          <Label htmlFor={`proposal-args-${proposal.id}`}>Arguments (JSON)</Label>
+          <Textarea
+            id={`proposal-args-${proposal.id}`}
+            aria-label="Arguments JSON"
+            className="min-h-[140px] font-mono text-[13px]"
+            value={argsJson}
+            onChange={(event) => {
+              setArgsJson(event.target.value);
+              setJsonError(null);
+            }}
+            disabled={busy}
+          />
+          {jsonError ? (
+            <p className="text-danger" role="alert">
+              {jsonError}
+            </p>
+          ) : null}
+        </div>
+      ) : (
+        <dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 rounded-md border border-border bg-paper-50 px-2.5 py-2">
+          {argEntries.length === 0 ? (
+            <dd className="col-span-2 text-text-secondary">No arguments</dd>
+          ) : (
+            argEntries.map(([key, value]) => (
+              <div key={key} className="contents">
+                <dt className="font-mono text-[11px] text-text-secondary">{key}</dt>
+                <dd className="whitespace-pre-wrap break-words text-text-primary">
+                  {formatArgValue(value)}
+                </dd>
+              </div>
+            ))
+          )}
+        </dl>
+      )}
+      {failed && proposal.error ? (
+        <p className="mt-2 text-danger" role="alert">
+          The tool returned an error: {proposal.error}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="mt-2 text-danger" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {interactive ? (
+        <div className="mt-2.5 flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy || (editing && Boolean(jsonError))}
+            onClick={() => void handleApprove()}
+          >
+            {accept.isPending
+              ? 'Running…'
+              : editing
+                ? 'Run with these arguments'
+                : failed
+                  ? 'Try again'
+                  : 'Approve and run'}
+          </Button>
+          {editing ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setEditing(false);
+                setArgsJson(JSON.stringify(args, null, 2));
+                setJsonError(null);
+              }}
+            >
+              Cancel edit
+            </Button>
+          ) : (
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={busy}
+                onClick={() => setEditing(true)}
+              >
+                Edit
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={busy}
+                onClick={() => void handleReject()}
+              >
+                Reject
+              </Button>
+            </>
+          )}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function ChatProposalCard({
+  proposal,
+  messageId,
+  context,
+}: {
+  proposal: ChatProposal;
+  messageId: string;
+  context: ChatProposalContext;
+}) {
+  if (proposal.type === 'call_tool') {
+    return (
+      <CallToolProposalCard
+        proposal={proposal}
+        messageId={messageId}
+        context={context}
+      />
+    );
+  }
+  return (
+    <TicketOrKnowledgeProposalCard
+      proposal={proposal}
+      messageId={messageId}
+      context={context}
+    />
+  );
+}
+
+function TicketOrKnowledgeProposalCard({
   proposal,
   messageId,
   context,
@@ -156,7 +446,7 @@ function ChatProposalCard({
   const needsBoard = isTicket || (proposal.scope ?? 'board') !== 'workspace';
   const defaultBoardId = proposal.boardId ?? context.boardId ?? '';
   const [editing, setEditing] = useState(false);
-  const [title, setTitle] = useState(proposal.title);
+  const [title, setTitle] = useState(proposal.title ?? '');
   const [body, setBody] = useState(proposal.description ?? proposal.content ?? '');
   const [boardId, setBoardId] = useState(defaultBoardId);
   const [selectedChildIds, setSelectedChildIds] = useState<string[]>(() =>

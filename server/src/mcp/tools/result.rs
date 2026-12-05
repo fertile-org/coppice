@@ -29,6 +29,7 @@ pub async fn call_result_submit(ctx: &ToolCtx<'_>, args: Value) -> Result<Value,
     validate_for_profile(&result, ctx.scope.profile, &ctx.scope.job_type)
         .map_err(ToolError::InvalidArgs)?;
     refuse_foreign_chat_design_sets(ctx, &result).await?;
+    refuse_invalid_call_tool_actions(ctx, &result).await?;
     if let AgentRunResult::Done {
         plan_questions,
         no_visible_change,
@@ -166,6 +167,68 @@ fn plan_warnings(result: &AgentRunResult) -> Vec<String> {
         }
         _ => Vec::new(),
     }
+}
+
+/// `call_tool` actions must name a granted non-read-only plugin tool and include required args.
+async fn refuse_invalid_call_tool_actions(
+    ctx: &ToolCtx<'_>,
+    result: &AgentRunResult,
+) -> Result<(), ToolError> {
+    use crate::domain::chat_action::{
+        parse_chat_actions, validate_call_tool_against_lookup, CallToolLookup, ChatAction,
+    };
+    let AgentRunResult::Done {
+        actions: Some(actions),
+        ..
+    } = result
+    else {
+        return Ok(());
+    };
+    if ctx.scope.profile != ContextProfile::Conversation || ctx.scope.job_type != "chat_turn" {
+        return Ok(());
+    }
+    let parsed = parse_chat_actions(actions).map_err(ToolError::InvalidArgs)?;
+    let call_tools: Vec<(usize, &ChatAction)> = parsed
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| matches!(a, ChatAction::CallTool { .. }))
+        .collect();
+    if call_tools.is_empty() {
+        return Ok(());
+    }
+    let plugin_names: Vec<(Id, String)> = if ctx.scope.plugin_ids.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_as("SELECT id, name FROM plugins WHERE id = ANY($1)")
+            .bind(&ctx.scope.plugin_ids)
+            .fetch_all(ctx.pool)
+            .await?
+    };
+    for (i, action) in call_tools {
+        let ChatAction::CallTool {
+            plugin,
+            tool,
+            args,
+            ..
+        } = action
+        else {
+            continue;
+        };
+        let lookup = match ctx
+            .state
+            .tools
+            .lookup_proposable_write_tool(&ctx.scope.plugin_ids, &plugin_names, plugin, tool)
+            .await
+        {
+            Some(found) => CallToolLookup::Found {
+                read_only: false,
+                input_schema: found.input_schema,
+            },
+            None => CallToolLookup::Missing,
+        };
+        validate_call_tool_against_lookup(i, args, &lookup).map_err(ToolError::InvalidArgs)?;
+    }
+    Ok(())
 }
 
 /// `designSetId` on a chat `create_ticket` action must be a published set on this chat session.

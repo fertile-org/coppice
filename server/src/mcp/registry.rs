@@ -17,6 +17,52 @@ const ARGS_SUMMARY_CHARS: usize = 200;
 const REPLY_TOOL: &str = "result_submit";
 pub const DEFAULT_LIST_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// A non-read-only plugin tool the chat agent may propose (not call via `/mcp`).
+#[derive(Debug, Clone)]
+pub struct ProposableWriteTool {
+    pub plugin: String,
+    pub tool: String,
+    pub description: String,
+    pub input_schema: Value,
+}
+
+/// Failure from [`ToolRegistry::call_approved_plugin`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApprovedCallError {
+    NotAvailable,
+    Timeout,
+    Tool(String),
+    Internal(String),
+}
+
+impl ApprovedCallError {
+    pub fn message(&self) -> String {
+        match self {
+            Self::NotAvailable => {
+                "tool is not available or not granted to this agent".into()
+            }
+            Self::Timeout => "timeout".into(),
+            Self::Tool(msg) | Self::Internal(msg) => msg.clone(),
+        }
+    }
+}
+
+/// Synthetic Full-profile scope so plugin sources list write tools.
+fn approved_call_scope(plugin_ids: &[Id]) -> RunToolScope {
+    RunToolScope {
+        token_id: Id::nil(),
+        run_id: Id::nil(),
+        agent_id: Id::nil(),
+        ticket_id: None,
+        chat_session_id: None,
+        board_id: None,
+        profile: ContextProfile::Full,
+        job_type: "chat_tool_approval".into(),
+        compaction_ticket_ids: Vec::new(),
+        plugin_ids: plugin_ids.to_vec(),
+    }
+}
+
 /// Why `find` returned no tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Miss {
@@ -79,6 +125,140 @@ impl ToolRegistry {
             .into_iter()
             .map(|(_, tool)| tool)
             .collect()
+    }
+
+    /// Plugin write tools for chat proposal context / validation. Bypasses the
+    /// HumanChat/Conversation read-only filter; never exposed via `/mcp`.
+    pub async fn proposable_write_tools(
+        &self,
+        plugin_ids: &[Id],
+        plugin_names: &[(Id, String)],
+    ) -> Vec<ProposableWriteTool> {
+        if plugin_ids.is_empty() {
+            return Vec::new();
+        }
+        let scope = approved_call_scope(plugin_ids);
+        let mut out = Vec::new();
+        for (_index, tool) in self.resolve_unfiltered(&scope).await {
+            if tool.source != SourceKind::Plugin || tool.def.read_only || is_design_tool(&tool.def.name)
+            {
+                continue;
+            }
+            let Some(plugin_id) = tool.plugin_id else {
+                continue;
+            };
+            if !plugin_ids.contains(&plugin_id) {
+                continue;
+            }
+            let remote = tool
+                .key
+                .split_once('/')
+                .map(|(_, name)| name)
+                .unwrap_or(tool.key.as_str());
+            let Some(plugin) = plugin_names
+                .iter()
+                .find(|(id, name)| {
+                    *id == plugin_id
+                        && crate::mcp::proxy::naming::exposed_name(name, remote) == tool.def.name
+                })
+                .map(|(_, name)| name.clone())
+            else {
+                continue;
+            };
+            out.push(ProposableWriteTool {
+                plugin,
+                tool: remote.to_string(),
+                description: tool.def.description.clone(),
+                input_schema: tool.def.input_schema.clone(),
+            });
+        }
+        out
+    }
+
+    /// Look up one granted plugin write tool by plugin + remote tool name.
+    pub async fn lookup_proposable_write_tool(
+        &self,
+        plugin_ids: &[Id],
+        plugin_names: &[(Id, String)],
+        plugin: &str,
+        tool: &str,
+    ) -> Option<ProposableWriteTool> {
+        self.proposable_write_tools(plugin_ids, plugin_names)
+            .await
+            .into_iter()
+            .find(|t| t.plugin == plugin && t.tool == tool)
+    }
+
+    /// Run a previously approved plugin write tool. Bypasses `allowed_for`;
+    /// unreachable from the `/mcp` handler. Does not write `run_tool_calls`.
+    pub async fn call_approved_plugin(
+        &self,
+        state: &AppState,
+        plugin_ids: &[Id],
+        plugin_names: &[(Id, String)],
+        plugin: &str,
+        tool: &str,
+        args: Value,
+    ) -> Result<ToolResult, ApprovedCallError> {
+        let scope = approved_call_scope(plugin_ids);
+        let exposed = crate::mcp::proxy::naming::exposed_name(plugin, tool);
+        let Some((source_index, sourced)) = self
+            .resolve_unfiltered(&scope)
+            .await
+            .into_iter()
+            .find(|(_, t)| {
+                t.source == SourceKind::Plugin
+                    && !t.def.read_only
+                    && !is_design_tool(&t.def.name)
+                    && t.def.name == exposed
+                    && t.plugin_id
+                        .is_some_and(|id| plugin_ids.contains(&id))
+                    && plugin_names.iter().any(|(id, name)| {
+                        t.plugin_id == Some(*id) && name == plugin
+                    })
+            })
+        else {
+            let _ = plugin_names;
+            return Err(ApprovedCallError::NotAvailable);
+        };
+        let Some(pool) = state.db.as_ref() else {
+            return Err(ApprovedCallError::Internal("no database".into()));
+        };
+        let ctx = ToolCtx {
+            state,
+            pool,
+            scope: &scope,
+        };
+        let timeout = Duration::from_secs(state.config.mcp.call_timeout_secs);
+        match tokio::time::timeout(timeout, self.sources[source_index].call(&ctx, &sourced, args))
+            .await
+        {
+            Err(_) => Err(ApprovedCallError::Timeout),
+            Ok(Ok(result)) => Ok(result),
+            Ok(Err(err)) => Err(ApprovedCallError::Tool(err.message())),
+        }
+    }
+
+    /// Like `resolve`, but skips the profile read-only filter.
+    async fn resolve_unfiltered(&self, scope: &RunToolScope) -> Vec<(usize, SourcedTool)> {
+        let listed = futures_util::future::join_all(
+            self.sources
+                .iter()
+                .map(|source| self.list_source(source.as_ref(), scope)),
+        )
+        .await;
+        let mut seen = HashSet::new();
+        let mut merged = Vec::new();
+        for (index, tools) in listed.into_iter().enumerate() {
+            for tool in tools {
+                if seen.insert(tool.def.name.clone()) {
+                    merged.push((index, tool));
+                } else {
+                    self.warn_duplicate(&tool);
+                }
+            }
+        }
+        merged
     }
 
     async fn list_source(&self, source: &dyn ToolSource, scope: &RunToolScope) -> Vec<SourcedTool> {

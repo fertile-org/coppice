@@ -64,6 +64,8 @@ struct AcceptProposalBody {
     scope: Option<String>,
     /// When set, only these proposal child ids are created. Omit to create all.
     selected_child_ids: Option<Vec<Id>>,
+    /// Edited args for a `call_tool` proposal.
+    args: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -524,6 +526,8 @@ async fn accept_proposal(
                 created_by: &user.email,
                 selected_child_ids: body.selected_child_ids.as_deref(),
                 artifacts_dir: std::path::Path::new(&state.config.storage.artifacts_dir),
+                args: body.args.as_ref(),
+                app_state: Some(&state),
             },
         )
         .await

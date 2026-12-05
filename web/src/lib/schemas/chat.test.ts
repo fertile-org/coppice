@@ -225,4 +225,26 @@ describe('chat schemas', () => {
     expect(proposals[0]?.children).toHaveLength(2);
     expect(proposals[0]?.designSetId).toBe('00000000-0000-4000-8000-000000000060');
   });
+
+  it('parses call_tool proposals with args and failed status', () => {
+    const proposals = parseChatProposals({
+      proposals: [
+        {
+          id: '00000000-0000-4000-8000-000000000070',
+          type: 'call_tool',
+          status: 'failed',
+          plugin: 'social',
+          tool: 'post_tweet',
+          summary: 'Post launch tweet',
+          args: { text: 'hello' },
+          error: '401 token expired',
+        },
+      ],
+    });
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]?.type).toBe('call_tool');
+    expect(proposals[0]?.status).toBe('failed');
+    expect(proposals[0]?.args).toEqual({ text: 'hello' });
+    expect(proposals[0]?.error).toBe('401 token expired');
+  });
 });

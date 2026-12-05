@@ -218,12 +218,16 @@ pub struct AcceptProposalInput<'a> {
     pub selected_child_ids: Option<&'a [Id]>,
     /// Artifacts root for copying a chat design set onto the new ticket.
     pub artifacts_dir: &'a Path,
+    /// Edited `call_tool` args. Unset keeps the proposal args.
+    pub args: Option<&'a serde_json::Value>,
+    /// Required for `call_tool` approve (registry + MCP timeout).
+    pub app_state: Option<&'a crate::AppState>,
 }
 
 pub struct AcceptedProposal {
-    /// Agent message with the proposal marked `created`.
+    /// Agent message with the proposal marked `created` / `executed` / `failed`.
     pub message: ChatMessage,
-    /// The "Created ticket" or "Proposed knowledge" note.
+    /// The "Created ticket", knowledge, or tool result note.
     pub system_message: ChatMessage,
     pub ticket: Option<TicketWithDisplay>,
     /// Children created with a ticket proposal (empty for knowledge / flat tickets).
@@ -1210,8 +1214,9 @@ impl<'a> ChatService<'a> {
         })
     }
 
-    /// Accept a pending proposal. Parent, children, design copy, system note,
-    /// and proposal status share one transaction with the message row lock.
+    /// Accept a pending (or failed `call_tool`) proposal. Parent, children,
+    /// design copy, system note, and proposal status share one transaction with
+    /// the message row lock (except the MCP call for `call_tool`).
     pub async fn accept_proposal(
         &self,
         session_id: Id,
@@ -1228,7 +1233,23 @@ impl<'a> ChatService<'a> {
         let proposal = proposal_mut(&mut metadata, &pid)
             .ok_or(ChatError::NotFound)?
             .clone();
-        ensure_proposal_pending(&proposal)?;
+        ensure_proposal_actionable(&proposal)?;
+
+        if proposal.get("type").and_then(serde_json::Value::as_str) == Some("call_tool") {
+            // Release the row lock before the MCP call; re-lock when writing the result.
+            drop(tx);
+            return self
+                .accept_call_tool_proposal(
+                    session_id,
+                    message_id,
+                    proposal_id,
+                    owner_user_id,
+                    &session,
+                    &proposal,
+                    input,
+                )
+                .await;
+        }
 
         // Removes a copied design folder if accept fails after the FS write.
         let mut staged_design = StagedDesignDir::empty();
@@ -1492,7 +1513,7 @@ impl<'a> ChatService<'a> {
         })
     }
 
-    /// Reject a pending proposal. Creates nothing.
+    /// Reject a pending (or failed `call_tool`) proposal. Creates nothing.
     pub async fn reject_proposal(
         &self,
         session_id: Id,
@@ -1505,11 +1526,196 @@ impl<'a> ChatService<'a> {
         let mut metadata = lock_proposal_message(&mut tx, session_id, message_id).await?;
         let pid = proposal_id.to_string();
         let proposal = proposal_mut(&mut metadata, &pid).ok_or(ChatError::NotFound)?;
-        ensure_proposal_pending(proposal)?;
+        ensure_proposal_actionable(proposal)?;
+        let is_call_tool =
+            proposal.get("type").and_then(serde_json::Value::as_str) == Some("call_tool");
+        let plugin = proposal
+            .get("plugin")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let tool = proposal
+            .get("tool")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let args = proposal
+            .get("args")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
         proposal["status"] = "rejected".into();
+        if let Some(obj) = proposal.as_object_mut() {
+            obj.remove("error");
+        }
         let message = update_message_metadata(&mut tx, message_id, &metadata).await?;
+        if is_call_tool {
+            insert_tool_approval_audit(
+                &mut tx,
+                session_id,
+                message_id,
+                proposal_id,
+                owner_user_id,
+                "rejected",
+                &plugin,
+                &tool,
+                &args_hash(&args),
+                None,
+                None,
+            )
+            .await?;
+        }
         tx.commit().await?;
         Ok(message)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn accept_call_tool_proposal(
+        &self,
+        session_id: Id,
+        message_id: Id,
+        proposal_id: Id,
+        owner_user_id: Id,
+        session: &ChatSession,
+        proposal: &serde_json::Value,
+        input: AcceptProposalInput<'_>,
+    ) -> Result<AcceptedProposal, ChatError> {
+        let state = input.app_state.ok_or_else(|| {
+            ChatError::Validation("call_tool approve requires app state".into())
+        })?;
+        let plugin = proposal
+            .get("plugin")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let tool = proposal
+            .get("tool")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if plugin.is_empty() || tool.is_empty() {
+            return Err(ChatError::Validation(
+                "call_tool proposal needs plugin and tool".into(),
+            ));
+        }
+        let args = input
+            .args
+            .cloned()
+            .or_else(|| proposal.get("args").cloned())
+            .unwrap_or_else(|| serde_json::json!({}));
+        if !args.is_object() {
+            return Err(ChatError::Validation(
+                "call_tool args must be a JSON object".into(),
+            ));
+        }
+
+        let plugin_ids = crate::services::plugin_service::PluginService::new(self.pool)
+            .run_plugin_ids(session.agent_id)
+            .await
+            .map_err(|e| ChatError::Validation(e.to_string()))?;
+        let plugin_names: Vec<(Id, String)> = if plugin_ids.is_empty() {
+            Vec::new()
+        } else {
+            sqlx::query_as("SELECT id, name FROM plugins WHERE id = ANY($1)")
+                .bind(&plugin_ids)
+                .fetch_all(self.pool)
+                .await?
+        };
+        let Some(found) = state
+            .tools
+            .lookup_proposable_write_tool(&plugin_ids, &plugin_names, plugin, tool)
+            .await
+        else {
+            return Err(ChatError::Validation(
+                "unknown tool or plugin not granted to this agent".into(),
+            ));
+        };
+        crate::domain::chat_action::missing_required_keys(0, &found.input_schema, &args)
+            .map_err(ChatError::Validation)?;
+
+        let prior_status = proposal
+            .get("status")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("pending");
+        let audit_action = if prior_status == "failed" {
+            "retried"
+        } else {
+            "approved"
+        };
+
+        let call_result = state
+            .tools
+            .call_approved_plugin(state, &plugin_ids, &plugin_names, plugin, tool, args.clone())
+            .await;
+        let (ok, result_text, error_text) = match call_result {
+            Ok(result) if !result.is_error => {
+                (true, tool_result_text(&result), None::<String>)
+            }
+            Ok(result) => {
+                let text = tool_result_text(&result);
+                (false, text.clone(), Some(text))
+            }
+            Err(err) => {
+                let text = err.message();
+                (false, text.clone(), Some(text))
+            }
+        };
+
+        let exposed = crate::mcp::proxy::naming::exposed_name(plugin, tool);
+        let note = if ok {
+            format!("Tool {exposed} succeeded: {result_text}")
+        } else {
+            format!("Tool {exposed} failed: {result_text}")
+        };
+
+        let mut tx = self.pool.begin().await?;
+        let mut metadata = lock_proposal_message(&mut tx, session_id, message_id).await?;
+        let pid = proposal_id.to_string();
+        let live = proposal_mut(&mut metadata, &pid).ok_or(ChatError::NotFound)?;
+        ensure_proposal_actionable(live)?;
+        live["args"] = args.clone();
+        if ok {
+            live["status"] = "executed".into();
+            if let Some(obj) = live.as_object_mut() {
+                obj.remove("error");
+            }
+        } else {
+            live["status"] = "failed".into();
+            live["error"] = error_text.clone().unwrap_or_else(|| result_text.clone()).into();
+        }
+        let message = update_message_metadata(&mut tx, message_id, &metadata).await?;
+        lock_chat_session(&mut tx, session_id).await?;
+        let system_message = append_message_in_tx(
+            &mut tx,
+            session_id,
+            ChatMessageRole::System,
+            &note,
+            None,
+            None,
+        )
+        .await?;
+        insert_tool_approval_audit(
+            &mut tx,
+            session_id,
+            message_id,
+            proposal_id,
+            owner_user_id,
+            audit_action,
+            plugin,
+            tool,
+            &args_hash(&args),
+            Some(if ok { "ok" } else { "error" }),
+            error_text.as_deref(),
+        )
+        .await?;
+        tx.commit().await?;
+
+        Ok(AcceptedProposal {
+            message,
+            system_message,
+            ticket: None,
+            children: Vec::new(),
+            knowledge: None,
+        })
     }
 }
 
@@ -1654,11 +1860,78 @@ async fn skip_latest_pending_questions(
     Ok(())
 }
 
-fn ensure_proposal_pending(proposal: &serde_json::Value) -> Result<(), ChatError> {
-    match proposal.get("status").and_then(serde_json::Value::as_str) {
-        Some("pending") => Ok(()),
+fn ensure_proposal_actionable(proposal: &serde_json::Value) -> Result<(), ChatError> {
+    let status = proposal.get("status").and_then(serde_json::Value::as_str);
+    let typ = proposal.get("type").and_then(serde_json::Value::as_str);
+    match (typ, status) {
+        (_, Some("pending")) => Ok(()),
+        (Some("call_tool"), Some("failed")) => Ok(()),
         _ => Err(ChatError::ProposalNotPending),
     }
+}
+
+fn args_hash(args: &serde_json::Value) -> String {
+    use sha2::{Digest, Sha256};
+    let bytes = serde_json::to_vec(args).unwrap_or_default();
+    hex::encode(Sha256::digest(bytes))
+}
+
+fn tool_result_text(result: &crate::mcp::protocol::ToolResult) -> String {
+    use crate::mcp::protocol::ToolContent;
+    let text: String = result
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            ToolContent::Text(t) => Some(t.as_str()),
+            ToolContent::Image { .. } => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if text.chars().count() <= 500 {
+        text
+    } else {
+        let truncated: String = text.chars().take(499).collect();
+        format!("{truncated}…")
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn insert_tool_approval_audit(
+    tx: &mut Transaction<'_, Postgres>,
+    session_id: Id,
+    message_id: Id,
+    proposal_id: Id,
+    approver_user_id: Id,
+    action: &str,
+    plugin: &str,
+    tool: &str,
+    args_hash: &str,
+    result_status: Option<&str>,
+    error: Option<&str>,
+) -> Result<(), ChatError> {
+    sqlx::query(
+        r#"
+        INSERT INTO chat_tool_approval_audit (
+            id, session_id, message_id, proposal_id, approver_user_id,
+            action, plugin, tool, args_hash, result_status, error
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        "#,
+    )
+    .bind(Id::new())
+    .bind(session_id)
+    .bind(message_id)
+    .bind(proposal_id.to_string())
+    .bind(approver_user_id)
+    .bind(action)
+    .bind(plugin)
+    .bind(tool)
+    .bind(args_hash)
+    .bind(result_status)
+    .bind(error)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 async fn update_message_metadata(

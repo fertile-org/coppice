@@ -1079,8 +1079,9 @@ fn chat_context_input_base<'a>(
 /// provider session already holds earlier turns); otherwise `text` is the full
 /// transcript. `has_attachments` says whether `text` lists any attachments.
 #[allow(clippy::too_many_arguments)]
-fn write_chat_context(
+async fn write_chat_context(
     state: &AppState,
+    pool: &PgPool,
     plugin_ids: &[Id],
     agent: &crate::domain::agent::Agent,
     agent_key: &str,
@@ -1088,7 +1089,7 @@ fn write_chat_context(
     text: &str,
     has_attachments: bool,
     resumed: bool,
-) -> std::io::Result<()> {
+) -> anyhow::Result<()> {
     let cwd_str = cwd.to_string_lossy();
     let mut input = chat_context_input_base(agent, agent_key, &cwd_str, text);
     input.has_attachments = has_attachments;
@@ -1101,7 +1102,59 @@ fn write_chat_context(
         });
     }
     let skills = state.skills.skills_for(plugin_ids);
-    write_context_document(cwd, &build_tool_first_context(&input, &skills, None))
+    let mut markdown = build_tool_first_context(&input, &skills, None);
+    append_proposable_write_tools(&mut markdown, state, pool, plugin_ids).await;
+    write_context_document(cwd, &markdown)?;
+    Ok(())
+}
+
+async fn append_proposable_write_tools(
+    markdown: &mut String,
+    state: &AppState,
+    pool: &PgPool,
+    plugin_ids: &[Id],
+) {
+    if plugin_ids.is_empty() {
+        return;
+    }
+    let plugin_names: Vec<(Id, String)> =
+        match sqlx::query_as("SELECT id, name FROM plugins WHERE id = ANY($1)")
+            .bind(plugin_ids)
+            .fetch_all(pool)
+            .await
+        {
+            Ok(rows) => rows,
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to load plugin names for proposable tools");
+                return;
+            }
+        };
+    let tools = state
+        .tools
+        .proposable_write_tools(plugin_ids, &plugin_names)
+        .await;
+    if tools.is_empty() {
+        return;
+    }
+    markdown.push_str(
+        "\n# Proposable write tools\n\n\
+         These tools are **not** callable via `/mcp`. Propose them with \
+         `result_submit` `actions` as `call_tool { plugin, tool, args, summary }`. \
+         Nothing runs until the human Approves.\n\n",
+    );
+    for tool in &tools {
+        markdown.push_str(&format!(
+            "- `{}/{}` — {}\n",
+            tool.plugin, tool.tool, tool.description
+        ));
+        if let Ok(schema) = serde_json::to_string_pretty(&tool.input_schema) {
+            markdown.push_str("  inputSchema:\n");
+            for line in schema.lines() {
+                markdown.push_str(&format!("  {line}\n"));
+            }
+        }
+    }
+    markdown.push('\n');
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1278,6 +1331,7 @@ async fn execute_chat_turn(
         chat_resume_used = true;
         write_chat_context(
             state,
+            pool,
             &plugin_ids,
             &agent,
             &agent_key,
@@ -1286,6 +1340,7 @@ async fn execute_chat_turn(
             human_has_attachments,
             true,
         )
+        .await
         .context("write slim chat context")?;
         match invoke_chat_provider(
             state,
@@ -1329,6 +1384,7 @@ async fn execute_chat_turn(
                     .context("format chat transcript for fallback")?;
                 write_chat_context(
                     state,
+                    pool,
                     &plugin_ids,
                     &agent,
                     &agent_key,
@@ -1337,6 +1393,7 @@ async fn execute_chat_turn(
                     has_attachments,
                     false,
                 )
+                .await
                 .context("write full chat context fallback")?;
                 invoke_chat_provider(
                     state,
@@ -1365,6 +1422,7 @@ async fn execute_chat_turn(
             .context("format chat transcript")?;
         write_chat_context(
             state,
+            pool,
             &plugin_ids,
             &agent,
             &agent_key,
@@ -1373,6 +1431,7 @@ async fn execute_chat_turn(
             has_attachments,
             false,
         )
+        .await
         .context("write chat context")?;
         invoke_chat_provider(
             state,

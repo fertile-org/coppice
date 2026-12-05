@@ -49,6 +49,8 @@ export interface AcceptChatProposalInput {
   scope?: KnowledgeScope;
   /** When set, only these proposal child ids are created. */
   selectedChildIds?: string[];
+  /** Edited args for a `call_tool` proposal. */
+  args?: Record<string, unknown>;
 }
 
 async function fetchSessions(boardId?: string | null): Promise<ChatSession[]> {
@@ -144,6 +146,7 @@ async function acceptProposal(
         knowledgeType: input.knowledgeType,
         scope: input.scope,
         selectedChildIds: input.selectedChildIds,
+        args: input.args,
       }),
     },
   );

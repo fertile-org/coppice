@@ -25,7 +25,7 @@ export const chatSessionSchema = z.object({
 });
 
 export const chatActionMetadataSchema = z.object({
-  action: z.enum(['create_ticket', 'create_knowledge']),
+  action: z.enum(['create_ticket', 'create_knowledge', 'call_tool']),
   ticketId: idSchema.optional(),
   knowledgeItemId: idSchema.optional(),
 });
@@ -38,9 +38,9 @@ export const chatProposalChildSchema = z.object({
 
 export const chatProposalSchema = z.object({
   id: idSchema,
-  type: z.enum(['create_ticket', 'create_knowledge']),
-  status: z.enum(['pending', 'created', 'rejected']),
-  title: z.string(),
+  type: z.enum(['create_ticket', 'create_knowledge', 'call_tool']),
+  status: z.enum(['pending', 'created', 'rejected', 'executed', 'failed']),
+  title: z.string().optional(),
   description: z.string().optional(),
   content: z.string().optional(),
   boardId: idSchema.nullable().optional(),
@@ -52,6 +52,11 @@ export const chatProposalSchema = z.object({
   ticketId: idSchema.optional(),
   childTicketIds: z.array(idSchema).optional(),
   knowledgeItemId: idSchema.optional(),
+  plugin: z.string().optional(),
+  tool: z.string().optional(),
+  args: z.record(z.string(), z.unknown()).optional(),
+  summary: z.string().optional(),
+  error: z.string().optional(),
 });
 
 const chatProposalMetadataSchema = z.object({

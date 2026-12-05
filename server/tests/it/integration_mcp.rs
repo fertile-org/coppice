@@ -2604,6 +2604,268 @@ async fn plugin_mcp_tool_listed_and_called() {
     );
 }
 
+/// Seed a chat agent message with one proposal. Returns (message id, proposal id).
+async fn seed_chat_proposal(
+    pool: &PgPool,
+    session_id: &str,
+    mut proposal: Value,
+) -> (String, String) {
+    let message_id = Id::new();
+    let proposal_id = Id::new();
+    proposal["id"] = proposal_id.to_string().into();
+    sqlx::query(
+        r#"
+        INSERT INTO chat_messages (id, session_id, seq, role, body, action_metadata, attachment_ids)
+        VALUES (
+            $1, $2,
+            (SELECT COALESCE(MAX(seq), 0) + 1 FROM chat_messages WHERE session_id = $2),
+            'agent', 'Draft ready for you to confirm.', $3, '{}'
+        )
+        "#,
+    )
+    .bind(message_id)
+    .bind(Id::parse_str(session_id).unwrap())
+    .bind(json!({ "proposals": [proposal] }))
+    .execute(pool)
+    .await
+    .unwrap();
+    (message_id.to_string(), proposal_id.to_string())
+}
+
+fn chat_proposal_url(session_id: &str, message_id: &str, proposal_id: &str, action: &str) -> String {
+    format!(
+        "/api/chat/sessions/{session_id}/messages/{message_id}/proposals/{proposal_id}/{action}"
+    )
+}
+
+#[tokio::test]
+async fn chat_call_tool_approve_runs_nothing_before_approve_and_audits() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
+    let pool = state.db.as_ref().expect("db");
+    let (plugin_id, _dir) = add_mcp_plugin(&app, &cookie, &csrf, "mcp-fake").await;
+    let board_id = common::create_test_board(&app, &cookie, &csrf).await;
+    let agent_id = common::create_test_agent_from_preset(&app, "ChatWorker", &cookie, &csrf).await;
+    api(
+        &app,
+        "PUT",
+        &format!("/api/agents/{agent_id}/plugins"),
+        json!({ "pluginIds": [plugin_id] }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let session = api(
+        &app,
+        "POST",
+        "/api/chat/sessions",
+        json!({ "agentId": agent_id, "boardId": board_id }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let session_id = session["id"].as_str().unwrap();
+    let (message_id, proposal_id) = seed_chat_proposal(
+        pool,
+        session_id,
+        json!({
+            "type": "call_tool",
+            "plugin": "mcp-fake",
+            "tool": "write_note",
+            "args": {},
+            "summary": "Write a test note",
+            "status": "pending",
+        }),
+    )
+    .await;
+
+    let audit_before: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM chat_tool_approval_audit")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+
+    let accepted = api(
+        &app,
+        "POST",
+        &chat_proposal_url(session_id, &message_id, &proposal_id, "accept"),
+        json!({}),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    assert_eq!(
+        accepted["message"]["actionMetadata"]["proposals"][0]["status"],
+        "executed"
+    );
+    let audit_after: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM chat_tool_approval_audit WHERE action = 'approved'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(audit_after, audit_before + 1);
+
+    let messages = api(
+        &app,
+        "GET",
+        &format!("/api/chat/sessions/{session_id}/messages"),
+        Value::Null,
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let system = messages["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "system" && m["body"].as_str().unwrap_or("").contains("succeeded"))
+        .expect("system success note");
+    assert!(
+        system["body"]
+            .as_str()
+            .unwrap()
+            .contains("mcp-fake__write_note"),
+        "{system}"
+    );
+}
+
+#[tokio::test]
+async fn chat_call_tool_edit_reject_and_retry_audit() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
+    let pool = state.db.as_ref().expect("db");
+    let (plugin_id, _dir) = add_mcp_plugin(&app, &cookie, &csrf, "mcp-fake").await;
+    let board_id = common::create_test_board(&app, &cookie, &csrf).await;
+    let agent_id = common::create_test_agent_from_preset(&app, "ChatWorker2", &cookie, &csrf).await;
+    api(
+        &app,
+        "PUT",
+        &format!("/api/agents/{agent_id}/plugins"),
+        json!({ "pluginIds": [plugin_id] }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let session = api(
+        &app,
+        "POST",
+        "/api/chat/sessions",
+        json!({ "agentId": agent_id, "boardId": board_id }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let session_id = session["id"].as_str().unwrap();
+
+    // Reject leaves nothing executed and writes an audit row.
+    let (message_id, proposal_id) = seed_chat_proposal(
+        pool,
+        session_id,
+        json!({
+            "type": "call_tool",
+            "plugin": "mcp-fake",
+            "tool": "write_note",
+            "args": { "draft": true },
+            "summary": "Reject me",
+            "status": "pending",
+        }),
+    )
+    .await;
+    let rejected = api(
+        &app,
+        "POST",
+        &chat_proposal_url(session_id, &message_id, &proposal_id, "reject"),
+        json!({}),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    assert_eq!(rejected["actionMetadata"]["proposals"][0]["status"], "rejected");
+    let reject_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM chat_tool_approval_audit WHERE proposal_id = $1 AND action = 'rejected'",
+    )
+    .bind(&proposal_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(reject_rows, 1);
+
+    // Edit sends overridden args on approve.
+    let (message_id, proposal_id) = seed_chat_proposal(
+        pool,
+        session_id,
+        json!({
+            "type": "call_tool",
+            "plugin": "mcp-fake",
+            "tool": "write_note",
+            "args": { "from": "agent" },
+            "summary": "Edit then run",
+            "status": "pending",
+        }),
+    )
+    .await;
+    let edited = api(
+        &app,
+        "POST",
+        &chat_proposal_url(session_id, &message_id, &proposal_id, "accept"),
+        json!({ "args": { "from": "human" } }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    assert_eq!(
+        edited["message"]["actionMetadata"]["proposals"][0]["status"],
+        "executed"
+    );
+    assert_eq!(
+        edited["message"]["actionMetadata"]["proposals"][0]["args"]["from"],
+        "human"
+    );
+
+    // Failed proposal can retry.
+    let (message_id, proposal_id) = seed_chat_proposal(
+        pool,
+        session_id,
+        json!({
+            "type": "call_tool",
+            "plugin": "mcp-fake",
+            "tool": "write_note",
+            "args": {},
+            "summary": "Retry me",
+            "status": "failed",
+            "error": "previous failure",
+        }),
+    )
+    .await;
+    let retried = api(
+        &app,
+        "POST",
+        &chat_proposal_url(session_id, &message_id, &proposal_id, "accept"),
+        json!({}),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    assert_eq!(
+        retried["message"]["actionMetadata"]["proposals"][0]["status"],
+        "executed"
+    );
+    let retry_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM chat_tool_approval_audit WHERE proposal_id = $1 AND action = 'retried'",
+    )
+    .bind(&proposal_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(retry_rows, 1);
+}
+
 #[tokio::test]
 async fn chat_profile_lists_only_read_only_plugin_tools() {
     let _guard = common::DB_TEST_LOCK.lock().await;

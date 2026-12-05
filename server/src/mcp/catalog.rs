@@ -231,11 +231,11 @@ impl CoreTool {
 fn chat_actions_schema() -> Value {
     json!({
         "type": "array",
-        "description": "Agent chat only (chat turns). Ticket or knowledge drafts for the human to confirm with Create or Reject. Nothing is created until they click. Max 5.",
+        "description": "Agent chat only (chat turns). Ticket, knowledge, or write-tool drafts for the human to confirm with Create/Approve or Reject. Nothing runs until they click. Max 5.",
         "items": {
             "type": "object",
             "properties": {
-                "type": { "type": "string", "enum": ["create_ticket", "create_knowledge"] },
+                "type": { "type": "string", "enum": ["create_ticket", "create_knowledge", "call_tool"] },
                 "title": { "type": "string" },
                 "description": { "type": "string", "description": "create_ticket body (markdown)." },
                 "content": { "type": "string", "description": "create_knowledge body (markdown)." },
@@ -259,8 +259,25 @@ fn chat_actions_schema() -> Value {
                     "type": "string",
                     "description": "create_ticket only. Published design set from this chat to copy onto the parent ticket.",
                 },
+                "plugin": {
+                    "type": "string",
+                    "description": "call_tool only. Plugin name of a granted non-read-only tool.",
+                },
+                "tool": {
+                    "type": "string",
+                    "description": "call_tool only. Remote tool name (not the gateway exposed name).",
+                },
+                "args": {
+                    "type": "object",
+                    "description": "call_tool only. Arguments object for the tool.",
+                    "additionalProperties": true,
+                },
+                "summary": {
+                    "type": "string",
+                    "description": "call_tool only. Short human-readable description of what the tool will do.",
+                },
             },
-            "required": ["type", "title"],
+            "required": ["type"],
         },
     })
 }

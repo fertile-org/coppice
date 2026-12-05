@@ -1,6 +1,7 @@
 use crate::domain::Id;
 use crate::domain::knowledge::{scope_from_str, type_from_str};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 /// Child ticket draft nested under one `create_ticket` chat action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -11,7 +12,7 @@ pub struct ChatTicketChild {
 }
 
 /// Compact server-validated chat actions (distinct from ticket result contract).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ChatAction {
     CreateTicket {
@@ -38,6 +39,14 @@ pub enum ChatAction {
         scope: String,
         #[serde(default, rename = "boardId")]
         board_id: Option<Id>,
+    },
+    /// Propose a non-read-only plugin tool; nothing runs until the human approves.
+    CallTool {
+        plugin: String,
+        tool: String,
+        #[serde(default)]
+        args: Value,
+        summary: String,
     },
 }
 
@@ -138,11 +147,104 @@ pub fn parse_chat_actions(actions: &serde_json::Value) -> Result<Vec<ChatAction>
                     KNOWLEDGE_SCOPES.join(", ")
                 ));
             }
+            ChatAction::CallTool {
+                plugin,
+                tool,
+                args,
+                summary,
+            } => {
+                validate_call_tool_fields(i, plugin, tool, summary, args)?;
+            }
             _ => {}
         }
         out.push(action);
     }
     Ok(out)
+}
+
+/// Structural checks for a `call_tool` action (grant/schema checks are separate).
+pub fn validate_call_tool_fields(
+    index: usize,
+    plugin: &str,
+    tool: &str,
+    summary: &str,
+    args: &Value,
+) -> Result<(), String> {
+    if plugin.trim().is_empty() || tool.trim().is_empty() {
+        return Err(format!(
+            "call_tool at index {index}: plugin and tool are required"
+        ));
+    }
+    if summary.trim().is_empty() {
+        return Err(format!("call_tool at index {index}: summary is required"));
+    }
+    if !args.is_object() {
+        return Err(format!(
+            "call_tool at index {index}: args must be a JSON object"
+        ));
+    }
+    Ok(())
+}
+
+/// Result of looking up a proposed plugin tool against the agent's grants.
+#[derive(Debug, Clone)]
+pub enum CallToolLookup {
+    /// Matched a granted plugin tool.
+    Found {
+        read_only: bool,
+        input_schema: Value,
+    },
+    /// Unknown tool name or plugin not in the agent's current grants.
+    Missing,
+}
+
+/// Reject unknown/ungranted tools, read-only tools, and missing `input_schema.required` keys.
+pub fn validate_call_tool_against_lookup(
+    index: usize,
+    args: &Value,
+    lookup: &CallToolLookup,
+) -> Result<(), String> {
+    match lookup {
+        CallToolLookup::Missing => Err(format!(
+            "call_tool at index {index}: unknown tool or plugin not granted to this agent"
+        )),
+        CallToolLookup::Found { read_only: true, .. } => Err(format!(
+            "call_tool at index {index}: read-only tools are called directly; do not propose them"
+        )),
+        CallToolLookup::Found {
+            read_only: false,
+            input_schema,
+        } => missing_required_keys(index, input_schema, args),
+    }
+}
+
+/// Keys listed in `input_schema.required` must be present on the args object.
+pub fn missing_required_keys(
+    index: usize,
+    input_schema: &Value,
+    args: &Value,
+) -> Result<(), String> {
+    let Some(required) = input_schema.get("required").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    let Some(obj) = args.as_object() else {
+        return Err(format!(
+            "call_tool at index {index}: args must be a JSON object"
+        ));
+    };
+    let missing: Vec<&str> = required
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|key| !obj.contains_key(*key))
+        .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "call_tool at index {index}: args missing required keys: {}",
+            missing.join(", ")
+        ))
+    }
 }
 
 /// Pending / answered / skipped status for chat question cards.
@@ -250,6 +352,20 @@ pub fn proposals_metadata(actions: &[ChatAction]) -> Option<serde_json::Value> {
                 "boardId": board_id,
                 "status": "pending",
             }),
+            ChatAction::CallTool {
+                plugin,
+                tool,
+                args,
+                summary,
+            } => serde_json::json!({
+                "id": Id::new(),
+                "type": "call_tool",
+                "plugin": plugin,
+                "tool": tool,
+                "args": args,
+                "summary": summary,
+                "status": "pending",
+            }),
         })
         .collect();
     Some(serde_json::json!({ "proposals": proposals }))
@@ -342,6 +458,104 @@ mod tests {
         let err = parse_chat_actions(&json!([{ "type": "board_move", "status": "done" }]))
             .expect_err("unknown");
         assert!(err.contains("invalid chat action") || err.contains("unknown"));
+    }
+
+    #[test]
+    fn parse_call_tool_rejects_non_object_args_and_empty_summary() {
+        let err = parse_chat_actions(&json!([{
+            "type": "call_tool",
+            "plugin": "social",
+            "tool": "post_tweet",
+            "args": ["not", "an", "object"],
+            "summary": "Post it",
+        }]))
+        .expect_err("args");
+        assert!(err.contains("args must be a JSON object"), "{err}");
+
+        let err = parse_chat_actions(&json!([{
+            "type": "call_tool",
+            "plugin": "social",
+            "tool": "post_tweet",
+            "args": {},
+            "summary": "   ",
+        }]))
+        .expect_err("summary");
+        assert!(err.contains("summary is required"), "{err}");
+    }
+
+    #[test]
+    fn parse_call_tool_ok_and_proposals_metadata() {
+        let actions = parse_chat_actions(&json!([{
+            "type": "call_tool",
+            "plugin": "social",
+            "tool": "post_tweet",
+            "args": { "text": "hi" },
+            "summary": "Post launch tweet",
+        }]))
+        .expect("parse");
+        match &actions[0] {
+            ChatAction::CallTool {
+                plugin,
+                tool,
+                args,
+                summary,
+            } => {
+                assert_eq!(plugin, "social");
+                assert_eq!(tool, "post_tweet");
+                assert_eq!(args["text"], "hi");
+                assert_eq!(summary, "Post launch tweet");
+            }
+            other => panic!("expected call_tool, got {other:?}"),
+        }
+        let meta = proposals_metadata(&actions).expect("meta");
+        assert_eq!(meta["proposals"][0]["type"], "call_tool");
+        assert_eq!(meta["proposals"][0]["status"], "pending");
+        assert_eq!(meta["proposals"][0]["args"]["text"], "hi");
+    }
+
+    #[test]
+    fn call_tool_lookup_rejects_unknown_readonly_and_missing_required() {
+        assert!(validate_call_tool_against_lookup(0, &json!({}), &CallToolLookup::Missing)
+            .unwrap_err()
+            .contains("unknown tool"));
+
+        let err = validate_call_tool_against_lookup(
+            0,
+            &json!({}),
+            &CallToolLookup::Found {
+                read_only: true,
+                input_schema: json!({ "type": "object" }),
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("read-only"), "{err}");
+
+        let err = validate_call_tool_against_lookup(
+            0,
+            &json!({ "other": 1 }),
+            &CallToolLookup::Found {
+                read_only: false,
+                input_schema: json!({
+                    "type": "object",
+                    "required": ["text", "to"],
+                }),
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("text") && err.contains("to"), "{err}");
+
+        validate_call_tool_against_lookup(
+            0,
+            &json!({ "text": "hi", "to": "a@b.c" }),
+            &CallToolLookup::Found {
+                read_only: false,
+                input_schema: json!({
+                    "type": "object",
+                    "required": ["text", "to"],
+                }),
+            },
+        )
+        .expect("ok");
     }
 
     #[test]
