@@ -357,6 +357,117 @@ export function createAgentBrowser(deps) {
     return snapshotTab(tab);
   }
 
+  function resolveTab(tabId) {
+    const id = tabId ?? activeId;
+    if (!id) throw new Error('No agent browser tab is open.');
+    const tab = tabs.get(id);
+    if (!tab) throw new Error(`Unknown agent tab: ${id}`);
+    if (tab.view.webContents.isDestroyed()) throw new Error(`Agent tab ${id} is closed.`);
+    return tab;
+  }
+
+  function waitForLoad(tab, timeoutMs) {
+    const wc = tab.view.webContents;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error(`Navigate timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+
+      function cleanup() {
+        clearTimeout(timer);
+        wc.removeListener('did-stop-loading', onStop);
+        wc.removeListener('did-fail-load', onFail);
+      }
+
+      function onStop() {
+        cleanup();
+        if (tab.error) reject(new Error(tab.error));
+        else resolve(snapshotTab(tab));
+      }
+
+      function onFail(_e, errorCode, errorDescription, _validatedURL, isMainFrame) {
+        if (!isMainFrame || errorCode === -3) return;
+        cleanup();
+        reject(new Error(errorDescription || `Error ${errorCode}`));
+      }
+
+      wc.on('did-stop-loading', onStop);
+      wc.on('did-fail-load', onFail);
+    });
+  }
+
+  /**
+   * Load a URL on an agent-partition tab and wait for load (or timeout).
+   * Creates a tab when none is open / tabId is missing.
+   */
+  async function navigateAndWait(url, { tabId = null, timeoutMs = 30000 } = {}) {
+    const target = normalizeAgentUrl(url);
+    if (!target) throw new Error('Enter an http(s) address.');
+
+    let tab;
+    if (tabId) {
+      tab = resolveTab(tabId);
+      navigate(tab.id, target);
+    } else if (activeId && tabs.has(activeId)) {
+      tab = resolveTab(activeId);
+      navigate(tab.id, target);
+    } else {
+      const created = createTab(target, { select: true });
+      tab = tabs.get(created.id);
+    }
+
+    return waitForLoad(tab, timeoutMs);
+  }
+
+  /** Accessibility / text snapshot via CDP; attach/detach per call. */
+  async function accessibilitySnapshot({ tabId = null } = {}) {
+    const tab = resolveTab(tabId);
+    const wc = tab.view.webContents;
+    const dbg = wc.debugger;
+    if (!dbg) throw new Error('Debugger is not available on this tab.');
+    let attachedHere = false;
+    try {
+      if (!dbg.isAttached()) {
+        dbg.attach('1.3');
+        attachedHere = true;
+      }
+      const { nodes } = await dbg.sendCommand('Accessibility.getFullAXTree');
+      return {
+        tabId: tab.id,
+        url: tab.url,
+        title: tabLabel(tab.title, tab.url),
+        text: formatAxTree(nodes),
+      };
+    } finally {
+      if (attachedHere) {
+        try {
+          dbg.detach();
+        } catch {
+          /* already detached */
+        }
+      }
+    }
+  }
+
+  /** PNG screenshot of an agent-partition tab via capturePage. */
+  async function screenshot({ tabId = null } = {}) {
+    const tab = resolveTab(tabId);
+    const wc = tab.view.webContents;
+    if (typeof wc.capturePage !== 'function') {
+      throw new Error('capturePage is not available on this tab.');
+    }
+    const image = await wc.capturePage();
+    const png = image.toPNG();
+    return {
+      tabId: tab.id,
+      url: tab.url,
+      title: tabLabel(tab.title, tab.url),
+      mimeType: 'image/png',
+      data: Buffer.from(png).toString('base64'),
+    };
+  }
+
   function goBack(tabId) {
     const tab = tabs.get(tabId);
     if (!tab || tab.view.webContents.isDestroyed()) return null;
@@ -437,6 +548,9 @@ export function createAgentBrowser(deps) {
     closeTab,
     selectTab,
     navigate,
+    navigateAndWait,
+    accessibilitySnapshot,
+    screenshot,
     goBack,
     goForward,
     reload,
@@ -451,4 +565,48 @@ export function createAgentBrowser(deps) {
     defaultSession,
     emitState,
   };
+}
+
+/** Flatten CDP AX nodes into indented text (role + name). */
+export function formatAxTree(nodes) {
+  if (!Array.isArray(nodes) || nodes.length === 0) return '';
+  const byId = new Map();
+  for (const node of nodes) {
+    if (node && node.nodeId != null) byId.set(node.nodeId, node);
+  }
+  const childIds = new Set();
+  for (const node of nodes) {
+    for (const id of node?.childIds ?? []) childIds.add(id);
+  }
+  const roots = nodes.filter((n) => n?.nodeId != null && !childIds.has(n.nodeId));
+  const lines = [];
+
+  function walk(node, depth) {
+    if (!node) return;
+    const role = axProp(node, 'role') || node.role?.value || 'generic';
+    const name = axProp(node, 'name') || node.name?.value || '';
+    const value = axProp(node, 'value') || node.value?.value || '';
+    const bits = [role];
+    if (name) bits.push(`"${name}"`);
+    if (value && value !== name) bits.push(`= ${value}`);
+    lines.push(`${'  '.repeat(depth)}${bits.join(' ')}`);
+    for (const id of node.childIds ?? []) {
+      walk(byId.get(id), depth + 1);
+    }
+  }
+
+  for (const root of roots.length ? roots : nodes.slice(0, 1)) {
+    walk(root, 0);
+  }
+  return lines.join('\n');
+}
+
+function axProp(node, name) {
+  const props = node?.properties;
+  if (!Array.isArray(props)) return '';
+  const hit = props.find((p) => p?.name === name);
+  const v = hit?.value;
+  if (v == null) return '';
+  if (typeof v === 'object' && v.value != null) return String(v.value);
+  return String(v);
 }

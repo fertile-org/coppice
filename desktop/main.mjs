@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAgentBrowser } from './src/agentBrowser.mjs';
+import { generateBridgeToken, startAgentBrowserBridge } from './src/agentBrowserBridge.mjs';
 import { desktopServerArgs, resolveAppLogsDir } from './src/logsDir.mjs';
 import { buildApplicationMenuTemplate, DOCS_URL } from './src/menu.mjs';
 import { startServer } from './src/serverProcess.mjs';
@@ -73,6 +74,7 @@ let errorWindow = null;
 let errorDetails = null;
 let server = null;
 let serverUrl = null;
+let browserBridge = null;
 let quitting = false;
 let readyToQuit = false;
 let updateLoop = null;
@@ -460,6 +462,12 @@ function ensureLaunch() {
   return launching;
 }
 
+async function stopBrowserBridge() {
+  const bridge = browserBridge;
+  browserBridge = null;
+  if (bridge) await bridge.close();
+}
+
 async function launchServer() {
   const previousError = errorWindow;
   errorWindow = null;
@@ -474,6 +482,16 @@ async function launchServer() {
 
     const resources = resourcesDir();
     if (server) void server.stop();
+    await stopBrowserBridge();
+
+    const bridgeToken = generateBridgeToken();
+    const bridge = startAgentBrowserBridge({
+      agentBrowser,
+      token: bridgeToken,
+    });
+    const { url: bridgeUrl } = await bridge.ready;
+    browserBridge = bridge;
+
     current = startServer({
       command: path.join(resources, 'bin', 'coppice-server'),
       args: desktopServerArgs({
@@ -481,11 +499,17 @@ async function launchServer() {
         resources,
         logsDir: appLogsDir,
       }),
-      env: { ...process.env, PATH },
+      env: {
+        ...process.env,
+        PATH,
+        COPPICE_AGENT_BROWSER_URL: bridgeUrl,
+        COPPICE_AGENT_BROWSER_TOKEN: bridgeToken,
+      },
     });
     server = current;
     url = await current.ready;
   } catch (err) {
+    await stopBrowserBridge();
     if (current) await current.stop();
     if (current && current !== server) return;
     const lines = current?.lastLines(50) ?? [];
@@ -542,6 +566,7 @@ function installDownloadedUpdate() {
 
 app.on('before-quit', (event) => {
   quitting = true;
+  void stopBrowserBridge();
   agentBrowser.destroyAll();
   if (installingUpdate || readyToQuit) return;
   const installOnQuit = downloadState?.phase === 'downloaded' && automaticUpdatesEnabled();

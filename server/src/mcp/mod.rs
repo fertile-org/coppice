@@ -1,3 +1,4 @@
+pub mod browser_source;
 pub mod catalog;
 pub mod design_source;
 pub mod grant;

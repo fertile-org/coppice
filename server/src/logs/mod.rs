@@ -113,7 +113,9 @@ where
 }
 
 fn is_forwarded_secret(key: &str) -> bool {
-    key == "COPPICE_MCP_TOKEN" || auth_env_keys().contains(&key)
+    key == "COPPICE_MCP_TOKEN"
+        || key == "COPPICE_AGENT_BROWSER_TOKEN"
+        || auth_env_keys().contains(&key)
 }
 
 fn auth_env_keys() -> Vec<&'static str> {

@@ -33,6 +33,10 @@ pub const BUILTIN_SKILLS: &[(&str, &str)] = &[
         "coppice-assistant",
         include_str!("../../builtin-plugins/coppice/skills/coppice-assistant/SKILL.md"),
     ),
+    (
+        "coppice-browser",
+        include_str!("../../builtin-plugins/coppice/skills/coppice-browser/SKILL.md"),
+    ),
 ];
 
 /// Built-in skill listed in Conversation chat only when proposable write tools exist.
@@ -144,8 +148,13 @@ mod tests {
             .path()
             .join("coppice/skills/coppice-assistant/SKILL.md")
             .is_file());
+        assert!(dir
+            .path()
+            .join("coppice/skills/coppice-browser/SKILL.md")
+            .is_file());
         assert!(BUILTIN_SKILLS
             .iter()
             .any(|(id, _)| *id == COPPICE_ASSISTANT_SKILL));
+        assert!(BUILTIN_SKILLS.iter().any(|(id, _)| *id == "coppice-browser"));
     }
 }
