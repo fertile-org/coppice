@@ -2831,6 +2831,154 @@ async fn chat_call_tool_concurrent_accept_runs_once() {
 }
 
 #[tokio::test]
+async fn chat_call_tool_reject_during_running_conflicts() {
+    use axum::http::StatusCode;
+    use tower::ServiceExt;
+
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
+    let pool = state.db.as_ref().expect("db");
+    let (plugin_id, _dir) = add_mcp_plugin(&app, &cookie, &csrf, "mcp-fake").await;
+    let board_id = common::create_test_board(&app, &cookie, &csrf).await;
+    let agent_id =
+        common::create_test_agent_from_preset(&app, "ChatRejectRace", &cookie, &csrf).await;
+    api(
+        &app,
+        "PUT",
+        &format!("/api/agents/{agent_id}/plugins"),
+        json!({ "pluginIds": [plugin_id] }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let session = api(
+        &app,
+        "POST",
+        "/api/chat/sessions",
+        json!({ "agentId": agent_id, "boardId": board_id }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let session_id = session["id"].as_str().unwrap();
+    let (message_id, proposal_id) = seed_chat_proposal(
+        pool,
+        session_id,
+        json!({
+            "type": "call_tool",
+            "plugin": "mcp-fake",
+            "tool": "sleep",
+            "args": { "ms": 800 },
+            "summary": "Sleep then reject race",
+            "status": "pending",
+        }),
+    )
+    .await;
+
+    let accept_path = chat_proposal_url(session_id, &message_id, &proposal_id, "accept");
+    let reject_path = chat_proposal_url(session_id, &message_id, &proposal_id, "reject");
+    let message_uuid = Id::parse_str(&message_id).unwrap();
+    let accept_fut = {
+        let app = app.clone();
+        let cookie = cookie.clone();
+        let csrf = csrf.clone();
+        async move {
+            app.oneshot(common::json_request(
+                "POST",
+                &accept_path,
+                "{}",
+                &cookie,
+                &csrf,
+            ))
+            .await
+            .unwrap()
+        }
+    };
+    // Wait until Approve has claimed `running` (and holds the advisory lock).
+    let reject_fut = {
+        let app = app.clone();
+        let cookie = cookie.clone();
+        let csrf = csrf.clone();
+        let pool = pool.clone();
+        let proposal_id = proposal_id.clone();
+        async move {
+            for _ in 0..100 {
+                let status: Option<String> = sqlx::query_scalar(
+                    r#"
+                    SELECT p->>'status'
+                    FROM chat_messages m,
+                         jsonb_array_elements(m.action_metadata->'proposals') p
+                    WHERE m.id = $1 AND p->>'id' = $2
+                    "#,
+                )
+                .bind(message_uuid)
+                .bind(&proposal_id)
+                .fetch_optional(&pool)
+                .await
+                .unwrap();
+                if status.as_deref() == Some("running") {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            app.oneshot(common::json_request(
+                "POST",
+                &reject_path,
+                "{}",
+                &cookie,
+                &csrf,
+            ))
+            .await
+            .unwrap()
+        }
+    };
+    let (accept_res, reject_res) = tokio::join!(accept_fut, reject_fut);
+    assert_eq!(accept_res.status(), StatusCode::OK, "approve should win");
+    assert_eq!(
+        reject_res.status(),
+        StatusCode::CONFLICT,
+        "reject mid-flight must conflict"
+    );
+
+    let reject_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM chat_tool_approval_audit WHERE proposal_id = $1 AND action = 'rejected'",
+    )
+    .bind(&proposal_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(reject_rows, 0, "reject must not audit while approve holds the claim");
+
+    let approve_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM chat_tool_approval_audit \
+         WHERE proposal_id = $1 AND action IN ('approved', 'retried')",
+    )
+    .bind(&proposal_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(approve_rows, 1);
+
+    let status: String = sqlx::query_scalar(
+        r#"
+        SELECT p->>'status'
+        FROM chat_messages m,
+             jsonb_array_elements(m.action_metadata->'proposals') p
+        WHERE m.id = $1 AND p->>'id' = $2
+        "#,
+    )
+    .bind(Id::parse_str(&message_id).unwrap())
+    .bind(&proposal_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "executed");
+}
+
+#[tokio::test]
 async fn chat_call_tool_edit_reject_and_retry_audit() {
     let _guard = common::DB_TEST_LOCK.lock().await;
     if !common::db_available().await {

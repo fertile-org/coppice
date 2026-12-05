@@ -583,6 +583,46 @@ describe('ChatMessageList', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
+  it('shows call_tool running as disabled Running only (design A)', () => {
+    const sessionId = '00000000-0000-4000-8000-000000000099';
+    renderList(
+      <ChatMessageBubble
+        message={{
+          id: '00000000-0000-4000-8000-000000000002',
+          sessionId,
+          seq: 1,
+          role: 'agent',
+          body: 'Tool is running.',
+          agentRunId: null,
+          actionMetadata: {
+            proposals: [
+              {
+                id: '00000000-0000-4000-8000-000000000071',
+                type: 'call_tool',
+                status: 'running',
+                plugin: 'social',
+                tool: 'post_tweet',
+                summary: 'Post the beta launch announcement on X',
+                args: { text: 'hi' },
+              },
+            ],
+          },
+          attachmentIds: [],
+          attachments: [],
+          createdAt: '2026-09-08T00:00:00Z',
+        }}
+        proposalContext={{ sessionId, boardId: null, readOnly: false }}
+      />,
+    );
+
+    const card = screen.getByTestId('chat-proposal-card');
+    expect(card).toHaveAttribute('data-status', 'running');
+    expect(screen.getByRole('button', { name: 'Running…' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+
   it('guards double Approve with a sync ref before isPending flips', async () => {
     let resolveAccept: (value: unknown) => void = () => {};
     proposalMocks.accept.mockImplementation(

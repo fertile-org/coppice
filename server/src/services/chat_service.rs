@@ -1514,7 +1514,9 @@ impl<'a> ChatService<'a> {
         })
     }
 
-    /// Reject a pending (or failed `call_tool`) proposal. Creates nothing.
+    /// Reject a pending (or failed/`running` `call_tool`) proposal. Creates nothing.
+    /// For `call_tool`, takes the same session advisory lock as Approve so a
+    /// Reject mid-flight cannot overwrite a claim while the tool is still running.
     pub async fn reject_proposal(
         &self,
         session_id: Id,
@@ -1523,6 +1525,61 @@ impl<'a> ChatService<'a> {
         owner_user_id: Id,
     ) -> Result<ChatMessage, ChatError> {
         self.get_session(session_id, owner_user_id).await?;
+
+        let mut lock_conn = None;
+        if self
+            .call_tool_proposal_exists(session_id, message_id, proposal_id)
+            .await?
+        {
+            let mut conn = self.pool.acquire().await?;
+            if !try_proposal_advisory_lock(&mut conn, proposal_id).await? {
+                return Err(ChatError::ProposalNotPending);
+            }
+            lock_conn = Some(conn);
+        }
+
+        let result = self
+            .reject_proposal_locked(session_id, message_id, proposal_id, owner_user_id)
+            .await;
+        if let Some(mut conn) = lock_conn {
+            let _ = unlock_proposal_advisory_lock(&mut conn, proposal_id).await;
+        }
+        result
+    }
+
+    async fn call_tool_proposal_exists(
+        &self,
+        session_id: Id,
+        message_id: Id,
+        proposal_id: Id,
+    ) -> Result<bool, ChatError> {
+        let meta: Option<serde_json::Value> = sqlx::query_scalar(
+            r#"
+            SELECT action_metadata FROM chat_messages
+            WHERE id = $1 AND session_id = $2 AND role = 'agent'
+            "#,
+        )
+        .bind(message_id)
+        .bind(session_id)
+        .fetch_optional(self.pool)
+        .await?
+        .flatten();
+        let Some(mut meta) = meta else {
+            return Ok(false);
+        };
+        let Some(proposal) = proposal_mut(&mut meta, proposal_id.as_ref()) else {
+            return Ok(false);
+        };
+        Ok(proposal.get("type").and_then(serde_json::Value::as_str) == Some("call_tool"))
+    }
+
+    async fn reject_proposal_locked(
+        &self,
+        session_id: Id,
+        message_id: Id,
+        proposal_id: Id,
+        owner_user_id: Id,
+    ) -> Result<ChatMessage, ChatError> {
         let mut tx = self.pool.begin().await?;
         let mut metadata = lock_proposal_message(&mut tx, session_id, message_id).await?;
         let pid = proposal_id.to_string();

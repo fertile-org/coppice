@@ -223,20 +223,41 @@ function CallToolProposalCard({
     );
   }
 
-  const failed = proposal.status === 'failed' || proposal.status === 'running';
-  const badgeLabel = editing
-    ? 'Editing'
-    : proposal.status === 'running'
-      ? 'Running…'
-      : failed
-        ? 'Failed'
-        : 'Needs approval';
-  const badgeClass =
-    proposal.status === 'running'
-      ? 'border-accent text-accent'
-      : failed
-        ? 'border-danger text-danger'
-        : 'border-amber-700/50 text-amber-800';
+  // Design A: live run shows info Running… and a single disabled button only.
+  if (proposal.status === 'running') {
+    return (
+      <section
+        className="mt-2 rounded-lg border border-amber-700/30 bg-amber-50/60 px-3 py-2 font-body text-xs"
+        data-testid="chat-proposal-card"
+        data-status="running"
+        data-type="call_tool"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full border border-accent bg-paper-50 px-2 py-0.5 text-accent">
+            Running…
+          </span>
+          <span className="rounded-md border border-border bg-paper-50 px-1.5 font-mono text-[11px]">
+            {plugin}
+          </span>
+          <span className="rounded-md border border-border bg-paper-50 px-1.5 font-mono text-[11px]">
+            {tool}
+          </span>
+        </div>
+        <p className="mt-1.5 font-medium text-text-primary">{summary}</p>
+        <div className="mt-2.5">
+          <Button type="button" size="sm" disabled>
+            Running…
+          </Button>
+        </div>
+      </section>
+    );
+  }
+
+  const failed = proposal.status === 'failed';
+  const badgeLabel = editing ? 'Editing' : failed ? 'Failed' : 'Needs approval';
+  const badgeClass = failed
+    ? 'border-danger text-danger'
+    : 'border-amber-700/50 text-amber-800';
 
   async function runWithArgs(parsedArgs: Record<string, unknown>) {
     if (submittingRef.current) return;
