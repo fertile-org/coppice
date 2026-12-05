@@ -381,6 +381,8 @@ ipcMain.handle('coppice:agent-browser-hide', () => {
 ipcMain.handle('coppice:agent-browser-clear-data', (_event, options) =>
   agentBrowser.clearData(options ?? {}),
 );
+ipcMain.handle('coppice:agent-browser-take-over', () => agentBrowser.takeOver());
+ipcMain.handle('coppice:agent-browser-hand-back', () => agentBrowser.handBack());
 
 ipcMain.handle('coppice:error-details', (event) => {
   if (event.sender !== errorWindow?.webContents) return null;

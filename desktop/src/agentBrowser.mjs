@@ -8,6 +8,12 @@
 
 export const AGENT_BROWSER_PARTITION = 'persist:coppice-agent';
 
+/** How long a Take over pause waits before the next bridge call fails. */
+export const AGENT_BROWSER_PAUSE_WAIT_MS = 5 * 60 * 1000;
+
+/** Keep the holder banner up between sequential tool calls. */
+export const AGENT_BROWSER_HOLDER_IDLE_MS = 2000;
+
 const STORAGES = [
   'cookies',
   'filesystem',
@@ -128,6 +134,14 @@ export function createAgentBrowser(deps) {
   let visible = false;
   let lastBounds = { x: 0, y: 0, width: 0, height: 0 };
   let tabSeq = 0;
+  /** @type {{ agentName: string, contextLabel: string, mode: string } | null} */
+  let holder = null;
+  let paused = false;
+  let bridgeInFlight = 0;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let holderIdleTimer = null;
+  /** @type {Array<{ resolve: () => void, reject: (err: Error) => void, timer: ReturnType<typeof setTimeout> }>} */
+  let pauseWaiters = [];
 
   function agentSession() {
     return sessionModule.fromPartition(AGENT_BROWSER_PARTITION);
@@ -155,11 +169,117 @@ export function createAgentBrowser(deps) {
     };
   }
 
+  function snapshotHolder() {
+    return holder
+      ? {
+          agentName: holder.agentName,
+          contextLabel: holder.contextLabel,
+          mode: holder.mode,
+        }
+      : null;
+  }
+
   function emitState() {
     send('coppice:agent-browser-state', {
       activeTabId: activeId,
       tabs: order.map((id) => snapshotTab(tabs.get(id))).filter(Boolean),
+      holder: snapshotHolder(),
+      paused,
     });
+  }
+
+  function normalizeHolder(input) {
+    const agentName =
+      typeof input?.agentName === 'string' && input.agentName.trim()
+        ? input.agentName.trim()
+        : 'Agent';
+    const contextLabel =
+      typeof input?.contextLabel === 'string' && input.contextLabel.trim()
+        ? input.contextLabel.trim()
+        : 'chat';
+    return { agentName, contextLabel, mode: 'read only' };
+  }
+
+  function clearHolderIdleTimer() {
+    if (holderIdleTimer) {
+      clearTimeout(holderIdleTimer);
+      holderIdleTimer = null;
+    }
+  }
+
+  function scheduleHolderClear() {
+    clearHolderIdleTimer();
+    if (paused || bridgeInFlight > 0) return;
+    holderIdleTimer = setTimeout(() => {
+      holderIdleTimer = null;
+      if (paused || bridgeInFlight > 0) return;
+      if (!holder) return;
+      holder = null;
+      emitState();
+    }, AGENT_BROWSER_HOLDER_IDLE_MS);
+  }
+
+  /**
+   * Block until Hand back, or reject with a message containing `paused by user`.
+   * @param {number} [timeoutMs]
+   */
+  function waitWhilePaused(timeoutMs = AGENT_BROWSER_PAUSE_WAIT_MS) {
+    if (!paused) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const entry = {
+        resolve: () => {
+          clearTimeout(entry.timer);
+          resolve();
+        },
+        reject: (err) => {
+          clearTimeout(entry.timer);
+          reject(err);
+        },
+        timer: setTimeout(() => {
+          pauseWaiters = pauseWaiters.filter((w) => w !== entry);
+          reject(new Error('paused by user'));
+        }, timeoutMs),
+      };
+      pauseWaiters.push(entry);
+    });
+  }
+
+  function takeOver() {
+    paused = true;
+    clearHolderIdleTimer();
+    emitState();
+    return getState();
+  }
+
+  function handBack() {
+    paused = false;
+    const waiters = pauseWaiters;
+    pauseWaiters = [];
+    for (const waiter of waiters) waiter.resolve();
+    if (bridgeInFlight === 0) scheduleHolderClear();
+    else emitState();
+    return getState();
+  }
+
+  /** Admit a bridge call after the pause gate: set/keep holder, bump in-flight. */
+  function beginBridgeCall(holderInput) {
+    clearHolderIdleTimer();
+    holder = normalizeHolder(holderInput);
+    bridgeInFlight += 1;
+    emitState();
+  }
+
+  function endBridgeCall() {
+    bridgeInFlight = Math.max(0, bridgeInFlight - 1);
+    scheduleHolderClear();
+  }
+
+  /** Select the tab a bridge op drives so the live view matches. */
+  function selectDrivenTab(tab) {
+    if (!tab || activeId === tab.id) return;
+    activeId = tab.id;
+    layoutActive();
+    emitState();
   }
 
   function syncNavFlags(tab) {
@@ -386,6 +506,7 @@ export function createAgentBrowser(deps) {
       tab = tabs.get(created.id);
     }
 
+    selectDrivenTab(tab);
     tab.error = null;
     const wc = tab.view.webContents;
     const loadPromise = Promise.resolve(wc.loadURL(target)).then(() => {
@@ -419,6 +540,7 @@ export function createAgentBrowser(deps) {
   /** Accessibility / text snapshot via CDP; attach/detach per call. */
   async function accessibilitySnapshot({ tabId = null } = {}) {
     const tab = resolveTab(tabId);
+    selectDrivenTab(tab);
     const wc = tab.view.webContents;
     const dbg = wc.debugger;
     if (!dbg) throw new Error('Debugger is not available on this tab.');
@@ -449,6 +571,7 @@ export function createAgentBrowser(deps) {
   /** PNG screenshot of an agent-partition tab via capturePage. */
   async function screenshot({ tabId = null } = {}) {
     const tab = resolveTab(tabId);
+    selectDrivenTab(tab);
     const wc = tab.view.webContents;
     if (typeof wc.capturePage !== 'function') {
       throw new Error('capturePage is not available on this tab.');
@@ -513,6 +636,8 @@ export function createAgentBrowser(deps) {
     return {
       activeTabId: activeId,
       tabs: order.map((id) => snapshotTab(tabs.get(id))).filter(Boolean),
+      holder: snapshotHolder(),
+      paused,
     };
   }
 
@@ -522,11 +647,20 @@ export function createAgentBrowser(deps) {
 
   function destroyAll() {
     hide();
+    clearHolderIdleTimer();
+    const waiters = pauseWaiters;
+    pauseWaiters = [];
+    for (const waiter of waiters) {
+      waiter.reject(new Error('agent browser closed'));
+    }
     for (const tab of [...tabs.values()]) {
       destroyTab(tab);
     }
     order = [];
     activeId = null;
+    holder = null;
+    paused = false;
+    bridgeInFlight = 0;
     emitState();
   }
 
@@ -560,6 +694,11 @@ export function createAgentBrowser(deps) {
     agentSession,
     defaultSession,
     emitState,
+    takeOver,
+    handBack,
+    waitWhilePaused,
+    beginBridgeCall,
+    endBridgeCall,
   };
 }
 

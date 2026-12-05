@@ -34,9 +34,17 @@ export type AgentBrowserTab = {
   canGoForward: boolean;
 };
 
+export type AgentBrowserHolder = {
+  agentName: string;
+  contextLabel: string;
+  mode: string;
+};
+
 export type AgentBrowserState = {
   activeTabId: string | null;
   tabs: AgentBrowserTab[];
+  holder: AgentBrowserHolder | null;
+  paused: boolean;
 };
 
 export type AgentBrowserBounds = {
@@ -59,6 +67,8 @@ export type AgentBrowserBridge = {
   show: () => Promise<void>;
   hide: () => Promise<void>;
   clearData: (options?: { origin?: string }) => Promise<{ cleared: boolean; origin: string | null }>;
+  takeOver: () => Promise<AgentBrowserState>;
+  handBack: () => Promise<AgentBrowserState>;
   onState: (listener: (state: AgentBrowserState) => void) => () => void;
 };
 

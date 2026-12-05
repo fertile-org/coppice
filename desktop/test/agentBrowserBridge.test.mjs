@@ -242,3 +242,91 @@ test('navigateAndWait resolves when loadURL finishes synchronously', async () =>
   assert.equal(tab.url, 'https://example.com/sync');
   assert.ok(Date.now() - started < 1500, 'must not hit the navigate timeout');
 });
+
+test('take over blocks the next bridge call until hand back', async () => {
+  const token = generateBridgeToken();
+  const browser = makeBrowser();
+  const bridge = startAgentBrowserBridge({ agentBrowser: browser, token });
+  const { url } = await bridge.ready;
+
+  const first = await request(`${url}/navigate`, {
+    method: 'POST',
+    token,
+    body: {
+      url: 'https://example.com/one',
+      holder: { agentName: 'Researcher', contextLabel: 'ticket "Weekly"' },
+    },
+  });
+  assert.equal(first.status, 200);
+  assert.equal(browser.getState().holder?.agentName, 'Researcher');
+  assert.equal(browser.getState().paused, false);
+
+  browser.takeOver();
+  assert.equal(browser.getState().paused, true);
+
+  let secondResolved = false;
+  const secondPromise = request(`${url}/snapshot`, {
+    method: 'POST',
+    token,
+    body: { holder: { agentName: 'Researcher', contextLabel: 'ticket "Weekly"' } },
+  }).then((res) => {
+    secondResolved = true;
+    return res;
+  });
+
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(secondResolved, false, 'paused call must wait');
+
+  browser.handBack();
+  const second = await secondPromise;
+  assert.equal(second.status, 200);
+  assert.match(second.json.text, /heading "Hello"/);
+  assert.equal(browser.getState().paused, false);
+
+  await bridge.close();
+});
+
+test('paused bridge call times out with paused by user', async () => {
+  const token = generateBridgeToken();
+  const browser = makeBrowser();
+  const bridge = startAgentBrowserBridge({
+    agentBrowser: browser,
+    token,
+    pauseWaitMs: 80,
+  });
+  const { url } = await bridge.ready;
+
+  browser.takeOver();
+  const started = Date.now();
+  const res = await request(`${url}/tabs`, {
+    method: 'POST',
+    token,
+    body: { holder: { agentName: 'Researcher', contextLabel: 'chat' } },
+  });
+  assert.equal(res.status, 400);
+  assert.match(String(res.json.error), /paused by user/);
+  assert.ok(Date.now() - started >= 70);
+
+  await bridge.close();
+});
+
+test('bridge-driven snapshot selects the driven tab for the live view', async () => {
+  const token = generateBridgeToken();
+  const browser = makeBrowser();
+  const a = browser.createTab('https://a.example', { select: true });
+  const b = browser.createTab('https://b.example', { select: false });
+  assert.equal(browser.getState().activeTabId, a.id);
+
+  const bridge = startAgentBrowserBridge({ agentBrowser: browser, token });
+  const { url } = await bridge.ready;
+
+  const snap = await request(`${url}/snapshot`, {
+    method: 'POST',
+    token,
+    body: { tabId: b.id },
+  });
+  assert.equal(snap.status, 200);
+  assert.equal(browser.getState().activeTabId, b.id);
+
+  await bridge.close();
+});

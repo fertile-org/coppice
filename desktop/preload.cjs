@@ -34,6 +34,8 @@ contextBridge.exposeInMainWorld('coppiceDesktop', {
     show: () => ipcRenderer.invoke('coppice:agent-browser-show'),
     hide: () => ipcRenderer.invoke('coppice:agent-browser-hide'),
     clearData: (options) => ipcRenderer.invoke('coppice:agent-browser-clear-data', options),
+    takeOver: () => ipcRenderer.invoke('coppice:agent-browser-take-over'),
+    handBack: () => ipcRenderer.invoke('coppice:agent-browser-hand-back'),
     onState: (listener) => {
       const wrapped = (_event, state) => listener(state);
       ipcRenderer.on('coppice:agent-browser-state', wrapped);

@@ -4,6 +4,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import http from 'node:http';
+import { AGENT_BROWSER_PAUSE_WAIT_MS } from './agentBrowser.mjs';
 
 export function generateBridgeToken() {
   return randomBytes(32).toString('hex');
@@ -51,12 +52,32 @@ function unauthorized(res) {
 }
 
 /**
+ * Wait out Take over, then admit holder for the duration of `work`.
+ * In-flight work is not aborted when Take over is pressed — the next call waits.
+ */
+async function runBridgeOp(agentBrowser, holderInput, work, pauseWaitMs) {
+  await agentBrowser.waitWhilePaused(pauseWaitMs);
+  agentBrowser.beginBridgeCall(holderInput);
+  try {
+    return await work();
+  } finally {
+    agentBrowser.endBridgeCall();
+  }
+}
+
+/**
  * @param {object} options
  * @param {ReturnType<import('./agentBrowser.mjs').createAgentBrowser>} options.agentBrowser
  * @param {string} options.token
  * @param {string} [options.host]
+ * @param {number} [options.pauseWaitMs] Override pause timeout (tests).
  */
-export function startAgentBrowserBridge({ agentBrowser, token, host = '127.0.0.1' }) {
+export function startAgentBrowserBridge({
+  agentBrowser,
+  token,
+  host = '127.0.0.1',
+  pauseWaitMs = AGENT_BROWSER_PAUSE_WAIT_MS,
+} = {}) {
   if (!agentBrowser) throw new Error('agentBrowser is required');
   if (!token || typeof token !== 'string') throw new Error('token is required');
   if (host !== '127.0.0.1') throw new Error('bridge must bind to 127.0.0.1');
@@ -73,35 +94,60 @@ export function startAgentBrowserBridge({ agentBrowser, token, host = '127.0.0.1
       const path = url.pathname;
       const method = req.method ?? 'GET';
 
-      if (method === 'GET' && path === '/tabs') {
-        sendJson(res, 200, agentBrowser.getState());
+      if ((method === 'GET' || method === 'POST') && path === '/tabs') {
+        const body = method === 'POST' ? await readJson(req) : {};
+        const result = await runBridgeOp(
+          agentBrowser,
+          body.holder,
+          () => agentBrowser.getState(),
+          pauseWaitMs,
+        );
+        sendJson(res, 200, result);
         return;
       }
 
       if (method === 'POST' && path === '/navigate') {
         const body = await readJson(req);
-        const result = await agentBrowser.navigateAndWait(body.url, {
-          tabId: body.tabId ?? null,
-          timeoutMs: Number(body.timeoutMs) > 0 ? Number(body.timeoutMs) : 30000,
-        });
+        const result = await runBridgeOp(
+          agentBrowser,
+          body.holder,
+          () =>
+            agentBrowser.navigateAndWait(body.url, {
+              tabId: body.tabId ?? null,
+              timeoutMs: Number(body.timeoutMs) > 0 ? Number(body.timeoutMs) : 30000,
+            }),
+          pauseWaitMs,
+        );
         sendJson(res, 200, result);
         return;
       }
 
       if (method === 'POST' && path === '/snapshot') {
         const body = await readJson(req);
-        const result = await agentBrowser.accessibilitySnapshot({
-          tabId: body.tabId ?? null,
-        });
+        const result = await runBridgeOp(
+          agentBrowser,
+          body.holder,
+          () =>
+            agentBrowser.accessibilitySnapshot({
+              tabId: body.tabId ?? null,
+            }),
+          pauseWaitMs,
+        );
         sendJson(res, 200, result);
         return;
       }
 
       if (method === 'POST' && path === '/screenshot') {
         const body = await readJson(req);
-        const result = await agentBrowser.screenshot({
-          tabId: body.tabId ?? null,
-        });
+        const result = await runBridgeOp(
+          agentBrowser,
+          body.holder,
+          () =>
+            agentBrowser.screenshot({
+              tabId: body.tabId ?? null,
+            }),
+          pauseWaitMs,
+        );
         sendJson(res, 200, result);
         return;
       }

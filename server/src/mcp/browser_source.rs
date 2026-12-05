@@ -15,7 +15,8 @@ use tokio::sync::Mutex;
 const URL_ENV: &str = "COPPICE_AGENT_BROWSER_URL";
 const TOKEN_ENV: &str = "COPPICE_AGENT_BROWSER_TOKEN";
 const LOCK_WAIT: Duration = Duration::from_secs(5);
-const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
+/// Pause wait is 5 minutes; keep headroom for navigate after Hand back.
+const HTTP_TIMEOUT: Duration = Duration::from_secs(5 * 60 + 60);
 
 const TOOLS: &[&str] = &[
     "browser__navigate",
@@ -72,6 +73,45 @@ impl BrowserToolSource {
         result
     }
 
+    async fn holder_payload(&self, ctx: &ToolCtx<'_>) -> Value {
+        let agent_name: String = sqlx::query_scalar("SELECT name FROM agents WHERE id = $1")
+            .bind(ctx.scope.agent_id)
+            .fetch_optional(ctx.pool)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "Agent".into());
+
+        let context_label = if let Some(ticket_id) = ctx.scope.ticket_id {
+            let title: Option<String> = sqlx::query_scalar("SELECT title FROM tickets WHERE id = $1")
+                .bind(ticket_id)
+                .fetch_optional(ctx.pool)
+                .await
+                .ok()
+                .flatten();
+            match title {
+                Some(t) => format!("ticket \"{t}\""),
+                None => "ticket".into(),
+            }
+        } else {
+            "chat".into()
+        };
+
+        json!({
+            "agentName": agent_name,
+            "contextLabel": context_label,
+            "mode": "read only",
+        })
+    }
+
+    fn map_bridge_error(msg: &str) -> ToolError {
+        if msg.contains("paused by user") {
+            ToolError::Limit(msg.into())
+        } else {
+            ToolError::InvalidArgs(msg.into())
+        }
+    }
+
     async fn post_json(&self, path: &str, body: Value) -> Result<Value, ToolError> {
         let url = format!("{}{path}", self.base_url);
         let resp = self
@@ -92,31 +132,7 @@ impl BrowserToolSource {
                 .get("error")
                 .and_then(Value::as_str)
                 .unwrap_or("bridge request failed");
-            return Err(ToolError::InvalidArgs(msg.into()));
-        }
-        Ok(value)
-    }
-
-    async fn get_json(&self, path: &str) -> Result<Value, ToolError> {
-        let url = format!("{}{path}", self.base_url);
-        let resp = self
-            .client
-            .get(&url)
-            .bearer_auth(&self.token)
-            .send()
-            .await
-            .map_err(|e| ToolError::Internal(e.into()))?;
-        let status = resp.status();
-        let value: Value = resp
-            .json()
-            .await
-            .map_err(|e| ToolError::Internal(e.into()))?;
-        if !status.is_success() {
-            let msg = value
-                .get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("bridge request failed");
-            return Err(ToolError::InvalidArgs(msg.into()));
+            return Err(Self::map_bridge_error(msg));
         }
         Ok(value)
     }
@@ -147,11 +163,12 @@ impl ToolSource for BrowserToolSource {
 
     async fn call(
         &self,
-        _ctx: &ToolCtx<'_>,
+        ctx: &ToolCtx<'_>,
         tool: &SourcedTool,
         args: Value,
     ) -> Result<ToolResult, ToolError> {
         self.with_lock(|| async {
+            let holder = self.holder_payload(ctx).await;
             match tool.key.as_str() {
                 "browser__navigate" => {
                     let url = args
@@ -159,7 +176,7 @@ impl ToolSource for BrowserToolSource {
                         .and_then(Value::as_str)
                         .filter(|s| !s.is_empty())
                         .ok_or_else(|| ToolError::InvalidArgs("url is required".into()))?;
-                    let mut body = json!({ "url": url });
+                    let mut body = json!({ "url": url, "holder": holder });
                     if let Some(tab_id) = args.get("tabId").and_then(Value::as_str) {
                         body["tabId"] = json!(tab_id);
                     }
@@ -167,7 +184,7 @@ impl ToolSource for BrowserToolSource {
                     Ok(json_text(value))
                 }
                 "browser__snapshot" => {
-                    let mut body = json!({});
+                    let mut body = json!({ "holder": holder });
                     if let Some(tab_id) = args.get("tabId").and_then(Value::as_str) {
                         body["tabId"] = json!(tab_id);
                     }
@@ -190,7 +207,7 @@ impl ToolSource for BrowserToolSource {
                     })
                 }
                 "browser__screenshot" => {
-                    let mut body = json!({});
+                    let mut body = json!({ "holder": holder });
                     if let Some(tab_id) = args.get("tabId").and_then(Value::as_str) {
                         body["tabId"] = json!(tab_id);
                     }
@@ -222,7 +239,8 @@ impl ToolSource for BrowserToolSource {
                     })
                 }
                 "browser__list_tabs" => {
-                    let value = self.get_json("/tabs").await?;
+                    let body = json!({ "holder": holder });
+                    let value = self.post_json("/tabs", body).await?;
                     Ok(json_text(value))
                 }
                 other => Err(ToolError::Internal(anyhow::anyhow!(
@@ -308,6 +326,21 @@ mod tests {
             lock: Mutex::new(()),
             _secrets: SecretGuard::register([(TOKEN_ENV, token.to_string())]),
         })
+    }
+
+    #[test]
+    fn maps_paused_by_user_to_limit() {
+        let err = BrowserToolSource::map_bridge_error("paused by user");
+        assert!(matches!(err, ToolError::Limit(_)));
+        assert!(err.message().contains("paused by user"));
+
+        let other = BrowserToolSource::map_bridge_error("Enter an http(s) address.");
+        assert!(matches!(other, ToolError::InvalidArgs(_)));
+    }
+
+    #[test]
+    fn http_timeout_covers_pause_wait() {
+        assert!(HTTP_TIMEOUT >= Duration::from_secs(5 * 60 + 30));
     }
 
     #[tokio::test]

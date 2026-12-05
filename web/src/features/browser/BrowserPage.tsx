@@ -16,7 +16,12 @@ import {
 } from '../../lib/desktop';
 import { cn } from '../../lib/utils';
 
-const EMPTY_STATE: AgentBrowserState = { activeTabId: null, tabs: [] };
+const EMPTY_STATE: AgentBrowserState = {
+  activeTabId: null,
+  tabs: [],
+  holder: null,
+  paused: false,
+};
 
 function activeTab(state: AgentBrowserState): AgentBrowserTab | null {
   if (!state.activeTabId) return null;
@@ -76,7 +81,7 @@ export function BrowserPage() {
       observer.disconnect();
       window.removeEventListener('resize', pushBounds);
     };
-  }, [bridge, state.tabs.length, state.activeTabId]);
+  }, [bridge, state.tabs.length, state.activeTabId, state.holder, state.paused]);
 
   if (!desktop || !bridge) {
     return <Navigate to="/boards" replace />;
@@ -192,6 +197,51 @@ export function BrowserPage() {
           />
         </form>
       </div>
+
+      {state.holder && (
+        <div
+          className={cn(
+            'flex flex-wrap items-center gap-3 border-b px-3 py-2.5',
+            state.paused
+              ? 'border-column-in-qa-border bg-column-in-qa-bg text-column-in-qa-accent'
+              : 'border-column-ready-border bg-column-ready-bg text-column-ready-accent',
+          )}
+          data-testid="agent-browser-banner"
+          role="status"
+        >
+          <span
+            className={cn(
+              'inline-block h-2.5 w-2.5 shrink-0 rounded-full',
+              state.paused
+                ? 'bg-warning'
+                : 'animate-pulse bg-moss-600',
+            )}
+            aria-hidden
+          />
+          <p className="min-w-[12.5rem] flex-1 font-body text-sm text-text-primary">
+            {state.paused ? (
+              <>
+                <span className="font-semibold">{state.holder.agentName}</span> is paused while
+                you use the browser. Its next browser step waits for you.
+              </>
+            ) : (
+              <>
+                <span className="font-semibold">{state.holder.agentName}</span> is using this
+                browser · {state.holder.contextLabel} · {state.holder.mode}
+              </>
+            )}
+          </p>
+          <Button
+            type="button"
+            className="min-h-11"
+            onClick={() =>
+              void (state.paused ? bridge.handBack() : bridge.takeOver())
+            }
+          >
+            {state.paused ? 'Hand back' : 'Take over'}
+          </Button>
+        </div>
+      )}
 
       <div
         ref={contentRef}

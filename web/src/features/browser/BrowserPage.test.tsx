@@ -6,7 +6,7 @@ import type { AgentBrowserBridge, AgentBrowserState } from '../../lib/desktop';
 import { BrowserPage } from './BrowserPage';
 
 function emptyState(): AgentBrowserState {
-  return { activeTabId: null, tabs: [] };
+  return { activeTabId: null, tabs: [], holder: null, paused: false };
 }
 
 function mockBridge(initial: AgentBrowserState = emptyState()) {
@@ -27,7 +27,7 @@ function mockBridge(initial: AgentBrowserState = emptyState()) {
         canGoBack: false,
         canGoForward: false,
       };
-      state = { activeTabId: tab.id, tabs: [tab] };
+      state = { activeTabId: tab.id, tabs: [tab], holder: state.holder, paused: state.paused };
       emit();
       return tab;
     }),
@@ -47,7 +47,7 @@ function mockBridge(initial: AgentBrowserState = emptyState()) {
         canGoBack: false,
         canGoForward: false,
       };
-      state = { activeTabId: tab.id, tabs: [tab] };
+      state = { activeTabId: tab.id, tabs: [tab], holder: state.holder, paused: state.paused };
       emit();
       return tab;
     }),
@@ -58,6 +58,24 @@ function mockBridge(initial: AgentBrowserState = emptyState()) {
     show: vi.fn(async () => undefined),
     hide: vi.fn(async () => undefined),
     clearData: vi.fn(async () => ({ cleared: true, origin: null })),
+    takeOver: vi.fn(async () => {
+      state = {
+        ...state,
+        paused: true,
+        holder: state.holder ?? {
+          agentName: 'Researcher',
+          contextLabel: 'ticket "Weekly X digest"',
+          mode: 'read only',
+        },
+      };
+      emit();
+      return state;
+    }),
+    handBack: vi.fn(async () => {
+      state = { ...state, paused: false };
+      emit();
+      return state;
+    }),
     onState: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -135,6 +153,8 @@ describe('BrowserPage', () => {
           canGoForward: false,
         },
       ],
+      holder: null,
+      paused: false,
     });
 
     const error = await screen.findByTestId('browser-error');
@@ -156,5 +176,118 @@ describe('BrowserPage', () => {
     await screen.findByTestId('browser-empty');
     unmount();
     expect(bridge.hide).toHaveBeenCalled();
+  });
+
+  it('shows the agent banner while holder is set and hides when cleared', async () => {
+    const { bridge, setState } = mockBridge({
+      activeTabId: 'tab-1',
+      tabs: [
+        {
+          id: 'tab-1',
+          title: 'x.com',
+          url: 'https://x.com/home',
+          loading: false,
+          error: null,
+          canGoBack: false,
+          canGoForward: false,
+        },
+      ],
+      holder: {
+        agentName: 'Researcher',
+        contextLabel: 'ticket "Weekly X digest"',
+        mode: 'read only',
+      },
+      paused: false,
+    });
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: bridge,
+    };
+    renderBrowser();
+
+    const banner = await screen.findByTestId('agent-browser-banner');
+    expect(banner).toHaveTextContent(/Researcher.*using this browser/);
+    expect(banner).toHaveTextContent(/ticket "Weekly X digest"/);
+    expect(banner).toHaveTextContent(/read only/);
+    expect(screen.getByRole('button', { name: 'Take over' })).toBeInTheDocument();
+
+    setState({
+      activeTabId: 'tab-1',
+      tabs: [
+        {
+          id: 'tab-1',
+          title: 'x.com',
+          url: 'https://x.com/home',
+          loading: false,
+          error: null,
+          canGoBack: false,
+          canGoForward: false,
+        },
+      ],
+      holder: null,
+      paused: false,
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('agent-browser-banner')).not.toBeInTheDocument();
+    });
+  });
+
+  it('wires Take over and Hand back through the desktop bridge', async () => {
+    const { bridge, setState } = mockBridge({
+      activeTabId: 'tab-1',
+      tabs: [
+        {
+          id: 'tab-1',
+          title: 'x.com',
+          url: 'https://x.com/home',
+          loading: false,
+          error: null,
+          canGoBack: false,
+          canGoForward: false,
+        },
+      ],
+      holder: {
+        agentName: 'Researcher',
+        contextLabel: 'ticket "Weekly X digest"',
+        mode: 'read only',
+      },
+      paused: false,
+    });
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: bridge,
+    };
+    renderBrowser();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Take over' }));
+    await waitFor(() => expect(bridge.takeOver).toHaveBeenCalled());
+    expect(await screen.findByRole('button', { name: 'Hand back' })).toBeInTheDocument();
+    expect(screen.getByTestId('agent-browser-banner')).toHaveTextContent(/paused while you use/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hand back' }));
+    await waitFor(() => expect(bridge.handBack).toHaveBeenCalled());
+
+    setState({
+      activeTabId: 'tab-1',
+      tabs: [
+        {
+          id: 'tab-1',
+          title: 'x.com',
+          url: 'https://x.com/home',
+          loading: false,
+          error: null,
+          canGoBack: false,
+          canGoForward: false,
+        },
+      ],
+      holder: {
+        agentName: 'Researcher',
+        contextLabel: 'ticket "Weekly X digest"',
+        mode: 'read only',
+      },
+      paused: false,
+    });
+    expect(await screen.findByRole('button', { name: 'Take over' })).toBeInTheDocument();
   });
 });
