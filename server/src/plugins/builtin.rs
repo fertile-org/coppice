@@ -39,7 +39,7 @@ pub const BUILTIN_SKILLS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Built-in skill listed in Conversation chat only when proposable write tools exist.
+/// Built-in skill listed in Conversation chat when proposable write tools or browser access exist.
 pub const COPPICE_ASSISTANT_SKILL: &str = "coppice-assistant";
 
 const DESIGN_PLUGIN_JSON: &str =

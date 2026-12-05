@@ -289,6 +289,31 @@ test('bridge listens on 127.0.0.1 only and serves agent-partition tabs', async (
   await bridge.close();
 });
 
+test('bridge GET /logged-in-hosts uses the agent session only', async () => {
+  const token = generateBridgeToken();
+  const cookies = {
+    async get() {
+      return [{ domain: '.app.example' }, { domain: 'cdn.example' }];
+    },
+  };
+  const browser = createAgentBrowser({
+    WebContentsView: FakeWebContentsView,
+    sessionModule: {
+      defaultSession: { id: 'default', cookies: { async get() { return [{ domain: '.default.example' }]; } } },
+      fromPartition: () => ({ id: 'agent', cookies }),
+    },
+    getWindow: () => fakeWindow(),
+  });
+  const bridge = startAgentBrowserBridge({ agentBrowser: browser, token });
+  const { url } = await bridge.ready;
+
+  const res = await request(`${url}/logged-in-hosts`, { token });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.hosts, ['app.example', 'cdn.example']);
+
+  await bridge.close();
+});
+
 test('bridge POST /screenshot passes outline to agent screenshot', async () => {
   const token = generateBridgeToken();
   let drivenContents = null;

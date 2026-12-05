@@ -106,6 +106,13 @@ export function startAgentBrowserBridge({
         return;
       }
 
+      // Cookie hosts only — no tab mutation, so skip pause/holder gating.
+      if (method === 'GET' && path === '/logged-in-hosts') {
+        const hosts = await agentBrowser.loggedInHosts();
+        sendJson(res, 200, { hosts });
+        return;
+      }
+
       if (method === 'POST' && path === '/navigate') {
         const body = await readJson(req);
         const result = await runBridgeOp(

@@ -58,6 +58,41 @@ export function parseClearOrigin(input) {
   return parseUrl(normalized)?.origin ?? null;
 }
 
+/**
+ * Distinct cookie hosts from the agent partition (best-effort "logged in" list).
+ * Strips a leading dot from cookie domains; skips empty values. Cap is applied by callers.
+ * @param {Electron.Session} ses
+ * @returns {Promise<string[]>}
+ */
+export async function listLoggedInHosts(ses) {
+  if (!ses?.cookies?.get) return [];
+  let cookies;
+  try {
+    cookies = await ses.cookies.get({});
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(cookies)) return [];
+  const hosts = [];
+  for (const cookie of cookies) {
+    const raw = typeof cookie?.domain === 'string' ? cookie.domain.trim() : '';
+    if (!raw) continue;
+    const host = raw.replace(/^\./, '').toLowerCase();
+    if (
+      !host ||
+      host.startsWith('.') ||
+      host.endsWith('.') ||
+      host.includes('..') ||
+      hosts.includes(host)
+    ) {
+      continue;
+    }
+    if (![...host].every((c) => /[a-z0-9.-]/.test(c))) continue;
+    hosts.push(host);
+  }
+  return hosts;
+}
+
 /** New window from an agent page: same-partition tab for http(s), else deny. */
 export function agentWindowOpenAction(url) {
   return isAllowedAgentUrl(url) ? 'new-tab' : 'deny';
@@ -1112,6 +1147,10 @@ export function createAgentBrowser(deps) {
     return clearAgentBrowserData(agentSession(), options);
   }
 
+  async function loggedInHosts() {
+    return listLoggedInHosts(agentSession());
+  }
+
   function destroyAll() {
     hide();
     clearHolderIdleTimer();
@@ -1158,6 +1197,7 @@ export function createAgentBrowser(deps) {
     hide,
     getState,
     clearData,
+    loggedInHosts,
     destroyAll,
     partitionName,
     agentSession,

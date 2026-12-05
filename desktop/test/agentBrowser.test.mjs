@@ -10,6 +10,7 @@ import {
   fingerprintFromDescribe,
   formFieldLabel,
   isAllowedAgentUrl,
+  listLoggedInHosts,
   normalizeAgentUrl,
   normalizeScreenshotOutline,
   parseClearOrigin,
@@ -45,6 +46,24 @@ test('parseClearOrigin requires a real site', () => {
   assert.equal(parseClearOrigin('x.com'), 'https://x.com');
   assert.equal(parseClearOrigin(''), null);
   assert.equal(parseClearOrigin('about:blank'), null);
+});
+
+test('listLoggedInHosts dedupes cookie domains and strips leading dots', async () => {
+  const ses = {
+    cookies: {
+      async get() {
+        return [
+          { domain: '.mail.example' },
+          { domain: 'mail.example' },
+          { domain: '.docs.example' },
+          { domain: '' },
+          { domain: '..bad' },
+        ];
+      },
+    },
+  };
+  assert.deepEqual(await listLoggedInHosts(ses), ['mail.example', 'docs.example']);
+  assert.deepEqual(await listLoggedInHosts({}), []);
 });
 
 test('clearAgentBrowserData clears one origin or all on the given session only', async () => {

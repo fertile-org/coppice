@@ -4691,6 +4691,7 @@ mod tests {
             has_attachments: false,
             planning_run: false,
             proposable_write_tools: &[],
+            browser: None,
         };
         let built = build_tool_first_context(&context_input, &[], None);
         write_context_document(worktree.path(), &built).expect("write context");

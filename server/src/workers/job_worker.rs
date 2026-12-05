@@ -676,6 +676,7 @@ async fn execute_job(
         has_attachments: false,
         planning_run: false,
         proposable_write_tools: &[],
+        browser: None,
     };
     let skills = state.skills.skills_for(&plugin_ids);
     let required = required_skill(
@@ -1074,6 +1075,7 @@ fn chat_context_input_base<'a>(
         has_attachments: false,
         planning_run: false,
         proposable_write_tools: &[],
+        browser: None,
     }
 }
 
@@ -1113,8 +1115,21 @@ async fn write_chat_context(
         })
         .collect();
     input.proposable_write_tools = &capability;
+    let logged_in_hosts = if let Some(browser) = &state.browser {
+        browser.logged_in_hosts().await
+    } else {
+        Vec::new()
+    };
+    let browser_available = state.browser.is_some();
+    if browser_available {
+        input.browser = Some(crate::services::context_builder::BrowserCapability {
+            logged_in_hosts: &logged_in_hosts,
+            act_enabled: agent.browser_actions_enabled,
+            act_allowlist: &agent.browser_site_allowlist,
+        });
+    }
     let mut skills = state.skills.skills_for(plugin_ids);
-    if write_tools.is_empty() {
+    if write_tools.is_empty() && !browser_available {
         skills.retain(|s| s.id != crate::plugins::builtin::COPPICE_ASSISTANT_SKILL);
     }
     let markdown = build_tool_first_context(&input, &skills, None);

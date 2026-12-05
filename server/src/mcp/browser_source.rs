@@ -92,14 +92,13 @@ impl BrowserToolSource {
         let Some(pool) = &self.pool else {
             return false;
         };
-        let enabled: Option<bool> = sqlx::query_scalar(
-            "SELECT browser_actions_enabled FROM agents WHERE id = $1",
-        )
-        .bind(scope.agent_id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten();
+        let enabled: Option<bool> =
+            sqlx::query_scalar("SELECT browser_actions_enabled FROM agents WHERE id = $1")
+                .bind(scope.agent_id)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten();
         enabled == Some(true)
     }
 
@@ -111,9 +110,7 @@ impl BrowserToolSource {
         let guard = tokio::time::timeout(LOCK_WAIT, self.lock.lock())
             .await
             .map_err(|_| {
-                ToolError::Limit(
-                    "browser busy: another browser tool call is still running".into(),
-                )
+                ToolError::Limit("browser busy: another browser tool call is still running".into())
             })?;
         let result = f().await;
         drop(guard);
@@ -183,6 +180,44 @@ impl BrowserToolSource {
             return Err(Self::map_bridge_error(msg));
         }
         Ok(value)
+    }
+
+    /// Best-effort cookie hosts from the agent partition. Empty on failure/timeout.
+    pub async fn logged_in_hosts(&self) -> Vec<String> {
+        const HOSTS_TIMEOUT: Duration = Duration::from_secs(2);
+        const MAX_HOSTS: usize = 64;
+        let url = format!("{}/logged-in-hosts", self.base_url);
+        let resp = match tokio::time::timeout(
+            HOSTS_TIMEOUT,
+            self.client.get(&url).bearer_auth(&self.token).send(),
+        )
+        .await
+        {
+            Ok(Ok(resp)) => resp,
+            _ => return Vec::new(),
+        };
+        if !resp.status().is_success() {
+            return Vec::new();
+        }
+        let value: Value = match resp.json().await {
+            Ok(v) => v,
+            Err(_) => return Vec::new(),
+        };
+        let Some(arr) = value.get("hosts").and_then(Value::as_array) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for item in arr.iter().take(MAX_HOSTS) {
+            let Some(host) = item.as_str().map(str::trim).filter(|h| !h.is_empty()) else {
+                continue;
+            };
+            let host = host.trim_start_matches('.').to_ascii_lowercase();
+            if host.is_empty() || out.iter().any(|h| h == &host) {
+                continue;
+            }
+            out.push(host);
+        }
+        out
     }
 
     async fn load_agent_policy(
@@ -569,7 +604,7 @@ impl BrowserToolSource {
             )
             .await;
             return Err(ToolError::Denied(
-                "this page's host is not on the agent browser site allowlist".into(),
+                "this page's host is not on the agent browser site allowlist; ask the user to allow the site on this agent (Browser site allowlist / enable browser actions)".into(),
             ));
         }
 
@@ -1067,15 +1102,10 @@ mod tests {
     async fn registry_omits_browser_tools_without_source() {
         use crate::mcp::registry::ToolRegistry;
         use crate::mcp::source::{CoreToolSource, SkillToolSource};
-        let registry = ToolRegistry::new(vec![
-            Arc::new(CoreToolSource),
-            Arc::new(SkillToolSource),
-        ]);
+        let registry = ToolRegistry::new(vec![Arc::new(CoreToolSource), Arc::new(SkillToolSource)]);
         let listed = registry.tools_for(&scope()).await;
         assert!(
-            listed
-                .iter()
-                .all(|t| !t.def.name.starts_with("browser__")),
+            listed.iter().all(|t| !t.def.name.starts_with("browser__")),
             "browser tools must be absent, not stubs"
         );
     }
@@ -1207,8 +1237,18 @@ mod tests {
         let sites = vec!["example.com".into()];
         agents
             .update(
-                agent.id, None, None, None, None, None, None, None, None,
-                Some(true), Some(&sites), None,
+                agent.id,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(true),
+                Some(&sites),
+                None,
             )
             .await
             .expect("opt in");
@@ -1300,7 +1340,10 @@ mod tests {
                             axum::http::header::SET_COOKIE,
                             axum::http::HeaderValue::from_static(SEEDED_COOKIE),
                         );
-                        (headers, Json(json!({ "mimeType": "image/png", "data": "cG5n" })))
+                        (
+                            headers,
+                            Json(json!({ "mimeType": "image/png", "data": "cG5n" })),
+                        )
                     }
                 }),
             )
@@ -1360,20 +1403,25 @@ mod tests {
         assert!(text.contains(reason_part), "got: {text}");
         assert_eq!(fx.act_hits.load(Ordering::SeqCst), 0, "must not call /act");
 
-        let row: (String, Option<String>, Option<String>, Option<String>, Option<String>) =
-            sqlx::query_as(
-                r#"
+        let row: (
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ) = sqlx::query_as(
+            r#"
                 SELECT outcome, tool_name, url, error_text, approver_user_id
                 FROM browser_act_audit
                 WHERE agent_id = $1
                 ORDER BY created_at DESC
                 LIMIT 1
                 "#,
-            )
-            .bind(fx.agent_id)
-            .fetch_one(&fx.pool)
-            .await
-            .expect("audit row");
+        )
+        .bind(fx.agent_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("audit row");
         assert_eq!(row.0, "held_pending");
         assert_eq!(row.1.as_deref(), Some("browser__click"));
         assert_eq!(row.2.as_deref(), Some("https://example.com/compose"));
@@ -1399,7 +1447,10 @@ mod tests {
         assert!(text.contains(proposal["id"].as_str().unwrap()));
 
         let shots = fx.screenshot_bodies.lock().unwrap();
-        assert_eq!(shots[0]["outline"]["width"], 80, "outline passed to /screenshot");
+        assert_eq!(
+            shots[0]["outline"]["width"], 80,
+            "outline passed to /screenshot"
+        );
         proposal
     }
 
@@ -1502,6 +1553,117 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn off_list_denied_guides_agent_to_ask_user_to_allow() {
+        let Some(fx) = hold_fixture("Publish").await else {
+            return;
+        };
+        // Allowlist is example.com; stub a different live host.
+        let app = axum::Router::new()
+            .route(
+                "/describe",
+                axum::routing::post(|| async {
+                    axum::Json(json!({
+                        "tabId": "t1",
+                        "url": "https://other.example/compose",
+                        "ref": "e3",
+                        "role": "button",
+                        "name": "Publish",
+                        "value": "",
+                        "ariaLabel": "",
+                        "tag": "button",
+                        "type": "button",
+                        "inForm": false,
+                        "isSubmit": false,
+                        "bounds": { "x": 1, "y": 2, "width": 3, "height": 4 },
+                        "typedFields": [],
+                    }))
+                }),
+            )
+            .route(
+                "/screenshot",
+                axum::routing::post(|| async {
+                    axum::Json(json!({ "mimeType": "image/png", "data": "cG5n" }))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve");
+        });
+        let source = test_source(&format!("http://{addr}"), "tok", Some(fx.pool.clone()));
+        let ctx = crate::mcp::tools::ToolCtx {
+            state: &fx.state,
+            pool: &fx.pool,
+            scope: &fx.scope,
+        };
+        let tool = sourced_tool("browser__click", false);
+        let err = source
+            .call(&ctx, &tool, json!({ "ref": "e3" }))
+            .await
+            .expect_err("off-list must Deny");
+        assert!(
+            matches!(err, ToolError::Denied(_)),
+            "expected Denied, got {err:?}"
+        );
+        let msg = err.message();
+        assert!(
+            msg.contains("not on the agent browser site allowlist"),
+            "got: {msg}"
+        );
+        assert!(msg.contains("ask the user to allow the site"), "got: {msg}");
+        let row: (String, Option<String>) = sqlx::query_as(
+            r#"
+            SELECT outcome, error_text
+            FROM browser_act_audit
+            WHERE agent_id = $1
+            ORDER BY created_at DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(fx.agent_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("audit");
+        assert_eq!(row.0, "refused_off_list");
+        assert_eq!(
+            row.1.as_deref(),
+            Some("URL host not on agent browser site allowlist")
+        );
+        server.abort();
+        fx.server.abort();
+    }
+
+    #[tokio::test]
+    async fn logged_in_hosts_parses_bridge_list_and_is_empty_on_failure() {
+        let app = axum::Router::new().route(
+            "/logged-in-hosts",
+            axum::routing::get(|| async {
+                axum::Json(
+                    json!({ "hosts": [".Mail.Example", "docs.example", "mail.example", ""] }),
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve");
+        });
+        let source = test_source(&format!("http://{addr}"), "tok", None);
+        assert_eq!(
+            source.logged_in_hosts().await,
+            vec!["mail.example".to_string(), "docs.example".to_string()]
+        );
+        server.abort();
+
+        let dead = test_source("http://127.0.0.1:9", "tok", None);
+        assert!(dead.logged_in_hosts().await.is_empty());
+    }
+
     /// Hold a `Publish` click and return `(message_id, proposal_id)`.
     async fn hold_publish(fx: &HoldFixture) -> (Id, Id) {
         let ctx = crate::mcp::tools::ToolCtx {
@@ -1529,8 +1691,10 @@ mod tests {
         fx: &HoldFixture,
         message_id: Id,
         proposal_id: Id,
-    ) -> Result<crate::services::chat_service::AcceptedProposal, crate::services::chat_service::ChatError>
-    {
+    ) -> Result<
+        crate::services::chat_service::AcceptedProposal,
+        crate::services::chat_service::ChatError,
+    > {
         use crate::services::chat_service::{AcceptProposalInput, ChatService};
         let mut state = (*fx.state).clone();
         state.browser = Some(fx.source.clone());
@@ -1701,7 +1865,10 @@ mod tests {
         assert_eq!(proposal["element"]["name"], "Delete");
         assert_eq!(fx.act_hits.load(Ordering::SeqCst), 0);
         // Soft-fail path still includes shot when bridge returns one.
-        assert!(proposal.get("screenshotPath").and_then(Value::as_str).is_some());
+        assert!(proposal
+            .get("screenshotPath")
+            .and_then(Value::as_str)
+            .is_some());
         fx.server.abort();
     }
 
@@ -1741,7 +1908,10 @@ mod tests {
             .route(
                 "/screenshot",
                 post(|| async {
-                    (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "shot failed" })))
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "error": "shot failed" })),
+                    )
                 }),
             )
             .route(
@@ -1772,7 +1942,11 @@ mod tests {
             scope: &scope,
         };
         let result = source
-            .call(&ctx, &sourced_tool("browser__click", false), json!({ "ref": "e3" }))
+            .call(
+                &ctx,
+                &sourced_tool("browser__click", false),
+                json!({ "ref": "e3" }),
+            )
             .await
             .expect("hold without shot");
         assert!(!result.is_error);
@@ -1785,7 +1959,10 @@ mod tests {
         .await
         .expect("meta");
         let proposal = &meta.expect("action_metadata")["proposals"][0];
-        assert!(proposal.get("screenshotPath").is_none(), "omit null screenshotPath");
+        assert!(
+            proposal.get("screenshotPath").is_none(),
+            "omit null screenshotPath"
+        );
         assert!(proposal.get("tabId").is_none(), "omit null tabId");
         assert_eq!(proposal["status"], "pending");
         server.abort();
