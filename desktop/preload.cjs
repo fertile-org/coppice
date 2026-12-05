@@ -16,4 +16,23 @@ contextBridge.exposeInMainWorld('coppiceDesktop', {
   moveToApplications: () => ipcRenderer.invoke('coppice:move-to-applications'),
   platform: process.platform,
   showItemInFolder: (filePath) => ipcRenderer.invoke('coppice:show-item-in-folder', filePath),
+  agentBrowser: {
+    getState: () => ipcRenderer.invoke('coppice:agent-browser-state'),
+    createTab: (url) => ipcRenderer.invoke('coppice:agent-browser-create-tab', url),
+    closeTab: (tabId) => ipcRenderer.invoke('coppice:agent-browser-close-tab', tabId),
+    selectTab: (tabId) => ipcRenderer.invoke('coppice:agent-browser-select-tab', tabId),
+    navigate: (tabId, url) => ipcRenderer.invoke('coppice:agent-browser-navigate', tabId, url),
+    goBack: (tabId) => ipcRenderer.invoke('coppice:agent-browser-back', tabId),
+    goForward: (tabId) => ipcRenderer.invoke('coppice:agent-browser-forward', tabId),
+    reload: (tabId) => ipcRenderer.invoke('coppice:agent-browser-reload', tabId),
+    setBounds: (bounds) => ipcRenderer.invoke('coppice:agent-browser-set-bounds', bounds),
+    show: () => ipcRenderer.invoke('coppice:agent-browser-show'),
+    hide: () => ipcRenderer.invoke('coppice:agent-browser-hide'),
+    clearData: (options) => ipcRenderer.invoke('coppice:agent-browser-clear-data', options),
+    onState: (listener) => {
+      const wrapped = (_event, state) => listener(state);
+      ipcRenderer.on('coppice:agent-browser-state', wrapped);
+      return () => ipcRenderer.removeListener('coppice:agent-browser-state', wrapped);
+    },
+  },
 });

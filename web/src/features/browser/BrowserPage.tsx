@@ -1,0 +1,271 @@
+import { Globe, Plus, RotateCw, X } from 'lucide-react';
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { Navigate } from 'react-router-dom';
+import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import {
+  isDesktopShell,
+  type AgentBrowserState,
+  type AgentBrowserTab,
+} from '../../lib/desktop';
+import { cn } from '../../lib/utils';
+
+const EMPTY_STATE: AgentBrowserState = { activeTabId: null, tabs: [] };
+
+function activeTab(state: AgentBrowserState): AgentBrowserTab | null {
+  if (!state.activeTabId) return null;
+  return state.tabs.find((tab) => tab.id === state.activeTabId) ?? null;
+}
+
+export function BrowserPage() {
+  const [desktop] = useState(isDesktopShell);
+  const bridge = desktop ? window.coppiceDesktop?.agentBrowser : undefined;
+  const [state, setState] = useState<AgentBrowserState>(EMPTY_STATE);
+  const [address, setAddress] = useState('');
+  const contentRef = useRef<HTMLDivElement>(null);
+  const submitting = useRef(false);
+
+  const onState = useEffectEvent((next: AgentBrowserState) => {
+    setState(next);
+    const tab = activeTab(next);
+    if (tab && document.activeElement?.getAttribute('aria-label') !== 'Address') {
+      setAddress(tab.url === 'about:blank' ? '' : tab.url);
+    }
+  });
+
+  useEffect(() => {
+    if (!bridge) return;
+    let cancelled = false;
+    void bridge.getState().then((next) => {
+      if (!cancelled) onState(next);
+    });
+    const stop = bridge.onState(onState);
+    void bridge.show();
+    return () => {
+      cancelled = true;
+      stop();
+      void bridge.hide();
+    };
+  }, [bridge]);
+
+  useEffect(() => {
+    if (!bridge || !contentRef.current) return;
+    const el = contentRef.current;
+
+    const pushBounds = () => {
+      const rect = el.getBoundingClientRect();
+      void bridge.setBounds({
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+      });
+    };
+
+    pushBounds();
+    const observer = new ResizeObserver(pushBounds);
+    observer.observe(el);
+    window.addEventListener('resize', pushBounds);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', pushBounds);
+    };
+  }, [bridge, state.tabs.length, state.activeTabId]);
+
+  if (!desktop || !bridge) {
+    return <Navigate to="/boards" replace />;
+  }
+
+  const tab = activeTab(state);
+  const empty = state.tabs.length === 0;
+  const showError = Boolean(tab?.error);
+  const chromeDisabled = empty;
+
+  async function openUrl(raw: string) {
+    if (submitting.current) return;
+    submitting.current = true;
+    try {
+      const value = raw.trim();
+      if (!value) return;
+      if (tab) {
+        await bridge!.navigate(tab.id, value);
+      } else {
+        await bridge!.createTab(value);
+      }
+    } finally {
+      submitting.current = false;
+    }
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden" data-testid="browser-page">
+      {state.tabs.length > 0 && (
+        <div
+          className="flex gap-0.5 overflow-x-auto bg-paper-100 px-1.5 pt-1.5"
+          role="tablist"
+          aria-label="Browser tabs"
+        >
+          {state.tabs.map((item) => {
+            const selected = item.id === state.activeTabId;
+            return (
+              <div
+                key={item.id}
+                role="tab"
+                aria-selected={selected}
+                className={cn(
+                  'flex min-h-11 items-center gap-2 whitespace-nowrap rounded-t-lg px-3 py-2 font-body text-sm',
+                  selected
+                    ? 'bg-surface-raised text-text-primary'
+                    : 'text-text-secondary hover:text-text-primary',
+                )}
+              >
+                <button
+                  type="button"
+                  className="max-w-[12rem] truncate text-left"
+                  onClick={() => void bridge.selectTab(item.id)}
+                >
+                  {item.title}
+                </button>
+                <button
+                  type="button"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-secondary hover:bg-paper-200 hover:text-text-primary"
+                  aria-label={`Close ${item.title}`}
+                  onClick={() => void bridge.closeTab(item.id)}
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              </div>
+            );
+          })}
+          <button
+            type="button"
+            className="inline-flex min-h-11 items-center px-3.5 font-body text-lg text-text-secondary hover:text-text-primary"
+            aria-label="New tab"
+            onClick={() => void bridge.createTab('about:blank')}
+          >
+            <Plus className="h-4 w-4" aria-hidden />
+          </button>
+        </div>
+      )}
+
+      <div className="flex items-center gap-1.5 border-b border-border p-2">
+        <ChromeButton
+          label="Back"
+          disabled={chromeDisabled || !tab?.canGoBack}
+          onClick={() => tab && void bridge.goBack(tab.id)}
+        >
+          ←
+        </ChromeButton>
+        <ChromeButton
+          label="Forward"
+          disabled={chromeDisabled || !tab?.canGoForward}
+          onClick={() => tab && void bridge.goForward(tab.id)}
+        >
+          →
+        </ChromeButton>
+        <ChromeButton
+          label="Reload"
+          disabled={chromeDisabled}
+          onClick={() => tab && void bridge.reload(tab.id)}
+        >
+          <RotateCw className="h-4 w-4" aria-hidden />
+        </ChromeButton>
+        <form
+          className="min-w-0 flex-1"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void openUrl(address);
+          }}
+        >
+          <Input
+            value={address}
+            onChange={(event) => setAddress(event.target.value)}
+            placeholder="Enter an address"
+            aria-label="Address"
+            className="h-11"
+          />
+        </form>
+      </div>
+
+      <div
+        ref={contentRef}
+        className="relative min-h-0 flex-1 bg-surface-raised"
+        data-testid="browser-content"
+      >
+        {empty && (
+          <div
+            className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center"
+            data-testid="browser-empty"
+          >
+            <Globe className="h-8 w-8 text-text-muted" aria-hidden />
+            <p className="font-body text-sm font-semibold text-text-primary">
+              Sign in once, and agents can read these sites.
+            </p>
+            <p className="max-w-md font-body text-sm text-text-secondary">
+              Open a site and log in. Logins stay here after restart and are kept apart from your
+              own browser.
+            </p>
+            <Button type="button" className="mt-2" onClick={() => void openUrl('https://x.com')}>
+              Open x.com
+            </Button>
+          </div>
+        )}
+        {showError && tab && (
+          <div
+            className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 px-6 text-center"
+            data-testid="browser-error"
+          >
+            <p className="font-body text-sm font-semibold text-danger">This page didn&apos;t load.</p>
+            <p className="max-w-md font-body text-sm text-text-secondary">
+              The site couldn&apos;t be reached ({tab.error}). Check your connection, then reload.
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              data-testid="browser-error-reload"
+              onClick={() => void bridge.reload(tab.id)}
+            >
+              Reload
+            </Button>
+            <p className="mt-4 font-body text-xs text-text-muted">
+              Clear logins in Settings → Browser.
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ChromeButton({
+  label,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string;
+  disabled?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-raised font-body text-base text-text-primary',
+        'hover:bg-paper-200 disabled:cursor-not-allowed disabled:opacity-40',
+      )}
+    >
+      {children}
+    </button>
+  );
+}

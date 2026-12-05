@@ -203,6 +203,20 @@ describe('AppShell', () => {
     }
   });
 
+  it('lists Browser in the work nav only inside the desktop app', () => {
+    renderShell(['/boards']);
+    expect(screen.queryByRole('link', { name: 'Browser' })).not.toBeInTheDocument();
+    cleanup();
+
+    window.coppiceDesktop = { pickDirectory: vi.fn(async () => null), platform: 'linux' };
+    try {
+      renderShell(['/boards']);
+      expect(screen.getByRole('link', { name: 'Browser' })).toHaveAttribute('href', '/browser');
+    } finally {
+      delete window.coppiceDesktop;
+    }
+  });
+
   it('opens System on /settings/usage but keeps Repositories in the work zone', () => {
     renderShell(['/settings/usage']);
 

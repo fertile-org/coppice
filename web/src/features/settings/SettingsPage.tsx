@@ -8,6 +8,7 @@ import { ApiError, apiFetch, parseApiErrorMessage } from '../../lib/api';
 import { isDesktopShell, revealFileInFolder, revealFileLabel } from '../../lib/desktop';
 import { useSession } from '../auth/useSession';
 import { publishKeybindings, readKeybindings } from '../keyboard/keybindings';
+import { AgentBrowserClearSection } from './AgentBrowserClearSection';
 import { AppearanceSection } from './AppearanceSection';
 import { SettingsUi } from './SettingsUi';
 import { SETTINGS_UI_QUERY_KEY } from './settingsUiModel';
@@ -307,6 +308,8 @@ export function SettingsPage() {
       <h1 className="font-display text-2xl font-semibold text-text-primary">Settings</h1>
 
       <AppearanceSection />
+
+      <AgentBrowserClearSection />
 
       <header className="border-b border-border pb-6">
         <div className="flex flex-wrap items-center justify-between gap-3">

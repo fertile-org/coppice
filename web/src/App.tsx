@@ -25,6 +25,7 @@ import { CodeReviewPage } from './features/code/CodeReviewPage';
 import { ChatPage } from './features/chat/ChatPage';
 import { KnowledgePage } from './features/knowledge/KnowledgePage';
 import { LogsPage } from './features/logs/LogsPage';
+import { BrowserPage } from './features/browser/BrowserPage';
 import { SettingsPage } from './features/settings/SettingsPage';
 import { UsagePage } from './features/usage/UsagePage';
 import {
@@ -97,6 +98,7 @@ function App() {
                 <Route path="/chat/new/:agentId" element={<ChatPage />} />
                 <Route path="/chat/:sessionId" element={<ChatPage />} />
                 <Route path="/knowledge" element={<KnowledgePage />} />
+                <Route path="/browser" element={<BrowserPage />} />
                 <Route
                   path="/settings/repositories"
                   element={<RepositoriesPage />}

@@ -1,7 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, session, shell, WebContentsView } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createAgentBrowser } from './src/agentBrowser.mjs';
 import { desktopServerArgs, resolveAppLogsDir } from './src/logsDir.mjs';
 import { startServer } from './src/serverProcess.mjs';
 import { startupFailureMessage } from './src/startupError.mjs';
@@ -84,6 +85,12 @@ let installingUpdate = false;
 let linuxInstalled = null;
 let linuxInstallWatch = null;
 let checkGeneration = 0;
+
+const agentBrowser = createAgentBrowser({
+  WebContentsView,
+  sessionModule: session,
+  getWindow: () => mainWindow,
+});
 
 function logUpdater(message) {
   try {
@@ -340,6 +347,38 @@ ipcMain.handle('coppice:restart-to-update', async () => {
   macUpdater.install();
 });
 
+ipcMain.handle('coppice:agent-browser-state', () => agentBrowser.getState());
+ipcMain.handle('coppice:agent-browser-create-tab', (_event, url) =>
+  agentBrowser.createTab(typeof url === 'string' ? url : 'about:blank'),
+);
+ipcMain.handle('coppice:agent-browser-close-tab', (_event, tabId) =>
+  agentBrowser.closeTab(tabId),
+);
+ipcMain.handle('coppice:agent-browser-select-tab', (_event, tabId) =>
+  agentBrowser.selectTab(tabId),
+);
+ipcMain.handle('coppice:agent-browser-navigate', (_event, tabId, url) =>
+  agentBrowser.navigate(tabId, url),
+);
+ipcMain.handle('coppice:agent-browser-back', (_event, tabId) => agentBrowser.goBack(tabId));
+ipcMain.handle('coppice:agent-browser-forward', (_event, tabId) =>
+  agentBrowser.goForward(tabId),
+);
+ipcMain.handle('coppice:agent-browser-reload', (_event, tabId) => agentBrowser.reload(tabId));
+ipcMain.handle('coppice:agent-browser-set-bounds', (_event, bounds) =>
+  agentBrowser.setBounds(bounds),
+);
+ipcMain.handle('coppice:agent-browser-show', () => {
+  agentBrowser.show();
+  agentBrowser.emitState();
+});
+ipcMain.handle('coppice:agent-browser-hide', () => {
+  agentBrowser.hide();
+});
+ipcMain.handle('coppice:agent-browser-clear-data', (_event, options) =>
+  agentBrowser.clearData(options ?? {}),
+);
+
 ipcMain.handle('coppice:error-details', (event) => {
   if (event.sender !== errorWindow?.webContents) return null;
   return errorDetails;
@@ -376,6 +415,7 @@ function openMainWindow(url) {
     win.focus();
   });
   win.on('closed', () => {
+    agentBrowser.destroyAll();
     if (mainWindow === win) mainWindow = null;
   });
   void win.loadURL(url);
@@ -461,6 +501,7 @@ function startDevMode() {
   mainWindow = createMainWindow({ origin: new URL(DEV_URL).origin });
   void mainWindow.loadURL(DEV_URL);
   mainWindow.on('closed', () => {
+    agentBrowser.destroyAll();
     mainWindow = null;
   });
 }
@@ -484,6 +525,7 @@ function installDownloadedUpdate() {
 
 app.on('before-quit', (event) => {
   quitting = true;
+  agentBrowser.destroyAll();
   if (installingUpdate || readyToQuit) return;
   const installOnQuit = downloadState?.phase === 'downloaded' && automaticUpdatesEnabled();
   if (!server) {

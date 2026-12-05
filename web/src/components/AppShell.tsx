@@ -9,6 +9,7 @@ import {
   DatabaseBackup,
   FileText,
   FolderGit2,
+  Globe,
   Keyboard,
   LayoutGrid,
   LogOut,
@@ -57,6 +58,7 @@ const WORK_NAV_ITEMS: NavItem[] = [
   { to: '/chat', label: 'Chat', icon: MessageSquare },
   { to: '/agents', label: 'Agents', icon: Bot },
   { to: '/knowledge', label: 'Knowledge', icon: BookOpen },
+  { to: '/browser', label: 'Browser', icon: Globe, desktopOnly: true },
   { to: '/settings/repositories', label: 'Repositories', icon: FolderGit2 },
   { to: '/settings/plugins', label: 'Plugins', icon: Puzzle, adminOnly: true },
 ];
@@ -155,6 +157,10 @@ function isChatRoute(pathname: string): boolean {
   return pathname === '/chat' || pathname.startsWith('/chat/');
 }
 
+function isBrowserRoute(pathname: string): boolean {
+  return pathname === '/browser' || pathname.startsWith('/browser/');
+}
+
 function isBoardRoute(pathname: string): boolean {
   return /^\/boards\/[^/]+\/?$/.test(pathname);
 }
@@ -165,7 +171,9 @@ export function AppShell() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const chatLayout = isChatRoute(pathname);
+  const browserLayout = isBrowserRoute(pathname);
   const boardLayout = isBoardRoute(pathname);
+  const fillLayout = chatLayout || browserLayout;
 
   // The shell is viewport-height; `main` is the page scroller, so the
   // sidebar stays put and drawers' scroll lock has no window scrollbar to
@@ -208,9 +216,10 @@ export function AppShell() {
     if (desktopMode && item.to === '/settings/users') return false;
     return !item.adminOnly || showSystem;
   });
-  const workNavItems = WORK_NAV_ITEMS.filter(
-    (item) => !item.adminOnly || showSystem,
-  );
+  const workNavItems = WORK_NAV_ITEMS.filter((item) => {
+    if (item.desktopOnly && !isDesktopShell()) return false;
+    return !item.adminOnly || showSystem;
+  });
 
   const expandWithGroup = useCallback((group: 'system' | 'help') => {
     setSidebarCollapsed(false);
@@ -410,6 +419,12 @@ export function AppShell() {
                 </span>
               )}
             </div>
+          ) : browserLayout ? (
+            <div className="mr-auto flex min-w-0 items-center gap-3">
+              <h1 className="shrink-0 font-display text-lg font-semibold tracking-tight text-text-primary">
+                Browser
+              </h1>
+            </div>
           ) : !desktopMode ? (
             <span className="mr-auto hidden truncate font-body text-sm text-text-secondary sm:inline">
               {user?.email}
@@ -440,12 +455,20 @@ export function AppShell() {
         <main
           ref={mainRef}
           className={cn(
-            chatLayout
+            fillLayout
               ? 'flex min-h-0 flex-1 flex-col overflow-hidden px-4 py-3'
               : 'min-h-0 w-full flex-1 overflow-y-auto px-8 py-8',
           )}
           data-testid="app-shell-main"
-          data-layout={chatLayout ? 'chat' : boardLayout ? 'board' : 'default'}
+          data-layout={
+            browserLayout
+              ? 'browser'
+              : chatLayout
+                ? 'chat'
+                : boardLayout
+                  ? 'board'
+                  : 'default'
+          }
         >
           <Outlet />
         </main>

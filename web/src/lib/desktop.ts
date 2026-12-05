@@ -24,6 +24,44 @@ export type DesktopUpdateCheck =
   | { status: 'failed'; reason: string }
   | { status: 'error' };
 
+export type AgentBrowserTab = {
+  id: string;
+  title: string;
+  url: string;
+  loading: boolean;
+  error: string | null;
+  canGoBack: boolean;
+  canGoForward: boolean;
+};
+
+export type AgentBrowserState = {
+  activeTabId: string | null;
+  tabs: AgentBrowserTab[];
+};
+
+export type AgentBrowserBounds = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type AgentBrowserBridge = {
+  getState: () => Promise<AgentBrowserState>;
+  createTab: (url?: string) => Promise<AgentBrowserTab>;
+  closeTab: (tabId: string) => Promise<AgentBrowserState>;
+  selectTab: (tabId: string) => Promise<AgentBrowserTab | null>;
+  navigate: (tabId: string, url: string) => Promise<AgentBrowserTab | null>;
+  goBack: (tabId: string) => Promise<AgentBrowserTab | null>;
+  goForward: (tabId: string) => Promise<AgentBrowserTab | null>;
+  reload: (tabId: string) => Promise<AgentBrowserTab | null>;
+  setBounds: (bounds: AgentBrowserBounds) => Promise<AgentBrowserBounds>;
+  show: () => Promise<void>;
+  hide: () => Promise<void>;
+  clearData: (options?: { origin?: string }) => Promise<{ cleared: boolean; origin: string | null }>;
+  onState: (listener: (state: AgentBrowserState) => void) => () => void;
+};
+
 export type CoppiceDesktopBridge = {
   pickDirectory: () => Promise<string | null>;
   appInfo?: () => Promise<DesktopAppInfo>;
@@ -37,6 +75,7 @@ export type CoppiceDesktopBridge = {
   /** `process.platform` from the Electron shell (`darwin`, `linux`, …). */
   platform?: string;
   showItemInFolder?: (filePath: string) => Promise<void>;
+  agentBrowser?: AgentBrowserBridge;
 };
 
 declare global {
