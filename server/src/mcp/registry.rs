@@ -503,10 +503,8 @@ fn allowed_for(profile: ContextProfile, job_type: &str, def: &ToolDefinition) ->
         return def.name == REPLY_TOOL;
     }
     if crate::domain::workflow::is_read_only_job(job_type) {
-        return def.read_only
-            || def.name == REPLY_TOOL
-            || is_design_tool(&def.name)
-            || is_browser_act_tool(&def.name);
+        // Act tools stay chat-only; do not exempt them on plan/verify jobs.
+        return def.read_only || def.name == REPLY_TOOL || is_design_tool(&def.name);
     }
     match profile {
         ContextProfile::HumanChat | ContextProfile::Conversation => {
@@ -919,6 +917,15 @@ mod tests {
         ));
         assert!(allowed_for(ContextProfile::HumanChat, "chat_turn", &click));
         assert!(!allowed_for(ContextProfile::Full, "work_on_ticket", &click));
+        assert!(
+            !allowed_for(ContextProfile::Full, "plan_ticket", &click),
+            "read-only jobs must not exempt browser act tools"
+        );
+        assert!(!allowed_for(
+            ContextProfile::Full,
+            "verify_parent",
+            &click
+        ));
         assert!(!allowed_for(
             ContextProfile::Full,
             "work_on_ticket",

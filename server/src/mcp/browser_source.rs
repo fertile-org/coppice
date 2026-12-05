@@ -211,7 +211,7 @@ impl BrowserToolSource {
         outcome: &str,
         error_text: Option<&str>,
     ) {
-        let _ = sqlx::query(
+        let insert = sqlx::query(
             r#"
             INSERT INTO browser_act_audit (
                 id, agent_id, run_id, chat_session_id, tool_name, url,
@@ -232,6 +232,37 @@ impl BrowserToolSource {
         .bind(error_text)
         .execute(pool)
         .await;
+
+        // Prefer linking run/chat when FKs resolve. If they do not (tests, race),
+        // still record the attempt without those ids so policy refusals are auditable.
+        if let Err(err) = insert {
+            tracing::warn!(
+                agent_id = %scope.agent_id,
+                run_id = %scope.run_id,
+                tool = tool_name,
+                error = %err,
+                "browser_act_audit insert with run/chat ids failed; retrying without them"
+            );
+            let _ = sqlx::query(
+                r#"
+                INSERT INTO browser_act_audit (
+                    id, agent_id, run_id, chat_session_id, tool_name, url,
+                    element_summary, screenshot_path, outcome, error_text
+                )
+                VALUES ($1, $2, NULL, NULL, $3, $4, $5, $6, $7, $8)
+                "#,
+            )
+            .bind(audit_id)
+            .bind(scope.agent_id)
+            .bind(tool_name)
+            .bind(url)
+            .bind(element_summary)
+            .bind(screenshot_path)
+            .bind(outcome)
+            .bind(error_text)
+            .execute(pool)
+            .await;
+        }
     }
 
     async fn capture_audit_screenshot(
@@ -384,10 +415,30 @@ impl BrowserToolSource {
         let audit_id = Id::new();
         let pool = ctx.pool;
 
+        // Defense in depth: listing is chat+opt-in only; refuse other profiles at call time.
+        if !matches!(
+            ctx.scope.profile,
+            ContextProfile::HumanChat | ContextProfile::Conversation
+        ) {
+            Self::write_act_audit(
+                pool,
+                &audit_id,
+                ctx.scope,
+                tool_key,
+                None,
+                None,
+                None,
+                "error",
+                Some("browser act tools are chat-only"),
+            )
+            .await;
+            return Err(ToolError::Denied(
+                "browser act tools are only available in chat".into(),
+            ));
+        }
+
         let policy = Self::load_agent_policy(pool, ctx.scope.agent_id).await?;
-        let opted_in = policy
-            .as_ref()
-            .is_some_and(|p| p.actions_enabled);
+        let opted_in = policy.as_ref().is_some_and(|p| p.actions_enabled);
         if !opted_in {
             Self::write_act_audit(
                 pool,
@@ -405,9 +456,7 @@ impl BrowserToolSource {
                 "browser actions are not enabled for this agent".into(),
             ));
         }
-        let allowlist = policy
-            .map(|p| p.site_allowlist)
-            .unwrap_or_default();
+        let allowlist = policy.map(|p| p.site_allowlist).unwrap_or_default();
 
         let holder = self.holder_payload(ctx, "acting").await;
 
@@ -441,14 +490,14 @@ impl BrowserToolSource {
             .unwrap_or_default()
             .to_string();
 
-        let screenshot_path = self
-            .capture_audit_screenshot(ctx, &audit_id, tab_id, &holder)
-            .await;
-
         let el = Self::element_from_describe(&describe);
         let element_summary = Self::summarize_element(&el, ref_id);
 
+        // Allowlist against the live URL before any mutation or screenshot work.
         if !url_host_allowed(&live_url, &allowlist) {
+            let screenshot_path = self
+                .capture_audit_screenshot(ctx, &audit_id, tab_id, &holder)
+                .await;
             Self::write_act_audit(
                 pool,
                 &audit_id,
@@ -468,6 +517,9 @@ impl BrowserToolSource {
 
         if let Some(reason) = classify_commit(action, &el, key) {
             let msg = reason.as_message();
+            let screenshot_path = self
+                .capture_audit_screenshot(ctx, &audit_id, tab_id, &holder)
+                .await;
             Self::write_act_audit(
                 pool,
                 &audit_id,
@@ -482,6 +534,11 @@ impl BrowserToolSource {
             .await;
             return Err(ToolError::InvalidArgs(msg));
         }
+
+        // Capture after allowlist/commit checks pass, immediately before /act.
+        let screenshot_path = self
+            .capture_audit_screenshot(ctx, &audit_id, tab_id, &holder)
+            .await;
 
         let mut act_body = json!({
             "action": action,
@@ -892,5 +949,206 @@ mod tests {
         for t in &browser_tools {
             assert!(t.def.read_only, "{} must be read_only", t.def.name);
         }
+    }
+
+    #[tokio::test]
+    async fn refused_not_opted_in_writes_audit_row() {
+        let pool = match crate::db::shared_test_pool().await {
+            Ok(pool) => pool,
+            Err(_) => return,
+        };
+        crate::db::truncate_test_workspace(&pool).await.ok();
+
+        let agent = crate::services::agent_service::AgentService::new(&pool)
+            .create(
+                "Browser audit",
+                "Operator",
+                &[],
+                "You browse.",
+                Some("claude-code"),
+                None,
+                None,
+                None,
+                Some(true),
+            )
+            .await
+            .expect("create agent");
+        assert!(!agent.browser_actions_enabled);
+
+        let mut run_scope = conversation_scope();
+        run_scope.agent_id = agent.id;
+
+        let state = crate::test_state().await;
+        let source = test_source("http://127.0.0.1:9", "tok", Some(pool.clone()));
+        let tool = sourced_tool("browser__click", false);
+        let ctx = crate::mcp::tools::ToolCtx {
+            state: &state,
+            pool: &pool,
+            scope: &run_scope,
+        };
+
+        let err = source
+            .call(&ctx, &tool, json!({ "ref": "e1" }))
+            .await
+            .expect_err("must refuse without opt-in");
+        assert!(
+            err.message().contains("not enabled"),
+            "got: {}",
+            err.message()
+        );
+
+        let row: (String, Option<String>, Option<String>) = sqlx::query_as(
+            r#"
+            SELECT outcome, tool_name, error_text
+            FROM browser_act_audit
+            WHERE agent_id = $1
+            ORDER BY created_at DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(agent.id)
+        .fetch_one(&pool)
+        .await
+        .expect("audit row");
+        assert_eq!(row.0, "refused_not_opted_in");
+        assert_eq!(row.1.as_deref(), Some("browser__click"));
+        assert!(row.2.as_deref().is_some_and(|e| e.contains("not enabled")));
+    }
+
+    #[tokio::test]
+    async fn refused_commit_writes_audit_row_via_stub_bridge() {
+        use axum::routing::post;
+        use axum::{Json, Router};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let pool = match crate::db::shared_test_pool().await {
+            Ok(pool) => pool,
+            Err(_) => return,
+        };
+        crate::db::truncate_test_workspace(&pool).await.ok();
+
+        let agent = crate::services::agent_service::AgentService::new(&pool)
+            .create(
+                "Browser commit",
+                "Operator",
+                &[],
+                "You browse.",
+                Some("claude-code"),
+                None,
+                None,
+                None,
+                Some(true),
+            )
+            .await
+            .expect("create agent");
+        let sites = vec!["example.com".into()];
+        let agent = crate::services::agent_service::AgentService::new(&pool)
+            .update(
+                agent.id,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(true),
+                Some(&sites),
+                None,
+            )
+            .await
+            .expect("opt in");
+
+        let act_hits = Arc::new(AtomicUsize::new(0));
+        let act_hits_route = act_hits.clone();
+        let app = Router::new()
+            .route(
+                "/describe",
+                post(|| async {
+                    Json(json!({
+                        "tabId": "t1",
+                        "url": "https://example.com/compose",
+                        "ref": "e3",
+                        "role": "button",
+                        "name": "Publish",
+                        "value": "",
+                        "ariaLabel": "",
+                        "tag": "button",
+                        "type": "button",
+                        "inForm": false,
+                        "isSubmit": false,
+                    }))
+                }),
+            )
+            .route(
+                "/screenshot",
+                post(|| async {
+                    Json(json!({
+                        "mimeType": "image/png",
+                        "data": "cG5n",
+                    }))
+                }),
+            )
+            .route(
+                "/act",
+                post(move || {
+                    let hits = act_hits_route.clone();
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        Json(json!({ "ok": true }))
+                    }
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind stub");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve stub");
+        });
+
+        let mut run_scope = conversation_scope();
+        run_scope.agent_id = agent.id;
+        let state = crate::test_state().await;
+        let source = test_source(&format!("http://{addr}"), "tok", Some(pool.clone()));
+        let tool = sourced_tool("browser__click", false);
+        let ctx = crate::mcp::tools::ToolCtx {
+            state: &state,
+            pool: &pool,
+            scope: &run_scope,
+        };
+
+        let err = source
+            .call(&ctx, &tool, json!({ "ref": "e3" }))
+            .await
+            .expect_err("Publish must be refused");
+        assert!(
+            err.message().contains("needs approval"),
+            "got: {}",
+            err.message()
+        );
+        assert_eq!(act_hits.load(Ordering::SeqCst), 0, "must not call /act");
+
+        let row: (String, Option<String>, Option<String>, Option<String>) = sqlx::query_as(
+            r#"
+            SELECT outcome, tool_name, url, error_text
+            FROM browser_act_audit
+            WHERE agent_id = $1
+            ORDER BY created_at DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(agent.id)
+        .fetch_one(&pool)
+        .await
+        .expect("audit row");
+        assert_eq!(row.0, "refused_commit");
+        assert_eq!(row.1.as_deref(), Some("browser__click"));
+        assert_eq!(row.2.as_deref(), Some("https://example.com/compose"));
+        assert!(row.3.as_deref().is_some_and(|e| e.contains("needs approval")));
+
+        server.abort();
     }
 }
