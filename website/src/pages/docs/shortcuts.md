@@ -7,7 +7,7 @@ description: "Use Coppice from the keyboard: move around the board, open and mov
 
 # Keyboard shortcuts
 
-Press `?` anywhere to see every shortcut, or open **Help → Keyboard shortcuts** in the sidebar. Shortcuts are grouped as **Navigate**, **Tickets**, and **Review**. Change shortcuts in Settings.
+Press `?` anywhere to see every shortcut, or open **Help → Keyboard shortcuts** in the sidebar (or the desktop **Help** menu). Shortcuts are grouped as **Navigate**, **Tickets**, and **Review**. Change shortcuts in Settings. The same Help menu also opens Documentation in your browser and **About Coppice** in the app.
 
 The command palette (`Mod+K`) searches pages, tickets, and agents. Board and ticket actions stay on the keyboard. They are not rows in the command palette.
 

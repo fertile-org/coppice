@@ -1,9 +1,10 @@
-import { app, BrowserWindow, dialog, ipcMain, session, shell, WebContentsView } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, WebContentsView } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAgentBrowser } from './src/agentBrowser.mjs';
 import { desktopServerArgs, resolveAppLogsDir } from './src/logsDir.mjs';
+import { buildApplicationMenuTemplate, DOCS_URL } from './src/menu.mjs';
 import { startServer } from './src/serverProcess.mjs';
 import { startupFailureMessage } from './src/startupError.mjs';
 import { resolveLoginShellPath } from './src/shellPath.mjs';
@@ -406,6 +407,22 @@ function showError(message, lines) {
   previous.forEach(disposeWindow);
 }
 
+function navigateMainWindow(path) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('coppice:navigate', path);
+}
+
+function installApplicationMenu() {
+  const template = buildApplicationMenuTemplate({
+    isMac: process.platform === 'darwin',
+    openDocs: () => {
+      void shell.openExternal(DOCS_URL);
+    },
+    navigate: navigateMainWindow,
+  });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 function openMainWindow(url) {
   const win = createMainWindow({ origin: new URL(url).origin });
   mainWindow = win;
@@ -552,6 +569,7 @@ app.on('before-quit', (event) => {
 
 if (DEV_URL) {
   app.whenReady().then(() => {
+    installApplicationMenu();
     startDevMode();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) startDevMode();
@@ -562,6 +580,7 @@ if (DEV_URL) {
 } else {
   app.on('second-instance', focusExistingWindow);
   app.whenReady().then(() => {
+    installApplicationMenu();
     void ensureLaunch();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length > 0) return;

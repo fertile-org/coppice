@@ -36,6 +36,7 @@ import {
   UpdatesPage,
 } from './features/system/SystemPages';
 import { KeyboardProvider } from './features/keyboard/KeyboardProvider';
+import { AboutPage } from './features/help/AboutPage';
 import { KeyboardShortcutsPage } from './features/keyboard/KeyboardShortcutsPage';
 import { TicketDeepLinkPage } from './features/tickets/TicketDeepLinkPage';
 import { useOpenTicket } from './features/tickets/useOpenTicket';
@@ -120,6 +121,7 @@ function App() {
                 <Route path="/logs" element={<LegacyLogsRedirect />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="/help/shortcuts" element={<KeyboardShortcutsPage />} />
+                <Route path="/help/about" element={<AboutPage />} />
                 <Route path="/tools" element={<LegacyToolsRedirect />} />
               </Route>
               <Route path="/code" element={<CodeReviewPage />} />

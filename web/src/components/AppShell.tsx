@@ -10,6 +10,7 @@ import {
   FileText,
   FolderGit2,
   Globe,
+  Info,
   Keyboard,
   LayoutGrid,
   LogOut,
@@ -36,6 +37,7 @@ import { LOGS_COPY } from '../features/logs/copy';
 import { SYSTEM_LABEL, SYSTEM_PATHS } from '../features/system/paths';
 import { SidebarSearch } from '../features/keyboard/SidebarSearch';
 import { SkipToBoard } from '../features/keyboard/SkipToBoard';
+import { DesktopNavigateListener } from '../features/help/DesktopNavigateListener';
 import { DOCS_URL } from '../features/tools/connectorCopy';
 import { BrandLogo } from './BrandLogo';
 import { DesktopUpdateBanner } from './DesktopUpdateBanner';
@@ -94,6 +96,11 @@ const HELP_SHORTCUTS: NavItem = {
   to: '/help/shortcuts',
   label: 'Keyboard shortcuts',
   icon: Keyboard,
+};
+const HELP_ABOUT: NavItem = {
+  to: '/help/about',
+  label: 'About',
+  icon: Info,
 };
 
 function readSidebarCollapsed(): boolean {
@@ -370,6 +377,7 @@ export function AppShell() {
                   >
                     <DocsSidebarLink collapsed={false} />
                     <SidebarLink item={HELP_SHORTCUTS} collapsed={false} />
+                    <SidebarLink item={HELP_ABOUT} collapsed={false} />
                   </div>
                 ) : null}
               </div>
@@ -403,6 +411,7 @@ export function AppShell() {
       </aside>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <DesktopNavigateListener />
         <DesktopUpdateBanner />
         <header
           data-testid="app-shell-topbar"

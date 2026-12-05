@@ -9,6 +9,11 @@ contextBridge.exposeInMainWorld('coppiceDesktop', {
     ipcRenderer.on('coppice:update-info', wrapped);
     return () => ipcRenderer.removeListener('coppice:update-info', wrapped);
   },
+  onNavigate: (listener) => {
+    const wrapped = (_event, path) => listener(path);
+    ipcRenderer.on('coppice:navigate', wrapped);
+    return () => ipcRenderer.removeListener('coppice:navigate', wrapped);
+  },
   getUpdateSettings: () => ipcRenderer.invoke('coppice:update-settings-get'),
   setUpdateSettings: (settings) => ipcRenderer.invoke('coppice:update-settings-set', settings),
   checkForUpdates: () => ipcRenderer.invoke('coppice:check-for-updates'),

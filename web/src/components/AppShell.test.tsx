@@ -301,6 +301,13 @@ describe('AppShell', () => {
       'aria-current',
       'page',
     );
+    expect(screen.getByRole('link', { name: 'About' })).toHaveAttribute('href', '/help/about');
+    expect(screen.getByRole('button', { name: 'Help' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('marks About active on /help/about', () => {
+    renderShell(['/help/about']);
+    expect(screen.getByRole('link', { name: 'About' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('button', { name: 'Help' })).toHaveAttribute('aria-expanded', 'true');
   });
 

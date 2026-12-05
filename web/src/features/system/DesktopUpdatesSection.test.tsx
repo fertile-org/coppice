@@ -1,8 +1,16 @@
 import '@testing-library/jest-dom/vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CoppiceDesktopBridge, DesktopUpdateCheck, DesktopUpdateInfo } from '../../lib/desktop';
 import { DesktopUpdatesSection } from './DesktopUpdatesSection';
+
+function renderSection(
+  ui: React.ReactElement = <DesktopUpdatesSection />,
+  initialEntries: Array<string | { pathname: string; state?: unknown }> = ['/system/updates'],
+) {
+  return render(<MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>);
+}
 
 const APT_COMMAND = 'sudo apt update && sudo apt install --only-upgrade coppice-desktop';
 const LINUX_GUIDE =
@@ -61,7 +69,7 @@ describe('DesktopUpdatesSection', () => {
   });
 
   it('stays hidden outside the desktop shell', () => {
-    const { container } = render(<DesktopUpdatesSection />);
+    const { container } = renderSection();
     expect(container).toBeEmptyDOMElement();
   });
 
@@ -84,7 +92,7 @@ describe('DesktopUpdatesSection', () => {
       checkForUpdates: vi.fn(async () => ({ status: 'up-to-date' as const })),
     };
 
-    const first = render(<DesktopUpdatesSection />);
+    const first = renderSection();
     expect(await screen.findByRole('region', { name: 'Updates' })).toBeInTheDocument();
     expect(screen.getByText('Version 0.1.0-rc.7')).toBeInTheDocument();
     expect(screen.getByText('Tell me when a new version is out. Updates install through apt.')).toBeInTheDocument();
@@ -99,7 +107,7 @@ describe('DesktopUpdatesSection', () => {
     });
     first.unmount();
 
-    render(<DesktopUpdatesSection />);
+    renderSection(<DesktopUpdatesSection />);
     expect(await screen.findByRole('switch', { name: 'Automatic updates' })).toHaveAttribute(
       'aria-checked',
       'false',
@@ -127,7 +135,7 @@ describe('DesktopUpdatesSection', () => {
       ),
     };
 
-    render(<DesktopUpdatesSection />);
+    renderSection();
     expect(
       await screen.findByText('Download new versions in the background. They install when you restart Coppice.'),
     ).toBeInTheDocument();
@@ -176,7 +184,7 @@ describe('DesktopUpdatesSection', () => {
       },
     );
 
-    render(<DesktopUpdatesSection />);
+    renderSection();
     fireEvent.click(await screen.findByRole('button', { name: 'Check for updates' }));
 
     expect(await screen.findByRole('heading', { name: 'Update to Coppice 9.0.0' })).toBeInTheDocument();
@@ -198,7 +206,7 @@ describe('DesktopUpdatesSection', () => {
       },
     );
 
-    render(<DesktopUpdatesSection />);
+    renderSection();
     expect(await screen.findByRole('heading', { name: 'Update to Coppice 9.0.0' })).toBeInTheDocument();
     expect(screen.getByText(APT_COMMAND)).toBeInTheDocument();
   });
@@ -213,7 +221,7 @@ describe('DesktopUpdatesSection', () => {
       },
     );
 
-    render(<DesktopUpdatesSection />);
+    renderSection();
     fireEvent.click(await screen.findByRole('button', { name: 'Restart Coppice' }));
     expect(
       await screen.findByText('Wait for the agent run to finish, then try again.'),
@@ -232,7 +240,7 @@ describe('DesktopUpdatesSection', () => {
       },
     );
 
-    render(<DesktopUpdatesSection />);
+    renderSection();
     expect(await screen.findByText(APT_COMMAND)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Restart Coppice' })).not.toBeInTheDocument();
 
@@ -261,7 +269,7 @@ describe('DesktopUpdatesSection', () => {
         checkForUpdates: vi.fn(async () => ({ status: 'available' as const, version: '9.0.0' })),
       },
     );
-    const macView = render(<DesktopUpdatesSection />);
+    const macView = renderSection(<DesktopUpdatesSection />);
     fireEvent.click(await screen.findByRole('button', { name: 'Check for updates' }));
     expect(await screen.findByText('Coppice 9.0.0 is available.')).toBeInTheDocument();
     await act(async () => mac.push(null));
@@ -278,7 +286,7 @@ describe('DesktopUpdatesSection', () => {
         getUpdateInfo: vi.fn(async () => ({ kind: 'linux' as const, version: '9.0.0' })),
       },
     );
-    render(<DesktopUpdatesSection />);
+    renderSection();
     expect(await screen.findByRole('heading', { name: 'Update to Coppice 9.0.0' })).toBeInTheDocument();
     await act(async () => linux.push(null));
     expect(screen.queryByRole('heading', { name: 'Update to Coppice 9.0.0' })).not.toBeInTheDocument();
@@ -300,7 +308,7 @@ describe('DesktopUpdatesSection', () => {
       },
     );
 
-    render(<DesktopUpdatesSection />);
+    renderSection();
     await screen.findByRole('button', { name: 'Check for updates' });
     await act(async () => {
       push({ kind: 'linux', version: '2.0.0' });
@@ -322,9 +330,40 @@ describe('DesktopUpdatesSection', () => {
       },
     );
 
-    render(<DesktopUpdatesSection />);
+    renderSection();
     fireEvent.click(await screen.findByRole('button', { name: 'Restart to update' }));
     await waitFor(() => expect(window.coppiceDesktop?.restartToUpdate).toHaveBeenCalled());
     expect(screen.queryByText(APT_COMMAND)).not.toBeInTheDocument();
+  });
+
+  it('starts one check when router state asks for it after load', async () => {
+    const pending: Array<(value: DesktopUpdateCheck) => void> = [];
+    shell(
+      { platform: 'linux', macInPlaceUpdates: false },
+      {
+        checkForUpdates: vi.fn(
+          () =>
+            new Promise<DesktopUpdateCheck>((resolve) => {
+              pending.push(resolve);
+            }),
+        ),
+      },
+    );
+
+    renderSection(<DesktopUpdatesSection />, [
+      { pathname: '/system/updates', state: { checkForUpdates: true } },
+    ]);
+    expect(await screen.findByText('Checking…')).toBeInTheDocument();
+    expect(window.coppiceDesktop?.checkForUpdates).toHaveBeenCalledTimes(1);
+    pending[0]({ status: 'up-to-date' });
+    expect(await screen.findByText("You're up to date.")).toBeInTheDocument();
+  });
+
+  it('does not auto-check on a normal visit or reload', async () => {
+    shell({ platform: 'linux', macInPlaceUpdates: false });
+    renderSection();
+    await screen.findByRole('button', { name: 'Check for updates' });
+    expect(window.coppiceDesktop?.checkForUpdates).not.toHaveBeenCalled();
+    expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
   });
 });

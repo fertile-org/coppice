@@ -1,9 +1,11 @@
 import { Check } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { LINUX_GUIDE_TEXT, LinuxUpdateGuide, runIsActive } from '../../components/LinuxUpdateGuide';
 import { Button } from '../../components/ui/button';
 import { Switch } from '../../components/ui/switch';
 import type { DesktopAppInfo, DesktopUpdateCheck, DesktopUpdateInfo } from '../../lib/desktop';
+import type { UpdatesCheckState } from '../help/AboutPage';
 
 export function updateHelperText(info: Pick<DesktopAppInfo, 'platform' | 'macInPlaceUpdates'>): string {
   if (info.platform === 'darwin' && info.macInPlaceUpdates) {
@@ -126,6 +128,8 @@ function UpdateGuidePanel({
 export function DesktopUpdatesSection() {
   const desktop = typeof window !== 'undefined' ? window.coppiceDesktop : undefined;
   const supported = Boolean(desktop?.appInfo && desktop.getUpdateSettings && desktop.checkForUpdates);
+  const location = useLocation();
+  const navigate = useNavigate();
   const [version, setVersion] = useState<string | null>(null);
   const [platform, setPlatform] = useState<string | null>(null);
   const [helper, setHelper] = useState<string | null>(null);
@@ -135,6 +139,7 @@ export function DesktopUpdatesSection() {
   const [update, setUpdate] = useState<DesktopUpdateInfo | null>(null);
   const [runBlocked, setRunBlocked] = useState(false);
   const lastInfoRef = useRef<DesktopUpdateInfo | null>(null);
+  const autoCheckStarted = useRef(false);
 
   useEffect(() => {
     if (!supported || !desktop?.appInfo || !desktop.getUpdateSettings) return;
@@ -207,19 +212,6 @@ export function DesktopUpdatesSection() {
     };
   }, [desktop]);
 
-  if (!supported || !ready || version == null || helper == null) return null;
-
-  async function toggle() {
-    const next = !automatic;
-    setAutomatic(next);
-    try {
-      const saved = await desktop?.setUpdateSettings?.({ automaticUpdates: next });
-      if (saved) setAutomatic(saved.automaticUpdates);
-    } catch {
-      setAutomatic(!next);
-    }
-  }
-
   async function checkNow() {
     setCheck({ kind: 'checking' });
     try {
@@ -237,6 +229,30 @@ export function DesktopUpdatesSection() {
       });
     } catch {
       setCheck(() => (lastInfoRef.current?.kind === 'ready' ? { kind: 'idle' } : { kind: 'error' }));
+    }
+  }
+
+  useEffect(() => {
+    if (!ready || autoCheckStarted.current) return;
+    const state = location.state as UpdatesCheckState | null;
+    if (!state?.checkForUpdates) return;
+    autoCheckStarted.current = true;
+    navigate(location.pathname, { replace: true, state: null });
+    void checkNow();
+    // One-shot from router state after load; checkNow reads desktop/lastInfoRef.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional one-shot
+  }, [ready, location, navigate]);
+
+  if (!supported || !ready || version == null || helper == null) return null;
+
+  async function toggle() {
+    const next = !automatic;
+    setAutomatic(next);
+    try {
+      const saved = await desktop?.setUpdateSettings?.({ automaticUpdates: next });
+      if (saved) setAutomatic(saved.automaticUpdates);
+    } catch {
+      setAutomatic(!next);
     }
   }
 

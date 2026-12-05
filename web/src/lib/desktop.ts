@@ -67,6 +67,8 @@ export type CoppiceDesktopBridge = {
   appInfo?: () => Promise<DesktopAppInfo>;
   getUpdateInfo?: () => Promise<DesktopUpdateInfo | null>;
   onUpdateInfo?: (listener: (info: DesktopUpdateInfo | null) => void) => () => void;
+  /** Help menu navigate events (in-window SPA routes only). */
+  onNavigate?: (listener: (path: string) => void) => () => void;
   getUpdateSettings?: () => Promise<DesktopUpdateSettings>;
   setUpdateSettings?: (settings: DesktopUpdateSettings) => Promise<DesktopUpdateSettings>;
   checkForUpdates?: () => Promise<DesktopUpdateCheck>;
