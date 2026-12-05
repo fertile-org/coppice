@@ -259,11 +259,18 @@ pub fn qa_evidence_media_type(file: &str) -> &'static str {
     }
 }
 
-/// Lowercase, collapse spaces, and drop a trailing "(verified by …)" or
-/// "— verified by …", so an agent's echo of a criterion still matches.
+/// How close two normalized criterion strings must be for a fuzzy match.
+/// Score is shared-token coverage of the shorter side. Each result is used once.
+const FUZZY_OVERLAP: f64 = 0.7;
+
+/// Lowercase, strip markdown formatting, drop trailing parentheticals and a
+/// "(verified by …)" suffix, so an agent's echo of a criterion still matches.
 fn normalize(text: &str) -> String {
-    let lower = text.to_lowercase().replace('`', "");
-    let mut core = lower.as_str();
+    let mut core = text
+        .to_lowercase()
+        .chars()
+        .filter(|c| !matches!(c, '`' | '*' | '_'))
+        .collect::<String>();
     for marker in [
         "(verified by",
         "— verified by",
@@ -271,19 +278,126 @@ fn normalize(text: &str) -> String {
         "verified by:",
     ] {
         if let Some(at) = core.find(marker) {
-            core = &core[..at];
+            core.truncate(at);
         }
     }
-    core.split_whitespace()
+    while let Some(open) = core.rfind('(') {
+        let rest = core[open..].trim();
+        if rest.ends_with(')') {
+            core.truncate(open);
+            continue;
+        }
+        break;
+    }
+    core.chars()
+        .map(|c| if c.is_ascii_punctuation() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-        .trim_end_matches(['.', ':', ';', ','])
-        .to_string()
+}
+
+fn token_set(normalized: &str) -> std::collections::HashSet<&str> {
+    normalized
+        .split_whitespace()
+        .filter(|tok| !tok.is_empty())
+        .collect()
+}
+
+/// Shared-token coverage of the shorter side after [`normalize`].
+fn token_overlap(a: &str, b: &str) -> f64 {
+    let left = token_set(a);
+    let right = token_set(b);
+    if left.is_empty() || right.is_empty() {
+        return 0.0;
+    }
+    let inter = left.intersection(&right).count() as f64;
+    let shorter = left.len().min(right.len()) as f64;
+    inter / shorter
+}
+
+/// One-to-one pairing of plan criteria to submitted results: exact normalized
+/// text first, then high token overlap, then position when the counts agree.
+/// Each result index appears at most once.
+pub fn match_result_indices(criteria: &[String], results: &[CriterionResult]) -> Vec<Option<usize>> {
+    let mut paired = vec![None; criteria.len()];
+    let mut used = vec![false; results.len()];
+    let wants: Vec<String> = criteria.iter().map(|c| normalize(c)).collect();
+    let gots: Vec<String> = results.iter().map(|r| normalize(&r.criterion)).collect();
+
+    for (ci, want) in wants.iter().enumerate() {
+        if let Some(ri) = gots.iter().enumerate().find_map(|(ri, got)| {
+            (!used[ri] && got == want).then_some(ri)
+        }) {
+            used[ri] = true;
+            paired[ci] = Some(ri);
+        }
+    }
+
+    for (ci, want) in wants.iter().enumerate() {
+        if paired[ci].is_some() {
+            continue;
+        }
+        let mut best: Option<(usize, f64)> = None;
+        for (ri, got) in gots.iter().enumerate() {
+            if used[ri] {
+                continue;
+            }
+            let score = token_overlap(want, got);
+            if score < FUZZY_OVERLAP {
+                continue;
+            }
+            if best.is_none_or(|(_, best_score)| score > best_score) {
+                best = Some((ri, score));
+            }
+        }
+        if let Some((ri, _)) = best {
+            used[ri] = true;
+            paired[ci] = Some(ri);
+        }
+    }
+
+    if results.len() == criteria.len() {
+        for (ci, slot) in paired.iter_mut().enumerate() {
+            if slot.is_none() && !used[ci] {
+                used[ci] = true;
+                *slot = Some(ci);
+            }
+        }
+    }
+    paired
+}
+
+/// Plan criteria with no paired result, for `result_submit` warnings.
+pub fn unmatched_plan_criteria<'a>(
+    criteria: &'a [String],
+    results: &[CriterionResult],
+) -> Vec<&'a str> {
+    match_result_indices(criteria, results)
+        .into_iter()
+        .zip(criteria)
+        .filter_map(|(idx, text)| idx.is_none().then_some(text.as_str()))
+        .collect()
+}
+
+/// Submitted results that matched no plan criterion.
+pub fn unmatched_result_criteria<'a>(
+    criteria: &[String],
+    results: &'a [CriterionResult],
+) -> Vec<&'a str> {
+    let used: std::collections::HashSet<usize> = match_result_indices(criteria, results)
+        .into_iter()
+        .flatten()
+        .collect();
+    results
+        .iter()
+        .enumerate()
+        .filter_map(|(i, result)| (!used.contains(&i)).then_some(result.criterion.as_str()))
+        .collect()
 }
 
 /// The plan's criteria with the stored results when they were written for the
-/// reviewed commit. Otherwise every criterion is not checked. A result is
-/// matched by its text, or by position when the counts agree.
+/// reviewed commit. Otherwise every criterion is not checked.
 pub fn criteria_view(
     criteria: &[String],
     stored: Option<&StoredCriteriaResults>,
@@ -297,19 +411,19 @@ pub fn criteria_view(
             )
         })
     });
+    let paired = current
+        .map(|stored| match_result_indices(criteria, &stored.results))
+        .unwrap_or_default();
     criteria
         .iter()
         .enumerate()
         .map(|(index, text)| {
             let found = current.and_then(|stored| {
-                let want = normalize(text);
-                stored
-                    .results
-                    .iter()
-                    .find(|result| normalize(&result.criterion) == want)
-                    .or_else(|| {
-                        (stored.results.len() == criteria.len()).then(|| &stored.results[index])
-                    })
+                paired
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .map(|ri| &stored.results[ri])
             });
             CriterionView {
                 text: text.clone(),
@@ -374,24 +488,78 @@ mod tests {
     }
 
     #[test]
-    fn an_echo_without_backticks_still_matches_when_counts_differ() {
+    fn an_echo_without_backticks_or_a_trailing_parenthetical_still_matches() {
         let criteria = vec![
             "Returns `matchedIn` and a snippet".to_string(),
-            "Archived tickets need `includeArchived: true`".to_string(),
+            "Existing tests pass and the limit stays capped at 50 (integration test)".to_string(),
         ];
         let stored = stored(
             "abc",
             vec![
                 result("Returns matchedIn and a snippet", CriterionStatus::Met),
-                result("Extra split entry", CriterionStatus::Met),
                 result(
-                    "Archived tickets need includeArchived: true",
+                    "Existing tests pass and the limit stays capped at 50",
                     CriterionStatus::Met,
                 ),
             ],
         );
         let view = criteria_view(&criteria, Some(&stored), Some("abc"));
         assert!(view.iter().all(|item| item.status == CriterionStatus::Met));
+    }
+
+    #[test]
+    fn six_plan_criteria_take_near_identical_results_when_seven_are_submitted() {
+        // mawwtut4 plan criteria (screenshot) vs paraphrased QC echoes, plus an extra.
+        let criteria = vec![
+            "A query matching only a plan, a review comment or a run summary returns the ticket with the right matchedIn and a snippet (new integration tests).".into(),
+            "Existing ticket_search tests pass unchanged, % still matches nothing and the limit stays capped at 50 (cargo test -p coppice-server --test it integration_mcp::).".into(),
+            "Archived tickets appear only with includeArchived: true (integration test).".into(),
+            "The tool description matches the scope each token actually searches (unit test).".into(),
+            "With 10k seeded comments, the query uses the GIN index and stays under 500 ms (integration test, with the timing noted in the PR).".into(),
+            "make test, clippy and make web-test pass.".into(),
+        ];
+        let stored = stored(
+            "d7e922f",
+            vec![
+                result(
+                    "A query matching only a plan, review comment, or run summary returns the ticket with the right matchedIn and a snippet",
+                    CriterionStatus::Met,
+                ),
+                result(
+                    "A progress_update matches as comment; system_event does not match",
+                    CriterionStatus::Met,
+                ),
+                result(
+                    "Existing ticket_search tests pass unchanged, % still matches nothing and the limit stays capped at 50",
+                    CriterionStatus::Met,
+                ),
+                result(
+                    "Archived tickets appear only with includeArchived true",
+                    CriterionStatus::Met,
+                ),
+                result(
+                    "The tool description matches the scope each token actually searches",
+                    CriterionStatus::Met,
+                ),
+                result(
+                    "With 10k seeded comments the query uses the GIN index and stays under 500 ms",
+                    CriterionStatus::Met,
+                ),
+                result(
+                    "make test, clippy, and make web-test pass",
+                    CriterionStatus::Met,
+                ),
+            ],
+        );
+        let view = criteria_view(&criteria, Some(&stored), Some("d7e922f"));
+        assert!(
+            view.iter().all(|item| item.status == CriterionStatus::Met),
+            "expected every criterion to take a near-identical result: {:?}",
+            view.iter().map(|v| v.status).collect::<Vec<_>>()
+        );
+        let extras = unmatched_result_criteria(&criteria, &stored.results);
+        assert_eq!(extras.len(), 1, "{extras:?}");
+        assert!(extras[0].contains("progress_update"), "{extras:?}");
     }
 
     #[test]

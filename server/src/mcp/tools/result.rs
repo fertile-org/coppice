@@ -89,8 +89,69 @@ pub async fn call_result_submit(ctx: &ToolCtx<'_>, args: Value) -> Result<Value,
     {
         warnings.extend(plan_warnings(&result));
     }
+    warnings.extend(criteria_match_warnings(ctx, &result).await?);
 
     Ok(json!({ "accepted": true, "warnings": warnings }))
+}
+
+/// Warn when a done result's criteriaResults do not cover the plan's criteria
+/// (or include extras that match none). Same pairing as Human Review.
+async fn criteria_match_warnings(
+    ctx: &ToolCtx<'_>,
+    result: &AgentRunResult,
+) -> Result<Vec<String>, ToolError> {
+    let AgentRunResult::Done {
+        criteria_results, ..
+    } = result
+    else {
+        return Ok(Vec::new());
+    };
+    if criteria_results.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(ticket_id) = ctx.scope.ticket_id else {
+        return Ok(Vec::new());
+    };
+    let plan = crate::services::planning_service::PlanningService::new(ctx.pool)
+        .approved_plan(ticket_id)
+        .await
+        .map_err(|e| ToolError::Internal(anyhow::anyhow!(e.to_string())))?;
+    let Some(plan) = plan else {
+        return Ok(Vec::new());
+    };
+    let ticket = crate::services::ticket_service::TicketService::new(ctx.pool)
+        .get(ticket_id)
+        .await
+        .map_err(|e| ToolError::Internal(anyhow::anyhow!(e.to_string())))?;
+    let criteria = crate::copy::plan::current_plan_criteria(
+        &ticket.ticket.description,
+        &plan.markdown,
+    );
+    if criteria.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut warnings = Vec::new();
+    let missing = crate::services::criteria_results::unmatched_plan_criteria(
+        &criteria,
+        criteria_results,
+    );
+    if !missing.is_empty() {
+        warnings.push(format!(
+            "criteriaResults did not match these plan criteria: {}",
+            missing.join("; ")
+        ));
+    }
+    let extras = crate::services::criteria_results::unmatched_result_criteria(
+        &criteria,
+        criteria_results,
+    );
+    if !extras.is_empty() {
+        warnings.push(format!(
+            "criteriaResults entries matched no plan criterion: {}",
+            extras.join("; ")
+        ));
+    }
+    Ok(warnings)
 }
 
 /// Length advice on a written plan; questions stand in for a plan, so they get none.

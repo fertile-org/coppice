@@ -20,7 +20,7 @@ Put test commands in `testsRun` only — not inside `summary`.
 
 ## Criteria results (required)
 
-Emit one `criteriaResults` entry per acceptance criterion in the approved plan. Each entry needs `criterion` (the plan text), `status` (`met` / `not_met` / `not_checked`), and a short `evidence` line (test name, command output, or why it was not checked).
+Emit one `criteriaResults` entry per acceptance criterion in the approved plan, **in plan order**. Copy each criterion's text exactly into `criterion` (same wording as the plan checkbox). Each entry needs `status` (`met` / `not_met` / `not_checked`) and a short `evidence` line (test name, command output, or why it was not checked). If `result_submit` warns that criteria did not match, fix the texts and resubmit.
 
 For **visible UI** criteria, take screenshots when a browser is available:
 - Prefer Playwright via the repo `e2e/` helpers when that stack is already set up.
