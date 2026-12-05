@@ -113,6 +113,10 @@ pub const WORK_DESIGN_INSTRUCTION: &str = "If `ticket_get` returns `selectedDesi
 /// Detail belongs to the Tech Lead and the implementer, not the plan.
 pub const PLAN_LENGTH_INSTRUCTION: &str = "Keep the whole plan to about one screen for a human to review. Approach: at most 3 sentences. Steps: at most 8, each one line. Acceptance criteria: at most 6, each one line. Risks and Out of scope: one line each. Name a file, function, or test only where it decides the work; when you name a file, use its full repo-relative path. Leave implementation detail to the implementer.";
 
+/// When and how a planning run may research, and how citations appear in the plan.
+/// Planning runs only — verification must not include this.
+pub const PLAN_RESEARCH_INSTRUCTION: &str = "Research only when the ticket touches an external API or service, adds a dependency, or is in an unfamiliar domain, or when there is a real \"which approach\" question. Routine tickets: no research. Order: `ticket_search` (history) → `knowledge_search` → web. At most 8 web fetches per planning run. Cite only sources you actually fetched in this run — never from memory. When a finding changes a decision, put a small `[n]` after that sentence (not inside fenced or inline code). Do not add a Research or Findings section. End the plan with one trailing block whose first line is `Sources · N web · M past tickets · checked <date>` (use `past ticket` when M is 1), then numbered lines `n. <url or ticket id> — <one-line finding>`.";
+
 /// Above these, `result_submit` warns a planning run. The plan still saves.
 pub const PLAN_MAX_STEPS: usize = 8;
 pub const PLAN_MAX_CRITERIA: usize = 8;
@@ -506,22 +510,149 @@ pub fn plan_instructions(revision: Option<&PlanRevision<'_>>) -> String {
     out
 }
 
+pub fn citation_missing_source(n: u32) -> String {
+    format!(
+        "Citation [{n}] has no matching Sources entry. The plan still saved; add the source or remove the marker."
+    )
+}
+
+/// Trailing `Sources · …` block, if present. Accepts `past ticket` or `past tickets`.
+pub fn split_sources_block(markdown: &str) -> (&str, Option<&str>) {
+    let bytes = markdown.as_bytes();
+    for (idx, _) in markdown.match_indices("Sources ·") {
+        if idx > 0 {
+            let before = bytes[idx - 1];
+            if before != b'\n' {
+                continue;
+            }
+        }
+        let header = markdown[idx..].lines().next().unwrap_or("");
+        if !is_sources_header(header) {
+            continue;
+        }
+        let body = markdown[..idx].trim_end();
+        let sources = markdown[idx..].trim_end();
+        return (body, Some(sources));
+    }
+    (markdown, None)
+}
+
+fn is_sources_header(line: &str) -> bool {
+    let line = line.trim();
+    let Some(rest) = line.strip_prefix("Sources ·") else {
+        return false;
+    };
+    let rest = rest.trim();
+    // N web · M past ticket(s) · checked <date>
+    let parts: Vec<&str> = rest.split(" · ").map(str::trim).collect();
+    if parts.len() != 3 {
+        return false;
+    }
+    let web_ok = parts[0]
+        .strip_suffix(" web")
+        .is_some_and(|n| n.parse::<u32>().is_ok());
+    let tickets_ok = parts[1] == "1 past ticket"
+        || parts[1]
+            .strip_suffix(" past tickets")
+            .is_some_and(|n| n.parse::<u32>().is_ok());
+    let checked_ok = parts[2].starts_with("checked ");
+    web_ok && tickets_ok && checked_ok
+}
+
+/// Source numbers declared in a Sources block (`n. <ref> — <finding>`).
+pub fn source_numbers(sources_block: &str) -> std::collections::BTreeSet<u32> {
+    let mut out = std::collections::BTreeSet::new();
+    for line in sources_block.lines().skip(1) {
+        let line = line.trim();
+        let line = line
+            .strip_prefix("- ")
+            .or_else(|| line.strip_prefix("* "))
+            .unwrap_or(line);
+        let Some((num, _)) = line.split_once('.') else {
+            continue;
+        };
+        if let Ok(n) = num.trim().parse::<u32>() {
+            out.insert(n);
+        }
+    }
+    out
+}
+
+/// `[n]` markers outside fenced and inline code.
+pub fn citation_markers(markdown: &str) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut in_fence = false;
+    for line in markdown.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        out.extend(citation_markers_in_line(line));
+    }
+    out
+}
+
+fn citation_markers_in_line(line: &str) -> Vec<u32> {
+    let mut out = Vec::new();
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'`' {
+                i += 1;
+            }
+            if i < bytes.len() {
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'[' {
+            let rest = &line[i + 1..];
+            if let Some(end) = rest.find(']') {
+                let inner = &rest[..end];
+                if let Ok(n) = inner.parse::<u32>() {
+                    out.push(n);
+                    i += end + 2;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 /// Advisory length checks on a submitted plan. Diagrams (fenced code blocks)
-/// and a revision's `### Changes requested` preamble don't count.
+/// and a revision's `### Changes requested` preamble don't count. The trailing
+/// Sources block is excluded from the word count. Unmatched `[n]` markers warn
+/// without failing the save.
 pub fn plan_length_warnings(summary: &str) -> Vec<String> {
     let plan = approved_plan_section_body(summary);
+    let (body, sources) = split_sources_block(&plan);
     let mut warnings = Vec::new();
-    let steps = checklist_steps(&plan).len();
+    let steps = checklist_steps(body).len();
     if steps > PLAN_MAX_STEPS {
         warnings.push(plan_too_many_steps(steps));
     }
-    let criteria = plan_criteria(&plan).len();
+    let criteria = plan_criteria(body).len();
     if criteria > PLAN_MAX_CRITERIA {
         warnings.push(plan_too_many_criteria(criteria));
     }
-    let words = prose_word_count(&plan);
+    let words = prose_word_count(body);
     if words > PLAN_MAX_WORDS {
         warnings.push(plan_too_long(words));
+    }
+    let declared = sources.map(source_numbers).unwrap_or_default();
+    let mut seen_missing = std::collections::BTreeSet::new();
+    for n in citation_markers(body) {
+        if !declared.contains(&n) && seen_missing.insert(n) {
+            warnings.push(citation_missing_source(n));
+        }
     }
     warnings
 }
@@ -745,7 +876,7 @@ mod tests {
             vec![
                 plan_too_many_steps(9),
                 plan_too_many_criteria(9),
-                plan_too_long(prose_word_count(&plan)),
+                plan_too_long(prose_word_count(&approved_plan_section_body(&plan))),
             ]
         );
     }
@@ -767,5 +898,64 @@ mod tests {
         );
         let revised = format!("{preamble}{}", plan_with(3, 3, "Add a check."));
         assert!(plan_length_warnings(&revised).is_empty());
+    }
+
+    #[test]
+    fn research_guidance_covers_triggers_order_budget_and_fetched_only() {
+        assert!(PLAN_RESEARCH_INSTRUCTION.contains("external API"));
+        assert!(PLAN_RESEARCH_INSTRUCTION.contains("ticket_search"));
+        assert!(PLAN_RESEARCH_INSTRUCTION.contains("knowledge_search"));
+        assert!(PLAN_RESEARCH_INSTRUCTION.contains("At most 8 web fetches"));
+        assert!(PLAN_RESEARCH_INSTRUCTION.contains("never from memory"));
+        assert!(PLAN_RESEARCH_INSTRUCTION.contains("Sources ·"));
+        assert!(PLAN_RESEARCH_INSTRUCTION.contains("past ticket"));
+        let verify = verify_instructions(&[], &[], &[]);
+        assert!(
+            !verify.contains(PLAN_RESEARCH_INSTRUCTION),
+            "verification must not include research guidance"
+        );
+    }
+
+    #[test]
+    fn unmatched_citation_warns_but_code_citations_do_not() {
+        let mut plan = plan_with(2, 2, "Use the Stripe default.[1]");
+        plan.push_str("\nSources · 0 web · 0 past tickets · checked Dec 5, 2026\n");
+        assert_eq!(
+            plan_length_warnings(&plan),
+            vec![citation_missing_source(1)]
+        );
+
+        let mut with_code = plan_with(2, 2, "Leave `[1]` alone and `code [2]` too.");
+        with_code.push_str("\n```\n[3] in a fence\n```\n");
+        with_code.push_str("\nSources · 0 web · 0 past tickets · checked Dec 5, 2026\n");
+        assert!(
+            plan_length_warnings(&with_code).is_empty(),
+            "{:?}",
+            plan_length_warnings(&with_code)
+        );
+    }
+
+    #[test]
+    fn sources_block_is_excluded_from_word_count_for_singular_and_plural() {
+        let fluff = "word ".repeat(PLAN_MAX_WORDS);
+        let mut plan = plan_with(3, 3, "Short approach.");
+        plan.push_str(&format!(
+            "\nSources · 1 web · 1 past ticket · checked Dec 5, 2026\n1. https://example.test — {fluff}\n"
+        ));
+        assert!(
+            plan_length_warnings(&plan).is_empty(),
+            "{:?}",
+            plan_length_warnings(&plan)
+        );
+
+        let mut plural = plan_with(3, 3, "Short approach.");
+        plural.push_str(&format!(
+            "\nSources · 2 web · 2 past tickets · checked Dec 5, 2026\n1. https://a.test — {fluff}\n2. https://b.test — more {fluff}\n"
+        ));
+        assert!(
+            plan_length_warnings(&plural).is_empty(),
+            "{:?}",
+            plan_length_warnings(&plural)
+        );
     }
 }

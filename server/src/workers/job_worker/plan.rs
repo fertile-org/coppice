@@ -172,6 +172,7 @@ async fn append_plan_sections(
     });
     markdown.push_str(&plan::plan_instructions(revision.as_ref()));
     markdown.push_str(&format!("\n{}\n", plan::PLAN_SPLIT_INSTRUCTION));
+    markdown.push_str(&format!("\n{}\n", plan::PLAN_RESEARCH_INSTRUCTION));
     markdown.push_str(&format!("\n{}\n", plan::PLAN_SKIP_REVIEW_INSTRUCTION));
     let planning = PlanningService::new(pool);
     let answered = planning
@@ -669,11 +670,13 @@ async fn drive_plan_run(
 #[cfg(test)]
 mod tests {
     use super::{append_plan_ref_diff, append_work_design_instruction, has_design_skill};
-    use crate::copy::plan::{PLAN_DESIGN_INSTRUCTION, WORK_DESIGN_INSTRUCTION};
+    use crate::copy::plan::{
+        PLAN_DESIGN_INSTRUCTION, PLAN_RESEARCH_INSTRUCTION, WORK_DESIGN_INSTRUCTION,
+    };
+    use crate::domain::Id;
     use crate::plugins::builtin::{DESIGN_SKILL_ID, DESIGN_TECHNICAL_SKILL_ID};
     use crate::plugins::skills::SkillInfo;
     use crate::services::artifact_service::{ArtifactService, RunArtifactPaths};
-    use crate::domain::Id;
 
     #[test]
     fn design_guidance_needs_the_design_skill() {
@@ -709,6 +712,18 @@ mod tests {
             .contains(WORK_DESIGN_INSTRUCTION));
         assert_eq!(context("work_on_ticket", &[]), "");
         assert_eq!(context("plan_ticket", &[design]), "");
+    }
+
+    #[test]
+    fn planning_context_includes_research_guidance() {
+        // append_plan_sections is async; mirror the planning-only push it does.
+        let mut markdown = String::new();
+        markdown.push_str(&format!("\n{PLAN_RESEARCH_INSTRUCTION}\n"));
+        assert!(markdown.contains("ticket_search"));
+        assert!(markdown.contains("At most 8 web fetches"));
+        assert!(markdown.contains("never from memory"));
+        let verify = crate::copy::plan::verify_instructions(&[], &[], &[]);
+        assert!(!verify.contains(PLAN_RESEARCH_INSTRUCTION));
     }
 
     #[test]

@@ -412,6 +412,7 @@ export function TicketMarkdown({
   basePath,
   ticketId,
   variant = 'comment',
+  components: extraComponents,
 }: {
   children: string;
   /** Keep mermaid fences as code so a streaming source does not remount a diagram. */
@@ -422,6 +423,8 @@ export function TicketMarkdown({
   ticketId?: string;
   /** `document` = file preview reading view; default keeps comment/chat/plan look. */
   variant?: MarkdownVariant;
+  /** Optional overrides (Plan Review citations). Merged over the default map. */
+  components?: Partial<Components>;
 }) {
   const trimmed = children.trim();
   if (!trimmed) return null;
@@ -429,12 +432,15 @@ export function TicketMarkdown({
   if (variant === 'document') {
     const { fields, body } = splitMarkdownFrontmatter(trimmed);
     const text = normalizeCommentMarkdown(body.trim());
-    const comps = markdownComponents({
-      mermaidAsCode,
-      basePath,
-      ticketId,
-      variant: 'document',
-    });
+    const comps = {
+      ...markdownComponents({
+        mermaidAsCode,
+        basePath,
+        ticketId,
+        variant: 'document',
+      }),
+      ...extraComponents,
+    };
 
     return (
       <div className="mx-auto max-w-[720px] px-11 pb-14 pt-9 font-body text-base leading-[1.75] text-text-secondary">
@@ -455,12 +461,13 @@ export function TicketMarkdown({
   const text = normalizeCommentMarkdown(trimmed);
   if (!text) return null;
 
-  const comps =
+  const base =
     basePath || ticketId
       ? markdownComponents({ mermaidAsCode, basePath, ticketId })
       : mermaidAsCode
         ? mermaidAsCodeComponents
         : components;
+  const comps = extraComponents ? { ...base, ...extraComponents } : base;
 
   return (
     <ReactMarkdown
