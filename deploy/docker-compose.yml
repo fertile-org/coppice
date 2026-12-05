@@ -40,6 +40,7 @@ services:
       DATABASE_URL: postgres://coppice:coppice@postgres:5432/coppice
       COPPICE_CONFIG: /etc/coppice/config.toml
       COPPICE_STORAGE__ARTIFACTS_DIR: /data/artifacts
+      COPPICE_STORAGE__WIKI_DIR: /data/wiki
       # The server rewrites coppice/skills here on every start; must be writable
       # by the non-root server user.
       COPPICE_MCP__BUILTIN_PLUGINS_DIR: /data/builtin-plugins
@@ -65,6 +66,7 @@ services:
       PATH: /home/coppice/.local/bin:/home/coppice/.opencode/bin:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     volumes:
       - artifact_data:/data/artifacts
+      - wiki_data:/data/wiki
       - worktree_data:/data/worktrees
       - plugin_data:/data/plugins
       - connector_data:/home/coppice
@@ -88,6 +90,7 @@ services:
 volumes:
   coppice_pgdata:
   artifact_data:
+  wiki_data:
   worktree_data:
   plugin_data:
   connector_data:

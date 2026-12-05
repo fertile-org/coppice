@@ -91,6 +91,17 @@ pub fn build_tool_first_context(
         );
         if matches!(
             input.context_profile,
+            ContextProfile::Full
+                | ContextProfile::HumanAgent
+                | ContextProfile::HumanChat
+                | ContextProfile::Conversation
+        ) {
+            out.push_str(
+                "Call `wiki_required` for docs you must follow. Call `wiki_list` for optional docs, then `wiki_get` for one page.\n",
+            );
+        }
+        if matches!(
+            input.context_profile,
             ContextProfile::Full | ContextProfile::HumanAgent
         ) {
             out.push_str(

@@ -60,6 +60,7 @@ mod integration_users;
 mod integration_workflow;
 mod integration_workspace;
 mod integration_workspace_settings;
+mod integration_wiki;
 mod integration_worktree_admin;
 mod migration_id_varchar;
 mod migration_skills_and_plugin_access;

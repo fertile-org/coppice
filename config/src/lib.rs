@@ -60,6 +60,7 @@ type PathField = fn(&mut AppConfig) -> &mut String;
 /// something else.
 const PATH_SETTINGS: &[(&str, PathField)] = &[
     ("storage.artifacts_dir", |c| &mut c.storage.artifacts_dir),
+    ("storage.wiki_dir", |c| &mut c.storage.wiki_dir),
     ("agent.worktrees_path", |c| &mut c.agent.worktrees_path),
     ("web.static_dir", |c| &mut c.web.static_dir),
     ("mcp.builtin_plugins_dir", |c| {
@@ -796,6 +797,9 @@ pub struct AuthConfig {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct StorageConfig {
     pub artifacts_dir: String,
+    /// Global wiki markdown pages (machine-local, like `artifacts_dir`).
+    #[serde(default = "default_wiki_dir")]
+    pub wiki_dir: String,
     pub max_upload_bytes: u64,
     /// Days a finished run's folder (console, terminal log, snapshot) is kept.
     /// A run's folder also goes when its ticket is archived. Below 1 runs as 1.
@@ -805,6 +809,10 @@ pub struct StorageConfig {
     /// terminal log. Older segments are dropped first.
     #[serde(default = "default_run_console_max_bytes")]
     pub run_console_max_bytes: u64,
+}
+
+fn default_wiki_dir() -> String {
+    "./data/wiki".into()
 }
 
 fn default_run_artifacts_retention_days() -> u32 {
@@ -1725,6 +1733,7 @@ impl AppConfig {
             },
             storage: StorageConfig {
                 artifacts_dir: "./data/artifacts".into(),
+                wiki_dir: default_wiki_dir(),
                 max_upload_bytes: 10 * 1024 * 1024,
                 run_artifacts_retention_days: default_run_artifacts_retention_days(),
                 run_console_max_bytes: default_run_console_max_bytes(),

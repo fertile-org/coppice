@@ -6,6 +6,7 @@ pub mod open_repo;
 pub mod result;
 pub mod skills;
 pub mod tickets;
+pub mod wiki;
 
 use crate::mcp::catalog::CoreTool;
 use crate::mcp::token::RunToolScope;
@@ -58,6 +59,9 @@ pub async fn dispatch(tool: CoreTool, ctx: &ToolCtx<'_>, args: Value) -> Result<
         CoreTool::KnowledgeGet => knowledge::call_knowledge_get(ctx, args).await,
         CoreTool::KnowledgeFlag => knowledge::call_knowledge_flag(ctx, args).await,
         CoreTool::KnowledgePropose => knowledge::call_knowledge_propose(ctx, args).await,
+        CoreTool::WikiRequired => wiki::call_wiki_required(ctx, args).await,
+        CoreTool::WikiList => wiki::call_wiki_list(ctx, args).await,
+        CoreTool::WikiGet => wiki::call_wiki_get(ctx, args).await,
         CoreTool::CommentPost => comments::call_comment_post(ctx, args).await,
         CoreTool::ResultSubmit => result::call_result_submit(ctx, args).await,
         CoreTool::OpenRepo => open_repo::call_open_repo(ctx, args).await,

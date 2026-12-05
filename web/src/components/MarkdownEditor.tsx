@@ -53,6 +53,10 @@ export interface MarkdownEditorProps {
   onSubmit?: () => void;
   /** Text of the current block up to the cursor; fires on edits and selection moves. */
   onTextBeforeCursorChange?: (text: string) => void;
+  /** When set, renders an Obsidian-style inline title above the body. Ticket/comment editors omit this. */
+  title?: string;
+  onTitleChange?: (title: string) => void;
+  titlePlaceholder?: string;
   'aria-label'?: string;
   id?: string;
   className?: string;
@@ -180,6 +184,9 @@ export function MarkdownEditor({
   minHeight = 120,
   onSubmit,
   onTextBeforeCursorChange,
+  title,
+  onTitleChange,
+  titlePlaceholder = 'Page title',
   'aria-label': ariaLabel,
   id,
   className,
@@ -188,6 +195,8 @@ export function MarkdownEditor({
   const [mode, setMode] = useState<Mode>('rich');
   const [linkDraft, setLinkDraft] = useState<string | null>(null);
   const sourceRef = useRef<HTMLTextAreaElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const showInlineTitle = title !== undefined;
   const linkInputRef = useRef<HTMLInputElement>(null);
   // Last markdown we emitted (or loaded); external `value` changes that differ get pushed into the editor.
   const lastValueRef = useRef(value);
@@ -512,36 +521,58 @@ export function MarkdownEditor({
         </div>
       )}
 
-      <EditorContent
-        editor={editor}
-        hidden={mode === 'source'}
-        className="markdown-editor-body overflow-y-auto"
-        style={{ minHeight: minHeightCss }}
-      />
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {showInlineTitle && (
+          <input
+            ref={titleRef}
+            type="text"
+            aria-label="Page title"
+            placeholder={titlePlaceholder}
+            value={title}
+            disabled={disabled}
+            onChange={(e) => onTitleChange?.(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                if (mode === 'source') sourceRef.current?.focus();
+                else editor?.commands.focus('start');
+              }
+            }}
+            className="w-full border-b border-border bg-transparent px-3 pb-2 pt-3 font-display text-xl font-semibold text-bark-900 outline-none placeholder:text-text-muted disabled:opacity-60"
+          />
+        )}
 
-      {mode === 'source' && (
-        <textarea
-          ref={sourceRef}
-          id={id}
-          aria-label={ariaLabel}
-          value={value}
-          placeholder={placeholder}
-          disabled={disabled}
-          onChange={(e) => {
-            emitSource(e.target.value);
-            syncSourceCursor(e.target);
-          }}
-          onSelect={(e) => syncSourceCursor(e.currentTarget)}
-          onKeyDown={(e) => {
-            if (onSubmit && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              onSubmit();
-            }
-          }}
+        <EditorContent
+          editor={editor}
+          hidden={mode === 'source'}
+          className="markdown-editor-body overflow-y-auto"
           style={{ minHeight: minHeightCss }}
-          className="w-full resize-y bg-transparent px-3 py-2 font-mono text-sm leading-relaxed text-text-primary outline-none placeholder:text-text-muted"
         />
-      )}
+
+        {mode === 'source' && (
+          <textarea
+            ref={sourceRef}
+            id={id}
+            aria-label={ariaLabel}
+            value={value}
+            placeholder={placeholder}
+            disabled={disabled}
+            onChange={(e) => {
+              emitSource(e.target.value);
+              syncSourceCursor(e.target);
+            }}
+            onSelect={(e) => syncSourceCursor(e.currentTarget)}
+            onKeyDown={(e) => {
+              if (onSubmit && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                onSubmit();
+              }
+            }}
+            style={{ minHeight: minHeightCss }}
+            className="w-full resize-y bg-transparent px-3 py-2 font-mono text-sm leading-relaxed text-text-primary outline-none placeholder:text-text-muted"
+          />
+        )}
+      </div>
     </div>
   );
 }

@@ -237,6 +237,12 @@ const FIXED_BEFORE_CONNECTORS: &[Fixed] = &[
         "Most bytes one run keeps for its console, and the same again for its terminal log. The oldest part goes first.",
         POSITIVE,
     )),
+    needs_restart(fixed(
+        "storage.wiki_dir",
+        "Storage",
+        "Folder for global wiki pages that apply to every repository. Machine-local; not imported with settings.",
+        SettingKind::String,
+    )),
     fixed(
         "agent.worktrees_path",
         "Agent",

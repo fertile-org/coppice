@@ -13,6 +13,7 @@ mod init_wizard;
 mod jobs;
 mod knowledge;
 mod knowledge_compaction;
+mod wiki;
 mod logs;
 mod marketplace;
 mod mentions;
@@ -60,6 +61,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(jobs::routes())
         .merge(knowledge::routes())
         .merge(knowledge_compaction::routes())
+        .merge(wiki::routes())
         .merge(settings::routes())
         .merge(logs::routes())
         .merge(users::routes())

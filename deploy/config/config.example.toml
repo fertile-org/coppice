@@ -21,6 +21,8 @@ bootstrap_admin_password = "changeme"
 # folder (/etc/coppice in the container), not at /data.
 [storage]
 artifacts_dir = "/data/artifacts"
+# Global wiki pages (every repo). Repo pages live in <repo>/.coppice/wiki/.
+wiki_dir = "/data/wiki"
 max_upload_bytes = 10485760
 
 [agent]

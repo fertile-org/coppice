@@ -15,13 +15,16 @@ pub enum CoreTool {
     KnowledgeGet,
     KnowledgeFlag,
     KnowledgePropose,
+    WikiRequired,
+    WikiList,
+    WikiGet,
     CommentPost,
     ResultSubmit,
     OpenRepo,
 }
 
 impl CoreTool {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 16] = [
         Self::BoardList,
         Self::BoardAgents,
         Self::TicketGet,
@@ -32,6 +35,9 @@ impl CoreTool {
         Self::KnowledgeGet,
         Self::KnowledgeFlag,
         Self::KnowledgePropose,
+        Self::WikiRequired,
+        Self::WikiList,
+        Self::WikiGet,
         Self::CommentPost,
         Self::ResultSubmit,
         Self::OpenRepo,
@@ -49,6 +55,9 @@ impl CoreTool {
             Self::KnowledgeGet => "knowledge_get",
             Self::KnowledgeFlag => "knowledge_flag",
             Self::KnowledgePropose => "knowledge_propose",
+            Self::WikiRequired => "wiki_required",
+            Self::WikiList => "wiki_list",
+            Self::WikiGet => "wiki_get",
             Self::CommentPost => "comment_post",
             Self::ResultSubmit => "result_submit",
             Self::OpenRepo => "open_repo",
@@ -177,6 +186,29 @@ impl CoreTool {
                     &["type", "title", "content"],
                 ),
                 false,
+            ),
+            Self::WikiRequired => (
+                "Read the wiki pages marked Must follow for this run (global plus the ticket's repo; repo pages win at the same path). Returns full titles and bodies.",
+                object(json!({}), &[]),
+                true,
+            ),
+            Self::WikiList => (
+                "List optional wiki pages for this run (path, title, description). Global plus the ticket's repo; repo pages win at the same path. Fetch one with wiki_get.",
+                object(json!({}), &[]),
+                true,
+            ),
+            Self::WikiGet => (
+                "Read one wiki page by path from the merged global + ticket-repo view (repo wins at the same path).",
+                object(
+                    json!({
+                        "path": {
+                            "type": "string",
+                            "description": "Wiki-relative path ending in .md (e.g. rules/style.md).",
+                        },
+                    }),
+                    &["path"],
+                ),
+                true,
             ),
             Self::CommentPost => (
                 "Post a markdown note on the current ticket as this agent. Limited per run.",
@@ -444,6 +476,9 @@ pub fn core_tools_for(profile: ContextProfile) -> Vec<CoreTool> {
             KnowledgeGet,
             KnowledgeFlag,
             KnowledgePropose,
+            WikiRequired,
+            WikiList,
+            WikiGet,
             CommentPost,
             ResultSubmit,
         ],
@@ -455,6 +490,9 @@ pub fn core_tools_for(profile: ContextProfile) -> Vec<CoreTool> {
             TicketSearch,
             KnowledgeSearch,
             KnowledgeGet,
+            WikiRequired,
+            WikiList,
+            WikiGet,
             ResultSubmit,
         ],
         ContextProfile::Conversation => vec![
@@ -465,6 +503,9 @@ pub fn core_tools_for(profile: ContextProfile) -> Vec<CoreTool> {
             TicketSearch,
             KnowledgeSearch,
             KnowledgeGet,
+            WikiRequired,
+            WikiList,
+            WikiGet,
             OpenRepo,
             ResultSubmit,
         ],
@@ -503,6 +544,9 @@ mod tests {
             "knowledge_get",
             "knowledge_flag",
             "knowledge_propose",
+            "wiki_required",
+            "wiki_list",
+            "wiki_get",
             "comment_post",
             "result_submit",
         ];

@@ -195,6 +195,8 @@ fn generated_config(layout: &DataLayout) -> io::Result<String> {
          # Logs and other files from agent runs and chats.\n\
          [storage]\n\
          artifacts_dir = {artifacts}\n\
+         # Global wiki pages (every repo). Repo pages live in <repo>/.coppice/wiki/.\n\
+         wiki_dir = {wiki}\n\
          # Days a finished run's console and terminal log are kept. Archiving a ticket removes them.\n\
          run_artifacts_retention_days = 30\n\
          \n\
@@ -224,6 +226,7 @@ fn generated_config(layout: &DataLayout) -> io::Result<String> {
          # \"palette.open\" = \"Mod+K\"\n",
         worktrees = path(&layout.worktrees),
         artifacts = path(&layout.artifacts),
+        wiki = path(&layout.wiki),
         plugins = path(&layout.plugins),
         marketplaces = path(&layout.marketplaces),
         builtin_plugins = path(&layout.builtin_plugins),
@@ -334,6 +337,7 @@ mod tests {
             Path::new(&cfg.storage.artifacts_dir),
             layout.artifacts.as_path()
         );
+        assert_eq!(Path::new(&cfg.storage.wiki_dir), layout.wiki.as_path());
         assert_eq!(
             Path::new(&cfg.agent.worktrees_path),
             layout.worktrees.as_path()

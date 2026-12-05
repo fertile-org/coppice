@@ -20,7 +20,9 @@ import {
 } from './KnowledgeDialogs';
 import { TYPE_LABELS, TYPE_OPTIONS, scopeLabel } from './knowledgeFormat';
 import { useKnowledge } from './useKnowledge';
+import { WikiPanel } from './WikiPanel';
 
+type SurfaceTab = 'wiki' | 'insights';
 type KnowledgeTab = KnowledgeStatus | 'flagged';
 
 const STATUS_TABS: Array<{ value: KnowledgeTab; label: string }> = [
@@ -79,7 +81,7 @@ function EmptyState({
   );
 }
 
-export function KnowledgePage() {
+function InsightsPanel() {
   const { user } = useSession();
   const canGovern = user?.role === 'admin';
   const { data: boards } = useBoards();
@@ -161,8 +163,7 @@ export function KnowledgePage() {
     <div>
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 max-w-2xl">
-          <h1 className="font-display text-2xl font-semibold text-bark-900">Knowledge</h1>
-          <p className="mt-2 font-body text-text-secondary">
+          <p className="font-body text-text-secondary">
             Review durable facts before agents can use them. Every revision keeps its
             source, policy decision, and run history.
           </p>
@@ -182,7 +183,7 @@ export function KnowledgePage() {
       <div
         role="tablist"
         aria-label="Knowledge status"
-        className="mt-6 flex gap-1 overflow-x-auto border-b border-border"
+        className="mt-4 flex gap-1 overflow-x-auto border-b border-border"
       >
         {STATUS_TABS.map((tab) => (
           <button
@@ -347,6 +348,64 @@ export function KnowledgePage() {
         item={rejectItem}
         onOpenChange={setRejectOpen}
       />
+    </div>
+  );
+}
+
+export function KnowledgePage() {
+  const idPrefix = useId();
+  const [surface, setSurface] = useState<SurfaceTab>('wiki');
+  const surfaceTabId = (value: SurfaceTab) => `${idPrefix}-surface-${value}`;
+  const surfacePanelId = `${idPrefix}-surface-panel`;
+
+  return (
+    <div>
+      <header className="min-w-0 max-w-2xl">
+        <h1 className="font-display text-2xl font-semibold text-bark-900">Knowledge</h1>
+        <p className="mt-2 font-body text-text-secondary">
+          Write the docs agents follow in the Wiki. Review what agents learned in Insights.
+        </p>
+      </header>
+
+      <div
+        role="tablist"
+        aria-label="Knowledge surfaces"
+        className="mt-6 flex gap-1 border-b border-border"
+      >
+        {(
+          [
+            { value: 'wiki', label: 'Wiki' },
+            { value: 'insights', label: 'Insights' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.value}
+            id={surfaceTabId(tab.value)}
+            type="button"
+            role="tab"
+            aria-selected={surface === tab.value}
+            aria-controls={surfacePanelId}
+            onClick={() => setSurface(tab.value)}
+            className={[
+              '-mb-px shrink-0 border-b-2 px-3 py-2 font-body text-sm transition-colors duration-fast',
+              surface === tab.value
+                ? 'border-accent font-medium text-accent'
+                : 'border-transparent text-text-secondary hover:text-text-primary',
+            ].join(' ')}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      <section
+        id={surfacePanelId}
+        role="tabpanel"
+        aria-labelledby={surfaceTabId(surface)}
+        className="mt-4"
+      >
+        {surface === 'wiki' ? <WikiPanel /> : <InsightsPanel />}
+      </section>
     </div>
   );
 }

@@ -119,4 +119,27 @@ describe('MarkdownEditor', () => {
     );
     expect(screen.getByRole('button', { name: 'Bold' })).toBeDisabled();
   });
+
+  it('renders an optional inline title without changing ticket editor defaults', () => {
+    const onTitleChange = vi.fn();
+    const { rerender } = render(
+      <MarkdownEditor value="body" onChange={() => {}} aria-label="Body" />,
+    );
+    expect(screen.queryByLabelText('Page title')).not.toBeInTheDocument();
+
+    rerender(
+      <MarkdownEditor
+        value="body"
+        onChange={() => {}}
+        title="Coding conventions"
+        onTitleChange={onTitleChange}
+        aria-label="Body"
+      />,
+    );
+    const title = screen.getByLabelText('Page title');
+    expect(title).toHaveValue('Coding conventions');
+    fireEvent.change(title, { target: { value: 'New title' } });
+    expect(onTitleChange).toHaveBeenCalledWith('New title');
+    expect(screen.getByRole('button', { name: 'Markdown source' })).toBeInTheDocument();
+  });
 });

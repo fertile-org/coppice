@@ -70,11 +70,21 @@ vi.mock('./CompactionStatusStrip', () => ({
   CompactionStatusStrip: () => <div data-testid="compaction-strip-stub" />,
 }));
 
+vi.mock('./WikiPanel', () => ({
+  WikiPanel: () => <div data-testid="wiki-panel-stub" />,
+}));
+
 // Dialogs live in KnowledgePage.dialogs.test.tsx — stub here to drop Radix/cmdk RSS.
 vi.mock('./KnowledgeDialogs', () => ({
   KnowledgeFormDialog: () => null,
   RejectKnowledgeDialog: () => null,
 }));
+
+function renderInsights() {
+  const view = render(<KnowledgePage />);
+  fireEvent.click(screen.getByRole('tab', { name: 'Insights' }));
+  return view;
+}
 
 vi.mock('./useKnowledge', () => ({
   useKnowledge: (filter: unknown) => {
@@ -134,7 +144,7 @@ describe('KnowledgePage', () => {
 
   it('lists approved items with open flags on the Flagged tab', () => {
     mocks.items = [{ ...item, status: 'approved', openFlagCount: 1 }];
-    render(<KnowledgePage />);
+    renderInsights();
     expect(mocks.filter).toEqual({ status: 'pending' });
 
     fireEvent.click(screen.getByRole('tab', { name: 'Flagged' }));
@@ -167,7 +177,7 @@ describe('KnowledgePage', () => {
         ],
       },
     ];
-    render(<KnowledgePage />);
+    renderInsights();
 
     const provenance = screen.getByTestId('compaction-provenance');
     expect(provenance).toHaveTextContent('From 2 tickets');
@@ -179,7 +189,7 @@ describe('KnowledgePage', () => {
   });
 
   it('shows a main Approve button on pending cards that approves with expectedVersion', async () => {
-    render(<KnowledgePage />);
+    renderInsights();
 
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await waitFor(() => {
@@ -197,7 +207,7 @@ describe('KnowledgePage', () => {
     'Approve anyway visibility depends on near-duplicates',
     ({ similar, expectAnyway }) => {
       mocks.similarItems = similar;
-      render(<KnowledgePage />);
+      renderInsights();
 
       expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible();
       const anyway = screen.queryByRole('button', { name: 'Approve anyway' });
@@ -223,7 +233,7 @@ describe('KnowledgePage', () => {
         rejectionReason: 'One-off for this ticket; not reusable next month.',
       },
     ];
-    render(<KnowledgePage />);
+    renderInsights();
 
     expect(screen.getByText('Rejected:').parentElement).toHaveTextContent(
       'One-off for this ticket; not reusable next month.',
@@ -234,7 +244,7 @@ describe('KnowledgePage', () => {
   it('near-duplicate assist neighbors, approve-anyway mutation, and empty state', async () => {
     mocks.similarItems = [neighbor];
     mocks.items = [item];
-    render(<KnowledgePage />);
+    renderInsights();
 
     const assist = screen.getByRole('region', { name: 'Near-duplicate assist' });
     expect(within(assist).getByText(neighbor.title)).toBeVisible();
@@ -251,7 +261,7 @@ describe('KnowledgePage', () => {
 
     cleanup();
     mocks.similarItems = [];
-    render(<KnowledgePage />);
+    renderInsights();
     expect(screen.getByRole('region', { name: 'Near-duplicate assist' })).toHaveTextContent(
       'No close matches',
     );
@@ -267,7 +277,7 @@ describe('KnowledgePage', () => {
     };
     mocks.similarItems = [neighbor];
     mocks.items = [item];
-    render(<KnowledgePage />);
+    renderInsights();
 
     mocks.items = [approvedNeighbor];
     const assist = screen.getByRole('region', { name: 'Near-duplicate assist' });
@@ -280,7 +290,7 @@ describe('KnowledgePage', () => {
 
   it('rejects as duplicate with cited neighbor and expectedVersion', async () => {
     mocks.similarItems = [neighbor];
-    render(<KnowledgePage />);
+    renderInsights();
 
     fireEvent.click(screen.getByRole('button', { name: 'Reject as duplicate' }));
     await waitFor(() => {
@@ -302,7 +312,7 @@ describe('KnowledgePage', () => {
       status: 'pending',
     });
     mocks.reject.mockResolvedValue({ ...item, status: 'rejected' });
-    render(<KnowledgePage />);
+    renderInsights();
 
     fireEvent.click(screen.getByRole('button', { name: 'Start supersede' }));
     await waitFor(() => {
@@ -349,7 +359,7 @@ describe('KnowledgePage', () => {
         knowledgeType: 'security_rule',
       },
     ];
-    render(<KnowledgePage />);
+    renderInsights();
 
     const board = screen.getByRole('combobox', { name: 'Filter by board' });
     selectComboboxOption(board, 'Coppice');
@@ -375,7 +385,7 @@ describe('KnowledgePage', () => {
 
   it('is read-only for non-admins', () => {
     mocks.role = 'member';
-    render(<KnowledgePage />);
+    renderInsights();
 
     expect(screen.queryByRole('button', { name: 'Add knowledge' })).not.toBeInTheDocument();
     expect(screen.getByText(/Read-only/)).toBeVisible();
@@ -392,7 +402,7 @@ describe('KnowledgePage', () => {
       expiresAt: null,
     };
     mocks.items = [approved];
-    render(<KnowledgePage />);
+    renderInsights();
 
     fireEvent.click(screen.getByRole('button', { name: 'Mark stale' }));
     await waitFor(() => {

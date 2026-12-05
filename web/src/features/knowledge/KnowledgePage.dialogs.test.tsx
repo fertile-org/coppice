@@ -71,6 +71,16 @@ vi.mock('./CompactionStatusStrip', () => ({
   CompactionStatusStrip: () => <div data-testid="compaction-strip-stub" />,
 }));
 
+vi.mock('./WikiPanel', () => ({
+  WikiPanel: () => <div data-testid="wiki-panel-stub" />,
+}));
+
+function renderInsights() {
+  const view = render(<KnowledgePage />);
+  fireEvent.click(screen.getByRole('tab', { name: 'Insights' }));
+  return view;
+}
+
 vi.mock('./useKnowledge', () => ({
   useKnowledge: (filter: unknown) => {
     mocks.filter = filter;
@@ -119,7 +129,7 @@ describe('KnowledgePage dialogs', () => {
   });
 
   it('creates a typed and board-scoped candidate from the Add knowledge modal', async () => {
-    render(<KnowledgePage />);
+    renderInsights();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Add knowledge' }));
@@ -159,7 +169,7 @@ describe('KnowledgePage dialogs', () => {
   });
 
   it('creates agent-scoped knowledge with scope, agent, and confidence comboboxes', async () => {
-    render(<KnowledgePage />);
+    renderInsights();
     fireEvent.click(screen.getByRole('button', { name: 'Add knowledge' }));
     const controls = within(screen.getByRole('dialog'));
 
@@ -187,7 +197,7 @@ describe('KnowledgePage dialogs', () => {
 
   it('keeps validation and server errors inside the modal', async () => {
     mocks.create.mockRejectedValueOnce(new Error('boom'));
-    render(<KnowledgePage />);
+    renderInsights();
     fireEvent.click(screen.getByRole('button', { name: 'Add knowledge' }));
     const controls = within(screen.getByRole('dialog'));
 
@@ -207,7 +217,7 @@ describe('KnowledgePage dialogs', () => {
   });
 
   it('resets the create form each time the modal opens', async () => {
-    render(<KnowledgePage />);
+    renderInsights();
     fireEvent.click(screen.getByRole('button', { name: 'Add knowledge' }));
     fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('Title'), {
       target: { value: 'Draft' },
@@ -222,7 +232,7 @@ describe('KnowledgePage dialogs', () => {
   });
 
   it('sends optimistic versions for edit and rejection actions', async () => {
-    render(<KnowledgePage />);
+    renderInsights();
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const editor = within(screen.getByRole('dialog', { name: 'Create a new revision' }));
@@ -272,7 +282,7 @@ describe('KnowledgePage dialogs', () => {
   });
 
   it('populates reject reason from presets and submits clear prose', async () => {
-    render(<KnowledgePage />);
+    renderInsights();
 
     fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
     const presets = screen.getByRole('group', { name: 'Reject reason presets' });
@@ -300,7 +310,7 @@ describe('KnowledgePage dialogs', () => {
       expiresAt: null,
     };
     mocks.items = [approved];
-    render(<KnowledgePage />);
+    renderInsights();
 
     fireEvent.click(screen.getByRole('button', { name: 'Supersede' }));
     const editor = within(

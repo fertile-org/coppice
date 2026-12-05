@@ -89,6 +89,10 @@ impl BackupService {
             &extract_root.join("data/artifacts"),
             Path::new(&config.storage.artifacts_dir),
         )?;
+        restore_tree(
+            &extract_root.join("data/wiki"),
+            Path::new(&config.storage.wiki_dir),
+        )?;
         restore_worktrees(
             &extract_root.join("data/worktrees"),
             Path::new(&config.agent.worktrees_path),
@@ -141,6 +145,11 @@ fn export_to_path_with(
     copy_tree_into_staging(
         Path::new(&config.storage.artifacts_dir),
         &staging.join("data/artifacts"),
+        &[],
+    )?;
+    copy_tree_into_staging(
+        Path::new(&config.storage.wiki_dir),
+        &staging.join("data/wiki"),
         &[],
     )?;
     // Per-chat copies live under worktrees/chat and are rebuilt from linked
@@ -1149,6 +1158,42 @@ ready = true
     }
 
     #[test]
+    fn backup_round_trips_global_wiki() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let wiki = dir.path().join("wiki");
+        std::fs::create_dir_all(wiki.join("rules")).unwrap();
+        std::fs::write(
+            wiki.join("rules").join("style.md"),
+            "---\ntitle: \"Style\"\nmustFollow: false\ndescription: \"\"\n---\n\nbody\n",
+        )
+        .unwrap();
+
+        let mut config = AppConfig::load_defaults().expect("defaults");
+        config.storage.artifacts_dir = dir.path().join("missing-artifacts").display().to_string();
+        config.storage.wiki_dir = wiki.display().to_string();
+        config.agent.worktrees_path = dir.path().join("missing-worktrees").display().to_string();
+        let zip_path = dir.path().join("backup.zip");
+        export_to_path_with(&config, &zip_path, marker_dump).expect("export");
+        let text = zip_text(&std::fs::read(&zip_path).expect("zip"));
+        assert!(text.contains("data/wiki/rules/style.md"), "{text}");
+        assert!(text.contains("title: \"Style\""), "{text}");
+
+        let restored = dir.path().join("restored-wiki");
+        let extract = dir.path().join("extract").join("data").join("wiki");
+        std::fs::create_dir_all(extract.join("rules")).unwrap();
+        std::fs::write(
+            extract.join("rules").join("style.md"),
+            "---\ntitle: \"Style\"\nmustFollow: false\ndescription: \"\"\n---\n\nrestored\n",
+        )
+        .unwrap();
+        restore_tree(&extract, &restored).expect("restore wiki");
+        assert_eq!(
+            std::fs::read_to_string(restored.join("rules").join("style.md")).unwrap(),
+            "---\ntitle: \"Style\"\nmustFollow: false\ndescription: \"\"\n---\n\nrestored\n"
+        );
+    }
+
+    #[test]
     fn backup_omits_chat_copies_on_export_and_import() {
         let dir = tempfile::tempdir().expect("tempdir");
         let worktrees = dir.path().join("worktrees");
@@ -1161,6 +1206,7 @@ ready = true
 
         let mut config = AppConfig::load_defaults().expect("defaults");
         config.storage.artifacts_dir = dir.path().join("missing-artifacts").display().to_string();
+        config.storage.wiki_dir = dir.path().join("missing-wiki").display().to_string();
         config.agent.worktrees_path = worktrees.display().to_string();
         let zip_path = dir.path().join("backup.zip");
         export_to_path_with(&config, &zip_path, marker_dump).expect("export");
