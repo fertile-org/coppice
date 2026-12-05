@@ -803,6 +803,85 @@ describe('ChatMessageList', () => {
     expect(screen.getByText('Clicked')).toBeInTheDocument();
   });
 
+  it('shows browser_act pending without screenshot when path is missing', () => {
+    const sessionId = '00000000-0000-4000-8000-000000000099';
+    renderList(
+      <ChatMessageBubble
+        message={{
+          id: '00000000-0000-4000-8000-000000000002',
+          sessionId,
+          seq: 1,
+          role: 'agent',
+          body: 'Soft-fail shot.',
+          agentRunId: null,
+          actionMetadata: {
+            proposals: [
+              {
+                id: '00000000-0000-4000-8000-000000000075',
+                type: 'browser_act',
+                status: 'pending',
+                action: 'click',
+                summary: 'Click “Delete” on example.com',
+                url: 'https://example.com/settings',
+                holdReason: 'Label matches “delete”',
+                element: { role: 'button', name: 'Delete' },
+              },
+            ],
+          },
+          attachmentIds: [],
+          attachments: [],
+          createdAt: '2026-09-08T00:00:00Z',
+        }}
+        proposalContext={{ sessionId, boardId: null, readOnly: false }}
+      />,
+    );
+
+    expect(screen.getByTestId('chat-proposal-card')).toHaveAttribute('data-status', 'pending');
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve and click' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument();
+  });
+
+  it('shows browser_act failed with Try again and Reject', () => {
+    const sessionId = '00000000-0000-4000-8000-000000000099';
+    renderList(
+      <ChatMessageBubble
+        message={{
+          id: '00000000-0000-4000-8000-000000000002',
+          sessionId,
+          seq: 1,
+          role: 'agent',
+          body: 'Act failed.',
+          agentRunId: null,
+          actionMetadata: {
+            proposals: [
+              {
+                id: '00000000-0000-4000-8000-000000000076',
+                type: 'browser_act',
+                status: 'failed',
+                action: 'click',
+                summary: 'Click “Publish” on substack.com',
+                error: 'bridge request failed',
+              },
+            ],
+          },
+          attachmentIds: [],
+          attachments: [],
+          createdAt: '2026-09-08T00:00:00Z',
+        }}
+        proposalContext={{ sessionId, boardId: null, readOnly: false }}
+      />,
+    );
+
+    const card = screen.getByTestId('chat-proposal-card');
+    expect(card).toHaveAttribute('data-status', 'failed');
+    expect(screen.getByText('Failed')).toBeInTheDocument();
+    expect(screen.getByText(/bridge request failed/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+  });
+
   it('shows browser_act rejected with struck summary', () => {
     const sessionId = '00000000-0000-4000-8000-000000000099';
     renderList(

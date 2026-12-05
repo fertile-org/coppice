@@ -281,4 +281,27 @@ describe('chat schemas', () => {
     expect(proposals[0]?.screenshotPath).toBe('/data/shots/0190-abc_1.png');
     expect(proposals[1]?.status).toBe('page_changed');
   });
+
+  it('parses browser_act when screenshotPath/tabId are JSON null', () => {
+    const proposals = parseChatProposals({
+      proposals: [
+        {
+          id: '00000000-0000-4000-8000-000000000074',
+          type: 'browser_act',
+          status: 'pending',
+          action: 'click',
+          summary: 'Click “Delete” on example.com',
+          url: 'https://example.com/settings',
+          tabId: null,
+          screenshotPath: null,
+          holdReason: 'Label matches “delete”',
+          element: { role: 'button', name: 'Delete' },
+        },
+      ],
+    });
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]?.status).toBe('pending');
+    expect(proposals[0]?.screenshotPath ?? null).toBeNull();
+    expect(proposals[0]?.tabId ?? null).toBeNull();
+  });
 });

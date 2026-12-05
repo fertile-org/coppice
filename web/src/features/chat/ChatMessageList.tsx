@@ -298,6 +298,8 @@ function BrowserActProposalCard({
     );
   }
 
+  const failed = proposal.status === 'failed';
+
   async function handleApprove() {
     if (submittingRef.current || busy) return;
     submittingRef.current = true;
@@ -326,14 +328,26 @@ function BrowserActProposalCard({
 
   return (
     <section
-      className="mt-2 rounded-lg border border-amber-700/30 bg-amber-50/60 px-3 py-2 font-body text-xs"
+      className={cn(
+        'mt-2 rounded-lg border px-3 py-2 font-body text-xs',
+        failed
+          ? 'border-danger/40 bg-danger/5'
+          : 'border-amber-700/30 bg-amber-50/60',
+      )}
       data-testid="chat-proposal-card"
       data-status={proposal.status}
       data-type="browser_act"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="rounded-full border border-amber-700/50 bg-paper-50 px-2 py-0.5 text-amber-800">
-          Needs approval
+        <span
+          className={cn(
+            'rounded-full border bg-paper-50 px-2 py-0.5',
+            failed
+              ? 'border-danger text-danger'
+              : 'border-amber-700/50 text-amber-800',
+          )}
+        >
+          {failed ? 'Failed' : 'Needs approval'}
         </span>
         {chips}
       </div>
@@ -371,6 +385,11 @@ function BrowserActProposalCard({
           </div>
         ) : null}
       </dl>
+      {failed && proposal.error ? (
+        <p className="mt-2 text-danger" role="alert">
+          The browser action failed: {proposal.error}
+        </p>
+      ) : null}
       {error ? (
         <p className="mt-2 text-danger" role="alert">
           {error}
@@ -384,7 +403,11 @@ function BrowserActProposalCard({
             disabled={busy}
             onClick={() => void handleApprove()}
           >
-            {accept.isPending ? 'Running…' : 'Approve and click'}
+            {accept.isPending
+              ? 'Running…'
+              : failed
+                ? 'Try again'
+                : 'Approve and click'}
           </Button>
           <Button
             type="button"

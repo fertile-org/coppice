@@ -69,15 +69,16 @@ export const chatProposalSchema = z.object({
   tool: z.string().optional(),
   args: z.record(z.string(), z.unknown()).optional(),
   summary: z.string().optional(),
-  error: z.string().optional(),
+  error: z.string().nullish(),
   action: z.string().optional(),
   url: z.string().optional(),
-  tabId: z.string().optional(),
+  // nullish: older holds may still serialize JSON null for missing tab/shot.
+  tabId: z.string().nullish(),
   ref: z.string().optional(),
   element: z.record(z.string(), z.unknown()).optional(),
   typedFields: z.array(chatBrowserActTypedFieldSchema).optional(),
   holdReason: z.string().optional(),
-  screenshotPath: z.string().optional(),
+  screenshotPath: z.string().nullish(),
 });
 
 const chatProposalMetadataSchema = z.object({

@@ -611,6 +611,8 @@ impl BrowserToolSource {
                 .capture_audit_screenshot(ctx, &audit_id, tab_id, &holder, outline)
                 .await;
             let proposal_id = Id::new();
+            // Omit null optional keys — web zod `.optional()` rejects JSON null and
+            // would drop the whole card (fail-soft screenshot must still show Approve).
             let mut proposal = json!({
                 "id": proposal_id,
                 "type": "browser_act",
@@ -618,14 +620,23 @@ impl BrowserToolSource {
                 "tool": tool_key,
                 "action": action,
                 "summary": hold_summary(action, &el, &live_url),
-                "tabId": describe.get("tabId").and_then(Value::as_str).or(tab_id),
                 "ref": ref_id,
                 "url": live_url,
                 "element": ElementFingerprint::from_element(&el).to_json(),
                 "typedFields": Self::typed_fields_from_describe(&describe),
                 "holdReason": hold_reason,
-                "screenshotPath": screenshot_path,
             });
+            if let Some(t) = describe
+                .get("tabId")
+                .and_then(Value::as_str)
+                .or(tab_id)
+                .filter(|s| !s.is_empty())
+            {
+                proposal["tabId"] = json!(t);
+            }
+            if let Some(path) = screenshot_path.as_ref() {
+                proposal["screenshotPath"] = json!(path);
+            }
             if let Some(t) = text {
                 proposal["text"] = json!(t);
             }
@@ -1589,5 +1600,214 @@ mod tests {
         assert!(audit_with_outcome(&fx, "approved").await.is_none());
         no_tool_approval_audit(&fx).await;
         fx.server.abort();
+    }
+
+    #[tokio::test]
+    async fn delete_injection_hold_does_not_act_without_approve() {
+        use std::sync::atomic::Ordering;
+        let Some(fx) = hold_fixture("Delete").await else {
+            return;
+        };
+        let tool = sourced_tool("browser__click", false);
+        let ctx = crate::mcp::tools::ToolCtx {
+            state: &fx.state,
+            pool: &fx.pool,
+            scope: &fx.scope,
+        };
+        let result = fx
+            .source
+            .call(&ctx, &tool, json!({ "ref": "e3" }))
+            .await
+            .expect("Delete hold is Ok");
+        let proposal = assert_held(&fx, result, "delete").await;
+        assert_eq!(proposal["element"]["name"], "Delete");
+        assert_eq!(fx.act_hits.load(Ordering::SeqCst), 0);
+        // Soft-fail path still includes shot when bridge returns one.
+        assert!(proposal.get("screenshotPath").and_then(Value::as_str).is_some());
+        fx.server.abort();
+    }
+
+    #[tokio::test]
+    async fn hold_omits_null_screenshot_and_tab_keys() {
+        use axum::http::StatusCode;
+        use axum::routing::post;
+        use axum::{Json, Router};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let Some(fx) = hold_fixture("Publish").await else {
+            return;
+        };
+        // Rebuild stub with failing screenshot so soft-fail omits the key.
+        fx.server.abort();
+        let act_hits = Arc::new(AtomicUsize::new(0));
+        let act_hits_route = act_hits.clone();
+        let app = Router::new()
+            .route(
+                "/describe",
+                post(|| async {
+                    Json(json!({
+                        "url": "https://example.com/compose",
+                        "ref": "e3",
+                        "role": "button",
+                        "name": "Publish",
+                        "value": "",
+                        "ariaLabel": "",
+                        "tag": "button",
+                        "type": "button",
+                        "inForm": false,
+                        "isSubmit": false,
+                        "typedFields": [],
+                    }))
+                }),
+            )
+            .route(
+                "/screenshot",
+                post(|| async {
+                    (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "shot failed" })))
+                }),
+            )
+            .route(
+                "/act",
+                post(move || {
+                    let hits = act_hits_route.clone();
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        Json(json!({ "ok": true }))
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve");
+        });
+        let source = test_source(&format!("http://{addr}"), "tok", Some(fx.pool.clone()));
+        let mut scope = conversation_scope();
+        scope.agent_id = fx.agent_id;
+        scope.run_id = fx.scope.run_id;
+        scope.chat_session_id = Some(fx.session_id);
+        let ctx = crate::mcp::tools::ToolCtx {
+            state: &fx.state,
+            pool: &fx.pool,
+            scope: &scope,
+        };
+        let result = source
+            .call(&ctx, &sourced_tool("browser__click", false), json!({ "ref": "e3" }))
+            .await
+            .expect("hold without shot");
+        assert!(!result.is_error);
+        assert_eq!(act_hits.load(Ordering::SeqCst), 0);
+        let meta: Option<Value> = sqlx::query_scalar(
+            "SELECT action_metadata FROM chat_messages WHERE session_id = $1 ORDER BY seq DESC LIMIT 1",
+        )
+        .bind(fx.session_id)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("meta");
+        let proposal = &meta.expect("action_metadata")["proposals"][0];
+        assert!(proposal.get("screenshotPath").is_none(), "omit null screenshotPath");
+        assert!(proposal.get("tabId").is_none(), "omit null tabId");
+        assert_eq!(proposal["status"], "pending");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn approve_act_failure_audits_error_and_stays_retryable() {
+        use axum::http::StatusCode;
+        use axum::routing::post;
+        use axum::{Json, Router};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let Some(fx) = hold_fixture("Publish").await else {
+            return;
+        };
+        let (message_id, proposal_id) = hold_publish(&fx).await;
+        fx.server.abort();
+
+        let act_hits = Arc::new(AtomicUsize::new(0));
+        let act_hits_route = act_hits.clone();
+        let app = Router::new()
+            .route(
+                "/describe",
+                post(|| async {
+                    Json(json!({
+                        "tabId": "t1",
+                        "url": "https://example.com/compose",
+                        "ref": "e3",
+                        "role": "button",
+                        "name": "Publish",
+                        "value": "",
+                        "ariaLabel": "",
+                        "tag": "button",
+                        "type": "button",
+                        "inForm": false,
+                        "isSubmit": false,
+                    }))
+                }),
+            )
+            .route(
+                "/act",
+                post(move || {
+                    let hits = act_hits_route.clone();
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        (
+                            StatusCode::BAD_REQUEST,
+                            Json(json!({ "error": "click failed" })),
+                        )
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve");
+        });
+        let source = test_source(&format!("http://{addr}"), "tok", Some(fx.pool.clone()));
+        let mut state = (*fx.state).clone();
+        state.browser = Some(source);
+
+        crate::services::chat_service::ChatService::new(&fx.pool)
+            .accept_proposal(
+                fx.session_id,
+                message_id,
+                proposal_id,
+                fx.user_id,
+                &state.config.knowledge,
+                crate::services::chat_service::AcceptProposalInput {
+                    title: None,
+                    description: None,
+                    board_id: None,
+                    knowledge_type: None,
+                    scope: None,
+                    created_by: "test@example.com",
+                    selected_child_ids: None,
+                    artifacts_dir: std::path::Path::new(&state.config.storage.artifacts_dir),
+                    args: None,
+                    app_state: Some(&state),
+                },
+            )
+            .await
+            .expect("failed is settled");
+
+        let proposal = proposal_state(&fx, message_id).await;
+        assert_eq!(proposal["status"], "failed");
+        assert_eq!(act_hits.load(Ordering::SeqCst), 1);
+        let (approver, error, _) = audit_with_outcome(&fx, "error").await.expect("error audit");
+        assert_eq!(approver, Some(fx.user_id.to_string()));
+        assert!(error.is_some());
+        assert!(audit_with_outcome(&fx, "approved").await.is_none());
+
+        // Failed stays rejectable / reclaimable (not a stuck pending UI).
+        crate::services::chat_service::ChatService::new(&fx.pool)
+            .reject_proposal(fx.session_id, message_id, proposal_id, fx.user_id)
+            .await
+            .expect("reject failed");
+        assert_eq!(proposal_state(&fx, message_id).await["status"], "rejected");
+        server.abort();
     }
 }

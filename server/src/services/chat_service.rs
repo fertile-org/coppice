@@ -1794,7 +1794,8 @@ impl<'a> ChatService<'a> {
                                 "failed",
                                 Some(msg.clone()),
                                 format!("Browser action failed: {msg}"),
-                                "approved",
+                                // Act failed after human approve — not an approved click.
+                                "error",
                             )
                         }
                     }
@@ -2205,7 +2206,7 @@ fn ensure_proposal_actionable(proposal: &serde_json::Value) -> Result<(), ChatEr
     match (typ, status) {
         (_, Some("pending")) => Ok(()),
         (Some("call_tool"), Some("failed") | Some("running")) => Ok(()),
-        (Some("browser_act"), Some("running")) => Ok(()),
+        (Some("browser_act"), Some("failed") | Some("running")) => Ok(()),
         _ => Err(ChatError::ProposalNotPending),
     }
 }
@@ -2221,13 +2222,13 @@ fn ensure_call_tool_claimable(proposal: &serde_json::Value) -> Result<(), ChatEr
     }
 }
 
-/// Claim for browser_act Approve: pending, or stuck running (crash mid-act).
+/// Claim for browser_act Approve: pending, failed (retry), or stuck running.
 fn ensure_browser_act_claimable(proposal: &serde_json::Value) -> Result<(), ChatError> {
     if proposal.get("type").and_then(serde_json::Value::as_str) != Some("browser_act") {
         return Err(ChatError::Validation("expected browser_act proposal".into()));
     }
     match proposal.get("status").and_then(serde_json::Value::as_str) {
-        Some("pending" | "running") => Ok(()),
+        Some("pending" | "failed" | "running") => Ok(()),
         _ => Err(ChatError::ProposalNotPending),
     }
 }
