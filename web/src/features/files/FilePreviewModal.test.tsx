@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TicketMarkdown } from '../../components/TicketMarkdown';
 import { FilePreviewProvider } from './FilePreviewProvider';
@@ -11,22 +12,26 @@ import { FilePreviewModal } from './FilePreviewModal';
 function renderModal(file: FileReference, ticketId = 'ticket-1') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <QueryClientProvider client={client}>
-      <FilePreviewModal open ticketId={ticketId} file={file} onClose={() => undefined} />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <FilePreviewModal open ticketId={ticketId} file={file} onClose={() => undefined} />
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
 function renderMarkdownPreview(markdown: string, basePath: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <QueryClientProvider client={client}>
-      <FilePreviewProvider ticketId="ticket-1">
-        <TicketMarkdown basePath={basePath} ticketId="ticket-1">
-          {markdown}
-        </TicketMarkdown>
-      </FilePreviewProvider>
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <FilePreviewProvider ticketId="ticket-1">
+          <TicketMarkdown basePath={basePath} ticketId="ticket-1">
+            {markdown}
+          </TicketMarkdown>
+        </FilePreviewProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 

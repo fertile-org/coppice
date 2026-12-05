@@ -37,6 +37,7 @@ import {
 } from './features/system/SystemPages';
 import { KeyboardProvider } from './features/keyboard/KeyboardProvider';
 import { KeyboardShortcutsPage } from './features/keyboard/KeyboardShortcutsPage';
+import { TicketDeepLinkPage } from './features/tickets/TicketDeepLinkPage';
 import { useOpenTicket } from './features/tickets/useOpenTicket';
 import {
   useEventSocket,
@@ -92,6 +93,10 @@ function App() {
                 <Route
                   path="/boards/:boardId"
                   element={<BoardPage />}
+                />
+                <Route
+                  path="/tickets/:ticketId"
+                  element={<TicketDeepLinkPage />}
                 />
                 <Route path="/agents" element={<AgentsPage />} />
                 <Route path="/chat" element={<ChatPage />} />

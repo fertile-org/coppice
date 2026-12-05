@@ -1,7 +1,13 @@
 import '@testing-library/jest-dom/vitest';
+import type { ReactElement } from 'react';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { TicketMarkdown } from './TicketMarkdown';
+
+function renderMarkdown(ui: ReactElement) {
+  return render(<MemoryRouter>{ui}</MemoryRouter>);
+}
 
 beforeAll(() => {
   const svg = SVGElement.prototype as SVGElement & {
@@ -30,7 +36,7 @@ const DRAWN_DIAGRAM = 'flowchart LR\n  Plan --> Review';
 
 describe('TicketMarkdown mermaid', () => {
   it('shows the diagram source when a diagram cannot be drawn', async () => {
-    render(
+    renderMarkdown(
       <TicketMarkdown>
         {`See the flow.\n\n\`\`\`mermaid\n${BROKEN_DIAGRAM}\n\`\`\`\n`}
       </TicketMarkdown>,
@@ -50,7 +56,7 @@ describe('TicketMarkdown mermaid', () => {
   });
 
   it('can render mermaid fences as plain code', () => {
-    render(
+    renderMarkdown(
       <TicketMarkdown mermaidAsCode>
         {`The plan.\n\n\`\`\`mermaid\n${DRAWN_DIAGRAM}\n\`\`\`\n`}
       </TicketMarkdown>,
@@ -62,7 +68,7 @@ describe('TicketMarkdown mermaid', () => {
   });
 
   it('draws a mermaid block as a diagram', async () => {
-    render(
+    renderMarkdown(
       <TicketMarkdown>
         {`The plan.\n\n\`\`\`mermaid\n${DRAWN_DIAGRAM}\n\`\`\`\n`}
       </TicketMarkdown>,

@@ -336,17 +336,20 @@ interface UseTicketOptions {
    * `isPlaceholderData` before mounting anything that edits the ticket.
    */
   placeholderFromList?: boolean;
+  /** Speculative ID lookups (deeplink chips) pass `false` so 404s stay quiet. */
+  retry?: boolean | number;
 }
 
 export function useTicket(
   ticketId: string | undefined,
-  { placeholderFromList = false }: UseTicketOptions = {},
+  { placeholderFromList = false, retry }: UseTicketOptions = {},
 ) {
   const queryClient = useQueryClient();
   return useQuery({
     queryKey: ticketQueryKey(ticketId ?? ''),
     queryFn: () => fetchTicket(ticketId!),
     enabled: Boolean(ticketId),
+    ...(retry !== undefined ? { retry } : {}),
     placeholderData:
       placeholderFromList && ticketId
         ? () => findListTicket(queryClient, ticketId)

@@ -1,9 +1,15 @@
 import '@testing-library/jest-dom/vitest';
+import type { ReactElement } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FilePreviewProvider } from '../features/files/FilePreviewProvider';
 import { TicketMarkdown } from './TicketMarkdown';
+
+function renderMarkdown(ui: ReactElement) {
+  return render(<MemoryRouter>{ui}</MemoryRouter>);
+}
 
 describe('TicketMarkdown document variant', () => {
   it('renders SKILL.md frontmatter as a Properties block without a rule or bold heading', () => {
@@ -18,7 +24,7 @@ describe('TicketMarkdown document variant', () => {
       'These rules override conflicting instructions.',
     ].join('\n');
 
-    render(
+    renderMarkdown(
       <TicketMarkdown variant="document" basePath="skills/SKILL.md" ticketId="ticket-1">
         {skill}
       </TicketMarkdown>,
@@ -43,16 +49,18 @@ describe('TicketMarkdown document variant', () => {
   });
 
   it('renders the full document when frontmatter is missing or unclosed', () => {
-    const { rerender } = render(
+    const { rerender } = renderMarkdown(
       <TicketMarkdown variant="document">{'# Only body'}</TicketMarkdown>,
     );
     expect(screen.queryByTestId('markdown-frontmatter')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Only body' })).toBeInTheDocument();
 
     rerender(
-      <TicketMarkdown variant="document">
-        {'---\nname: orphan\n\n# Still rendered'}
-      </TicketMarkdown>,
+      <MemoryRouter>
+        <TicketMarkdown variant="document">
+          {'---\nname: orphan\n\n# Still rendered'}
+        </TicketMarkdown>
+      </MemoryRouter>,
     );
     expect(screen.queryByTestId('markdown-frontmatter')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Still rendered' })).toBeInTheDocument();
@@ -60,7 +68,7 @@ describe('TicketMarkdown document variant', () => {
   });
 
   it('keeps the default comment variant compact (no Properties, 14px body classes)', () => {
-    render(
+    renderMarkdown(
       <TicketMarkdown>
         {[
           '---',
@@ -86,11 +94,13 @@ const MARKDOWN = [
 function renderWithPreview(ticketId: string | null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <QueryClientProvider client={client}>
-      <FilePreviewProvider ticketId={ticketId}>
-        <TicketMarkdown>{MARKDOWN}</TicketMarkdown>
-      </FilePreviewProvider>
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <FilePreviewProvider ticketId={ticketId}>
+          <TicketMarkdown>{MARKDOWN}</TicketMarkdown>
+        </FilePreviewProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -165,11 +175,13 @@ describe('TicketMarkdown file references', () => {
     );
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-      <QueryClientProvider client={client}>
-        <FilePreviewProvider ticketId="ticket-1">
-          <TicketMarkdown>{'See `AppShell.test.tsx:4`.'}</TicketMarkdown>
-        </FilePreviewProvider>
-      </QueryClientProvider>,
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <FilePreviewProvider ticketId="ticket-1">
+            <TicketMarkdown>{'See `AppShell.test.tsx:4`.'}</TicketMarkdown>
+          </FilePreviewProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'AppShell.test.tsx:4' }));

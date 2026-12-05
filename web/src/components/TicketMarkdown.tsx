@@ -1,6 +1,7 @@
 import { Children, isValidElement, type ReactNode } from 'react';
 import type { Components } from 'react-markdown';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
+import { useNavigate } from 'react-router-dom';
 import remarkGfm from 'remark-gfm';
 import {
   parseFileReference,
@@ -12,7 +13,36 @@ import {
   FILE_REFERENCE_URL_PREFIX,
   remarkFileReferences,
 } from '../features/files/remarkFileReferences';
+import { handleInAppLinkClick } from '../features/tickets/inAppNavigate';
+import { remarkTicketReferences } from '../features/tickets/remarkTicketReferences';
+import {
+  isTicketIdCandidate,
+  TICKET_REFERENCE_URL_PREFIX,
+} from '../features/tickets/ticketIdReference';
+import { TicketReferenceChip } from '../features/tickets/TicketReferenceChip';
 import { MermaidDiagram } from './MermaidDiagram';
+
+/** Same-origin markdown link: SPA navigate without pulling useNavigate into every render. */
+function MarkdownAppLink({
+  href,
+  className,
+  children,
+}: {
+  href: string;
+  className: string;
+  children: ReactNode;
+}) {
+  const navigate = useNavigate();
+  return (
+    <a
+      href={href}
+      className={className}
+      onClick={(event) => handleInAppLinkClick(event, href, navigate)}
+    >
+      {children}
+    </a>
+  );
+}
 
 export type MarkdownVariant = 'comment' | 'document';
 
@@ -112,7 +142,17 @@ function linkedFile(href: string | undefined, basePath?: string) {
 }
 
 function urlTransform(url: string): string {
-  return url.startsWith(FILE_REFERENCE_URL_PREFIX) ? url : defaultUrlTransform(url);
+  if (
+    url.startsWith(FILE_REFERENCE_URL_PREFIX) ||
+    url.startsWith(TICKET_REFERENCE_URL_PREFIX)
+  ) {
+    return url;
+  }
+  return defaultUrlTransform(url);
+}
+
+function isAppPath(href: string): boolean {
+  return href.startsWith('/') && !href.startsWith('//');
 }
 
 function FrontmatterProperties({ fields }: { fields: FrontmatterField[] }) {
@@ -220,15 +260,25 @@ function markdownComponents(options?: {
       const file = linkedFile(href, options?.basePath);
       if (file) return <FileReferenceLink file={file}>{children}</FileReferenceLink>;
       if (href?.startsWith(FILE_REFERENCE_URL_PREFIX)) return <>{children}</>;
+      if (href?.startsWith(TICKET_REFERENCE_URL_PREFIX)) {
+        const id = href.slice(TICKET_REFERENCE_URL_PREFIX.length);
+        return <TicketReferenceChip ticketId={id}>{children}</TicketReferenceChip>;
+      }
       const external = href != null && /^https?:\/\//i.test(href);
+      const linkClass = document
+        ? 'text-accent underline decoration-accent/40 underline-offset-[3px] hover:decoration-accent'
+        : 'text-accent underline-offset-2 hover:underline';
+      if (href != null && isAppPath(href)) {
+        return (
+          <MarkdownAppLink href={href} className={linkClass}>
+            {children}
+          </MarkdownAppLink>
+        );
+      }
       return (
         <a
           href={href}
-          className={
-            document
-              ? 'text-accent underline decoration-accent/40 underline-offset-[3px] hover:decoration-accent'
-              : 'text-accent underline-offset-2 hover:underline'
-          }
+          className={linkClass}
           {...(external ? { target: '_blank', rel: 'noreferrer' } : {})}
         >
           {children}
@@ -274,7 +324,11 @@ function markdownComponents(options?: {
       // Only inline spans: fenced blocks carry a language class or a trailing newline.
       if (className || typeof children !== 'string' || children.includes('\n')) return inline;
       const file = parseFileReference(children);
-      return file ? <FileReferenceLink file={file}>{inline}</FileReferenceLink> : inline;
+      if (file) return <FileReferenceLink file={file}>{inline}</FileReferenceLink>;
+      if (isTicketIdCandidate(children)) {
+        return <TicketReferenceChip ticketId={children}>{inline}</TicketReferenceChip>;
+      }
+      return inline;
     },
     pre: ({ children }) => {
       const diagram = options?.mermaidAsCode ? null : mermaidFenceSource(children);
@@ -381,9 +435,6 @@ function markdownComponents(options?: {
   return comps;
 }
 
-const components = markdownComponents();
-const mermaidAsCodeComponents = markdownComponents({ mermaidAsCode: true });
-
 const AGENT_REQUESTS_MARKER_PREFIX = '<!-- coppice-agent-requests: ';
 
 function isAgentRequestsMarkerLine(line: string): boolean {
@@ -429,6 +480,8 @@ export function TicketMarkdown({
   const trimmed = children.trim();
   if (!trimmed) return null;
 
+  const remarkPlugins = [remarkGfm, remarkFileReferences, remarkTicketReferences];
+
   if (variant === 'document') {
     const { fields, body } = splitMarkdownFrontmatter(trimmed);
     const text = normalizeCommentMarkdown(body.trim());
@@ -447,7 +500,7 @@ export function TicketMarkdown({
         {fields ? <FrontmatterProperties fields={fields} /> : null}
         {text ? (
           <ReactMarkdown
-            remarkPlugins={[remarkGfm, remarkFileReferences]}
+            remarkPlugins={remarkPlugins}
             components={comps}
             urlTransform={urlTransform}
           >
@@ -461,17 +514,14 @@ export function TicketMarkdown({
   const text = normalizeCommentMarkdown(trimmed);
   if (!text) return null;
 
-  const base =
-    basePath || ticketId
-      ? markdownComponents({ mermaidAsCode, basePath, ticketId })
-      : mermaidAsCode
-        ? mermaidAsCodeComponents
-        : components;
-  const comps = extraComponents ? { ...base, ...extraComponents } : base;
+  const comps = {
+    ...markdownComponents({ mermaidAsCode, basePath, ticketId }),
+    ...extraComponents,
+  };
 
   return (
     <ReactMarkdown
-      remarkPlugins={[remarkGfm, remarkFileReferences]}
+      remarkPlugins={remarkPlugins}
       components={comps}
       urlTransform={urlTransform}
     >

@@ -20,3 +20,7 @@ description: mentionAgents / agentRequests / assignTo semantics, one-hop consult
 
 - On `status: "done"`, workflow gates move the ticket to In Review and start the reviewer. Set `assignTo` to a Tech Lead or reviewer key from `board_agents` (e.g. `tech_lead`, `reviewer`); if you omit it, Coppice picks the oldest enabled one.
 - Outside that handoff, only PM agents use `assignTo` (when refining backlog tickets). Use agent keys that exist on the board (e.g. `backend_engineer`, `research`).
+
+## Coppice platform rules — citing tickets (required)
+
+- When referring to another ticket in comments or results, cite it by bare ID (e.g. `h7qc6q5l235m`) or as a markdown link `[title](/tickets/<id>)`. The UI turns real IDs into chips and opens that ticket in-app.
