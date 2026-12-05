@@ -1,8 +1,17 @@
 use crate::domain::Id;
 use crate::domain::agent::{compare_agents_for_board, Agent, AgentPreset, ThinkingLevel};
+use crate::domain::browser_host;
 use crate::services::plugin_service::PluginService;
 use sqlx::PgPool;
 use sqlx::Row;
+
+const AGENT_COLUMNS: &str = r#"
+                id, name, role, responsibilities, system_prompt,
+                connector, model_provider, model, thinking_level,
+                browser_actions_enabled, browser_site_allowlist,
+                enabled, preset_source,
+                created_at, updated_at
+"#;
 pub struct AgentService<'a> {
     pool: &'a PgPool,
 }
@@ -41,16 +50,9 @@ impl<'a> AgentService<'a> {
     }
 
     pub async fn list_agents(&self) -> Result<Vec<Agent>, AgentError> {
-        let rows = sqlx::query(
-            r#"
-            SELECT
-                id, name, role, responsibilities, system_prompt,
-                connector, model_provider, model, thinking_level, enabled, preset_source,
-                created_at, updated_at
-            FROM agents
-            ORDER BY created_at ASC, id ASC
-            "#,
-        )
+        let rows = sqlx::query(&format!(
+            "SELECT {AGENT_COLUMNS} FROM agents ORDER BY created_at ASC, id ASC"
+        ))
         .fetch_all(self.pool)
         .await?;
 
@@ -60,20 +62,11 @@ impl<'a> AgentService<'a> {
     }
 
     pub async fn get(&self, agent_id: Id) -> Result<Agent, AgentError> {
-        let row = sqlx::query(
-            r#"
-            SELECT
-                id, name, role, responsibilities, system_prompt,
-                connector, model_provider, model, thinking_level, enabled, preset_source,
-                created_at, updated_at
-            FROM agents
-            WHERE id = $1
-            "#,
-        )
-        .bind(agent_id)
-        .fetch_optional(self.pool)
-        .await?
-        .ok_or(AgentError::AgentNotFound)?;
+        let row = sqlx::query(&format!("SELECT {AGENT_COLUMNS} FROM agents WHERE id = $1"))
+            .bind(agent_id)
+            .fetch_optional(self.pool)
+            .await?
+            .ok_or(AgentError::AgentNotFound)?;
 
         Ok(row_to_agent(&row))
     }
@@ -205,6 +198,8 @@ impl<'a> AgentService<'a> {
         model_provider: Option<Option<&str>>,
         model: Option<Option<&str>>,
         thinking_level: Option<Option<&str>>,
+        browser_actions_enabled: Option<bool>,
+        browser_site_allowlist: Option<&[String]>,
         enabled: Option<bool>,
     ) -> Result<Agent, AgentError> {
         let current = self.get(agent_id).await?;
@@ -225,9 +220,15 @@ impl<'a> AgentService<'a> {
         // Moving to a connector without the capability drops the level, so
         // no hidden level comes back if the agent later moves back.
         let thinking_level = for_connector(connector, thinking_level);
+        let browser_actions_enabled =
+            browser_actions_enabled.unwrap_or(current.browser_actions_enabled);
+        let allowlist = match browser_site_allowlist {
+            None => current.browser_site_allowlist.clone(),
+            Some(entries) => parse_allowlist(Some(entries))?,
+        };
         let enabled = enabled.unwrap_or(current.enabled);
 
-        let row = sqlx::query(
+        let row = sqlx::query(&format!(
             r#"
             UPDATE agents
             SET
@@ -239,15 +240,14 @@ impl<'a> AgentService<'a> {
                 model_provider = $7,
                 model = $8,
                 thinking_level = $9,
-                enabled = $10,
+                browser_actions_enabled = $10,
+                browser_site_allowlist = $11,
+                enabled = $12,
                 updated_at = now()
             WHERE id = $1
-            RETURNING
-                id, name, role, responsibilities, system_prompt,
-                connector, model_provider, model, thinking_level, enabled, preset_source,
-                created_at, updated_at
-            "#,
-        )
+            RETURNING {AGENT_COLUMNS}
+            "#
+        ))
         .bind(agent_id)
         .bind(name)
         .bind(role)
@@ -257,6 +257,8 @@ impl<'a> AgentService<'a> {
         .bind(model_provider)
         .bind(model)
         .bind(thinking_level.map(ThinkingLevel::as_str))
+        .bind(browser_actions_enabled)
+        .bind(&allowlist)
         .bind(enabled)
         .fetch_optional(self.pool)
         .await?
@@ -319,19 +321,18 @@ impl<'a> AgentService<'a> {
         preset_source: Option<&str>,
     ) -> Result<Agent, AgentError> {
         let id = Id::new();
-        let row = sqlx::query(
+        // browser_actions_* use column defaults (off / empty allowlist).
+        let row = sqlx::query(&format!(
             r#"
             INSERT INTO agents (
                 id, name, role, responsibilities, system_prompt,
-                connector, model_provider, model, thinking_level, enabled, preset_source
+                connector, model_provider, model, thinking_level,
+                enabled, preset_source
             )
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-            RETURNING
-                id, name, role, responsibilities, system_prompt,
-                connector, model_provider, model, thinking_level, enabled, preset_source,
-                created_at, updated_at
-            "#,
-        )
+            RETURNING {AGENT_COLUMNS}
+            "#
+        ))
         .bind(id)
         .bind(name)
         .bind(role)
@@ -366,6 +367,13 @@ fn parse_thinking_level(value: Option<&str>) -> Result<Option<ThinkingLevel>, Ag
 /// would do nothing and the form could not show or clear it.
 fn for_connector(connector: &str, level: Option<ThinkingLevel>) -> Option<ThinkingLevel> {
     level.filter(|_| coppice_connectors::get(connector).is_some_and(|d| d.takes_thinking_level()))
+}
+
+fn parse_allowlist(entries: Option<&[String]>) -> Result<Vec<String>, AgentError> {
+    match entries {
+        None => Ok(Vec::new()),
+        Some(list) => browser_host::normalize_allowlist(list).map_err(AgentError::Validation),
+    }
 }
 
 /// Dev/test builds default a missing connector to mock. Release builds refuse
@@ -417,6 +425,8 @@ fn row_to_agent(row: &sqlx::postgres::PgRow) -> Agent {
         model_provider: row.get("model_provider"),
         model: row.get("model"),
         thinking_level: stored_thinking_level(row),
+        browser_actions_enabled: row.get("browser_actions_enabled"),
+        browser_site_allowlist: row.get("browser_site_allowlist"),
         enabled: row.get("enabled"),
         preset_source: row.get("preset_source"),
         created_at: row.get("created_at"),
@@ -500,6 +510,8 @@ mod tests {
                 Some(None),
                 Some(None),
                 None,
+                None,
+                None,
             )
             .await
             .expect("clear");
@@ -511,6 +523,8 @@ mod tests {
             .update(
                 created.id,
                 Some("Renamed"),
+                None,
+                None,
                 None,
                 None,
                 None,
@@ -601,6 +615,8 @@ mod tests {
                 None,
                 Some(Some("low")),
                 None,
+                None,
+                None,
             )
             .await
             .expect("set");
@@ -610,6 +626,8 @@ mod tests {
             .update(
                 created.id,
                 Some("Renamed"),
+                None,
+                None,
                 None,
                 None,
                 None,
@@ -635,6 +653,8 @@ mod tests {
                 None,
                 Some(Some("ultra")),
                 None,
+                None,
+                None,
             )
             .await;
         assert!(matches!(rejected, Err(AgentError::Validation(_))));
@@ -655,6 +675,8 @@ mod tests {
                 None,
                 Some(Some("max")),
                 None,
+                None,
+                None,
             )
             .await
             .expect("move to codex");
@@ -671,9 +693,61 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
+                None,
             )
             .await
             .expect("move back");
         assert!(back.thinking_level.is_none());
+    }
+
+    #[tokio::test]
+    async fn update_sets_browser_actions_and_allowlist() {
+        let pool = match crate::db::shared_test_pool().await {
+            Ok(pool) => pool,
+            Err(_) => return,
+        };
+        crate::db::truncate_test_workspace(&pool).await.ok();
+        let service = AgentService::new(&pool);
+        let created = service
+            .create(
+                "Browser",
+                "Operator",
+                &[],
+                "You browse.",
+                Some("claude-code"),
+                None,
+                None,
+                None,
+                Some(true),
+            )
+            .await
+            .expect("create");
+        assert!(!created.browser_actions_enabled);
+        assert!(created.browser_site_allowlist.is_empty());
+
+        let sites = vec!["Example.com".into(), "substack.com".into()];
+        let updated = service
+            .update(
+                created.id,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(true),
+                Some(&sites),
+                None,
+            )
+            .await
+            .expect("enable browser");
+        assert!(updated.browser_actions_enabled);
+        assert_eq!(
+            updated.browser_site_allowlist,
+            vec!["example.com".to_string(), "substack.com".to_string()]
+        );
     }
 }

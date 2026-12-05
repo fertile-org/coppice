@@ -1,5 +1,9 @@
 //! Desktop-only agent browser tools: loopback HTTP to Electron's agent partition.
 
+use crate::domain::browser_commit::{classify_commit, ElementDescribe};
+use crate::domain::browser_host::url_host_allowed;
+use crate::domain::context_profile::ContextProfile;
+use crate::domain::Id;
 use crate::logs::SecretGuard;
 use crate::mcp::catalog::object;
 use crate::mcp::protocol::{ToolContent, ToolDefinition, ToolResult};
@@ -7,7 +11,9 @@ use crate::mcp::source::{SourceKind, SourcedTool, ToolSource};
 use crate::mcp::token::RunToolScope;
 use crate::mcp::tools::{ToolCtx, ToolError};
 use async_trait::async_trait;
+use base64::Engine;
 use serde_json::{json, Value};
+use sqlx::{PgPool, Row};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -18,25 +24,42 @@ const LOCK_WAIT: Duration = Duration::from_secs(5);
 /// Pause wait is 5 minutes; keep headroom for navigate after Hand back.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5 * 60 + 60);
 
-const TOOLS: &[&str] = &[
+const READ_ONLY_TOOLS: &[&str] = &[
     "browser__navigate",
     "browser__snapshot",
     "browser__screenshot",
     "browser__list_tabs",
 ];
 
+const ACT_TOOLS: &[&str] = &[
+    "browser__click",
+    "browser__type",
+    "browser__select",
+    "browser__press",
+];
+
+pub fn is_browser_act_tool(name: &str) -> bool {
+    ACT_TOOLS.contains(&name)
+}
+
+struct BrowserAgentPolicy {
+    actions_enabled: bool,
+    site_allowlist: Vec<String>,
+}
+
 pub struct BrowserToolSource {
     base_url: String,
     token: String,
     client: reqwest::Client,
     lock: Mutex<()>,
+    pool: Option<PgPool>,
     /// Keeps the bridge token redacted in logs for the process lifetime.
     _secrets: SecretGuard,
 }
 
 impl BrowserToolSource {
     /// Present only when both desktop bridge env vars are set (non-empty).
-    pub fn from_env() -> Option<Arc<Self>> {
+    pub fn from_env(pool: Option<PgPool>) -> Option<Arc<Self>> {
         let base_url = std::env::var(URL_ENV).ok()?.trim().to_string();
         let token = std::env::var(TOKEN_ENV).ok()?.trim().to_string();
         if base_url.is_empty() || token.is_empty() {
@@ -52,8 +75,30 @@ impl BrowserToolSource {
             token,
             client,
             lock: Mutex::new(()),
+            pool,
             _secrets: secrets,
         }))
+    }
+
+    async fn act_tools_enabled(&self, scope: &RunToolScope) -> bool {
+        if !matches!(
+            scope.profile,
+            ContextProfile::HumanChat | ContextProfile::Conversation
+        ) {
+            return false;
+        }
+        let Some(pool) = &self.pool else {
+            return false;
+        };
+        let enabled: Option<bool> = sqlx::query_scalar(
+            "SELECT browser_actions_enabled FROM agents WHERE id = $1",
+        )
+        .bind(scope.agent_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+        enabled == Some(true)
     }
 
     async fn with_lock<T, F, Fut>(&self, f: F) -> Result<T, ToolError>
@@ -73,7 +118,7 @@ impl BrowserToolSource {
         result
     }
 
-    async fn holder_payload(&self, ctx: &ToolCtx<'_>) -> Value {
+    async fn holder_payload(&self, ctx: &ToolCtx<'_>, mode: &str) -> Value {
         let agent_name: String = sqlx::query_scalar("SELECT name FROM agents WHERE id = $1")
             .bind(ctx.scope.agent_id)
             .fetch_optional(ctx.pool)
@@ -83,12 +128,13 @@ impl BrowserToolSource {
             .unwrap_or_else(|| "Agent".into());
 
         let context_label = if let Some(ticket_id) = ctx.scope.ticket_id {
-            let title: Option<String> = sqlx::query_scalar("SELECT title FROM tickets WHERE id = $1")
-                .bind(ticket_id)
-                .fetch_optional(ctx.pool)
-                .await
-                .ok()
-                .flatten();
+            let title: Option<String> =
+                sqlx::query_scalar("SELECT title FROM tickets WHERE id = $1")
+                    .bind(ticket_id)
+                    .fetch_optional(ctx.pool)
+                    .await
+                    .ok()
+                    .flatten();
             match title {
                 Some(t) => format!("ticket \"{t}\""),
                 None => "ticket".into(),
@@ -100,7 +146,7 @@ impl BrowserToolSource {
         json!({
             "agentName": agent_name,
             "contextLabel": context_label,
-            "mode": "read only",
+            "mode": mode,
         })
     }
 
@@ -136,6 +182,355 @@ impl BrowserToolSource {
         }
         Ok(value)
     }
+
+    async fn load_agent_policy(
+        pool: &PgPool,
+        agent_id: Id,
+    ) -> Result<Option<BrowserAgentPolicy>, sqlx::Error> {
+        let row = sqlx::query(
+            "SELECT browser_actions_enabled, browser_site_allowlist FROM agents WHERE id = $1",
+        )
+        .bind(agent_id)
+        .fetch_optional(pool)
+        .await?;
+        Ok(row.map(|r| BrowserAgentPolicy {
+            actions_enabled: r.get("browser_actions_enabled"),
+            site_allowlist: r.get("browser_site_allowlist"),
+        }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn write_act_audit(
+        pool: &PgPool,
+        audit_id: &Id,
+        scope: &RunToolScope,
+        tool_name: &str,
+        url: Option<&str>,
+        element_summary: Option<&str>,
+        screenshot_path: Option<&str>,
+        outcome: &str,
+        error_text: Option<&str>,
+    ) {
+        let _ = sqlx::query(
+            r#"
+            INSERT INTO browser_act_audit (
+                id, agent_id, run_id, chat_session_id, tool_name, url,
+                element_summary, screenshot_path, outcome, error_text
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            "#,
+        )
+        .bind(audit_id)
+        .bind(scope.agent_id)
+        .bind(scope.run_id)
+        .bind(scope.chat_session_id)
+        .bind(tool_name)
+        .bind(url)
+        .bind(element_summary)
+        .bind(screenshot_path)
+        .bind(outcome)
+        .bind(error_text)
+        .execute(pool)
+        .await;
+    }
+
+    async fn capture_audit_screenshot(
+        &self,
+        ctx: &ToolCtx<'_>,
+        audit_id: &Id,
+        tab_id: Option<&str>,
+        holder: &Value,
+    ) -> Option<String> {
+        let mut body = json!({ "holder": holder.clone() });
+        if let Some(t) = tab_id {
+            body["tabId"] = json!(t);
+        }
+        let value = self.post_json("/screenshot", body).await.ok()?;
+        let data = value.get("data").and_then(Value::as_str)?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .ok()?;
+
+        let audit_str = audit_id.to_string();
+        let audit_file = format!("{audit_str}.png");
+        let rel_path = if let Some(chat_id) = ctx.scope.chat_session_id {
+            let cs = chat_id.to_string();
+            format!("chat-sessions/{cs}/browser-act/{audit_file}")
+        } else {
+            let run = ctx.scope.run_id.to_string();
+            format!("runs/{run}/browser-act/{audit_file}")
+        };
+
+        let path = if let Some(chat_id) = ctx.scope.chat_session_id {
+            let cs = chat_id.to_string();
+            crate::providers::artifacts_path(
+                &ctx.state.config.storage.artifacts_dir,
+                &["chat-sessions", &cs, "browser-act", &audit_file],
+            )
+            .ok()?
+        } else {
+            let run = ctx.scope.run_id.to_string();
+            crate::providers::artifacts_path(
+                &ctx.state.config.storage.artifacts_dir,
+                &["runs", &run, "browser-act", &audit_file],
+            )
+            .ok()?
+        };
+
+        if let Some(parent) = path.parent() {
+            let _ = tokio::fs::create_dir_all(parent).await;
+        }
+        if tokio::fs::write(&path, bytes).await.is_err() {
+            return None;
+        }
+        Some(rel_path)
+    }
+
+    fn element_from_describe(value: &Value) -> ElementDescribe {
+        ElementDescribe {
+            role: value
+                .get("role")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            name: value
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            value: value
+                .get("value")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            aria_label: value
+                .get("ariaLabel")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            tag: value
+                .get("tag")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            input_type: value
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            in_form: value
+                .get("inForm")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            is_submit: value
+                .get("isSubmit")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        }
+    }
+
+    fn summarize_element(el: &ElementDescribe, ref_id: &str) -> String {
+        format!(
+            "ref={ref_id} role={} name={} tag={} type={}",
+            el.role, el.name, el.tag, el.input_type
+        )
+    }
+
+    fn action_for_tool(tool_key: &str) -> Option<&'static str> {
+        match tool_key {
+            "browser__click" => Some("click"),
+            "browser__type" => Some("type"),
+            "browser__select" => Some("select"),
+            "browser__press" => Some("press"),
+            _ => None,
+        }
+    }
+
+    async fn call_act_tool(
+        &self,
+        ctx: &ToolCtx<'_>,
+        tool_key: &str,
+        args: &Value,
+    ) -> Result<ToolResult, ToolError> {
+        let action = Self::action_for_tool(tool_key)
+            .ok_or_else(|| ToolError::Internal(anyhow::anyhow!("unknown act tool {tool_key}")))?;
+
+        let ref_id = args
+            .get("ref")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| ToolError::InvalidArgs("ref is required".into()))?;
+        let tab_id = args.get("tabId").and_then(Value::as_str);
+
+        let key = args
+            .get("key")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let text = args
+            .get("text")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+
+        match action {
+            "type" | "select" if text.is_none() => {
+                return Err(ToolError::InvalidArgs("text is required".into()));
+            }
+            "press" if key.is_none() => {
+                return Err(ToolError::InvalidArgs("key is required".into()));
+            }
+            _ => {}
+        }
+
+        let audit_id = Id::new();
+        let pool = ctx.pool;
+
+        let policy = Self::load_agent_policy(pool, ctx.scope.agent_id).await?;
+        let opted_in = policy
+            .as_ref()
+            .is_some_and(|p| p.actions_enabled);
+        if !opted_in {
+            Self::write_act_audit(
+                pool,
+                &audit_id,
+                ctx.scope,
+                tool_key,
+                None,
+                None,
+                None,
+                "refused_not_opted_in",
+                Some("browser actions not enabled for this agent"),
+            )
+            .await;
+            return Err(ToolError::Denied(
+                "browser actions are not enabled for this agent".into(),
+            ));
+        }
+        let allowlist = policy
+            .map(|p| p.site_allowlist)
+            .unwrap_or_default();
+
+        let holder = self.holder_payload(ctx, "acting").await;
+
+        let mut describe_body = json!({ "ref": ref_id, "holder": holder.clone() });
+        if let Some(t) = tab_id {
+            describe_body["tabId"] = json!(t);
+        }
+
+        let describe = match self.post_json("/describe", describe_body).await {
+            Ok(v) => v,
+            Err(e) => {
+                Self::write_act_audit(
+                    pool,
+                    &audit_id,
+                    ctx.scope,
+                    tool_key,
+                    None,
+                    None,
+                    None,
+                    "error",
+                    Some(&e.message()),
+                )
+                .await;
+                return Err(e);
+            }
+        };
+
+        let live_url = describe
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+
+        let screenshot_path = self
+            .capture_audit_screenshot(ctx, &audit_id, tab_id, &holder)
+            .await;
+
+        let el = Self::element_from_describe(&describe);
+        let element_summary = Self::summarize_element(&el, ref_id);
+
+        if !url_host_allowed(&live_url, &allowlist) {
+            Self::write_act_audit(
+                pool,
+                &audit_id,
+                ctx.scope,
+                tool_key,
+                Some(&live_url),
+                Some(&element_summary),
+                screenshot_path.as_deref(),
+                "refused_off_list",
+                Some("URL host not on agent browser site allowlist"),
+            )
+            .await;
+            return Err(ToolError::Denied(
+                "this page's host is not on the agent browser site allowlist".into(),
+            ));
+        }
+
+        if let Some(reason) = classify_commit(action, &el, key) {
+            let msg = reason.as_message();
+            Self::write_act_audit(
+                pool,
+                &audit_id,
+                ctx.scope,
+                tool_key,
+                Some(&live_url),
+                Some(&element_summary),
+                screenshot_path.as_deref(),
+                "refused_commit",
+                Some(&msg),
+            )
+            .await;
+            return Err(ToolError::InvalidArgs(msg));
+        }
+
+        let mut act_body = json!({
+            "action": action,
+            "ref": ref_id,
+            "holder": holder,
+        });
+        if let Some(t) = tab_id {
+            act_body["tabId"] = json!(t);
+        }
+        if let Some(t) = text {
+            act_body["text"] = json!(t);
+        }
+        if let Some(k) = key {
+            act_body["key"] = json!(k);
+        }
+
+        match self.post_json("/act", act_body).await {
+            Ok(value) => {
+                Self::write_act_audit(
+                    pool,
+                    &audit_id,
+                    ctx.scope,
+                    tool_key,
+                    Some(&live_url),
+                    Some(&element_summary),
+                    screenshot_path.as_deref(),
+                    "allowed",
+                    None,
+                )
+                .await;
+                Ok(json_text(value))
+            }
+            Err(e) => {
+                Self::write_act_audit(
+                    pool,
+                    &audit_id,
+                    ctx.scope,
+                    tool_key,
+                    Some(&live_url),
+                    Some(&element_summary),
+                    screenshot_path.as_deref(),
+                    "error",
+                    Some(&e.message()),
+                )
+                .await;
+                Err(e)
+            }
+        }
+    }
 }
 
 #[async_trait]
@@ -144,21 +539,16 @@ impl ToolSource for BrowserToolSource {
         SourceKind::Core
     }
 
-    async fn list(&self, _scope: &RunToolScope) -> Vec<SourcedTool> {
-        TOOLS
+    async fn list(&self, scope: &RunToolScope) -> Vec<SourcedTool> {
+        let mut tools: Vec<SourcedTool> = READ_ONLY_TOOLS
             .iter()
-            .map(|name| SourcedTool {
-                def: ToolDefinition {
-                    name: (*name).to_string(),
-                    description: description(name).to_string(),
-                    input_schema: input_schema(name),
-                    read_only: true,
-                },
-                source: SourceKind::Core,
-                plugin_id: None,
-                key: (*name).to_string(),
-            })
-            .collect()
+            .map(|name| sourced_tool(name, true))
+            .collect();
+
+        if self.act_tools_enabled(scope).await {
+            tools.extend(ACT_TOOLS.iter().map(|name| sourced_tool(name, false)));
+        }
+        tools
     }
 
     async fn call(
@@ -168,7 +558,7 @@ impl ToolSource for BrowserToolSource {
         args: Value,
     ) -> Result<ToolResult, ToolError> {
         self.with_lock(|| async {
-            let holder = self.holder_payload(ctx).await;
+            let read_only_holder = self.holder_payload(ctx, "read only").await;
             match tool.key.as_str() {
                 "browser__navigate" => {
                     let url = args
@@ -176,7 +566,7 @@ impl ToolSource for BrowserToolSource {
                         .and_then(Value::as_str)
                         .filter(|s| !s.is_empty())
                         .ok_or_else(|| ToolError::InvalidArgs("url is required".into()))?;
-                    let mut body = json!({ "url": url, "holder": holder });
+                    let mut body = json!({ "url": url, "holder": read_only_holder });
                     if let Some(tab_id) = args.get("tabId").and_then(Value::as_str) {
                         body["tabId"] = json!(tab_id);
                     }
@@ -184,7 +574,7 @@ impl ToolSource for BrowserToolSource {
                     Ok(json_text(value))
                 }
                 "browser__snapshot" => {
-                    let mut body = json!({ "holder": holder });
+                    let mut body = json!({ "holder": read_only_holder });
                     if let Some(tab_id) = args.get("tabId").and_then(Value::as_str) {
                         body["tabId"] = json!(tab_id);
                     }
@@ -200,14 +590,16 @@ impl ToolSource for BrowserToolSource {
                     });
                     Ok(ToolResult {
                         content: vec![
-                            ToolContent::Text(serde_json::to_string_pretty(&meta).unwrap_or_default()),
+                            ToolContent::Text(
+                                serde_json::to_string_pretty(&meta).unwrap_or_default(),
+                            ),
                             ToolContent::Text(text.to_string()),
                         ],
                         is_error: false,
                     })
                 }
                 "browser__screenshot" => {
-                    let mut body = json!({ "holder": holder });
+                    let mut body = json!({ "holder": read_only_holder });
                     if let Some(tab_id) = args.get("tabId").and_then(Value::as_str) {
                         body["tabId"] = json!(tab_id);
                     }
@@ -229,7 +621,9 @@ impl ToolSource for BrowserToolSource {
                     });
                     Ok(ToolResult {
                         content: vec![
-                            ToolContent::Text(serde_json::to_string_pretty(&meta).unwrap_or_default()),
+                            ToolContent::Text(
+                                serde_json::to_string_pretty(&meta).unwrap_or_default(),
+                            ),
                             ToolContent::Image {
                                 data,
                                 mime_type: mime,
@@ -239,9 +633,12 @@ impl ToolSource for BrowserToolSource {
                     })
                 }
                 "browser__list_tabs" => {
-                    let body = json!({ "holder": holder });
+                    let body = json!({ "holder": read_only_holder });
                     let value = self.post_json("/tabs", body).await?;
                     Ok(json_text(value))
+                }
+                "browser__click" | "browser__type" | "browser__select" | "browser__press" => {
+                    self.call_act_tool(ctx, tool.key.as_str(), &args).await
                 }
                 other => Err(ToolError::Internal(anyhow::anyhow!(
                     "unknown browser tool {other}"
@@ -249,6 +646,20 @@ impl ToolSource for BrowserToolSource {
             }
         })
         .await
+    }
+}
+
+fn sourced_tool(name: &str, read_only: bool) -> SourcedTool {
+    SourcedTool {
+        def: ToolDefinition {
+            name: name.to_string(),
+            description: description(name).to_string(),
+            input_schema: input_schema(name),
+            read_only,
+        },
+        source: SourceKind::Core,
+        plugin_id: None,
+        key: name.to_string(),
     }
 }
 
@@ -269,6 +680,18 @@ fn description(name: &str) -> &'static str {
             "Capture a PNG screenshot of the active (or specified) agent browser tab."
         }
         "browser__list_tabs" => "List open agent browser tabs and the active tab id.",
+        "browser__click" => {
+            "Click a snapshot ref in the agent browser. Requires admin opt-in and site allowlist."
+        }
+        "browser__type" => {
+            "Type text into an input ref. Requires admin opt-in and site allowlist."
+        }
+        "browser__select" => {
+            "Select an option on a control ref (text is the option value). Requires opt-in and allowlist."
+        }
+        "browser__press" => {
+            "Press a key on a focused ref (e.g. Enter). Commit-like actions need human approval."
+        }
         _ => "",
     }
 }
@@ -288,6 +711,29 @@ fn input_schema(name: &str) -> Value {
             }),
             &[],
         ),
+        "browser__click" => object(
+            json!({
+                "ref": { "type": "string", "description": "Snapshot ref (e.g. e3)." },
+                "tabId": { "type": "string", "description": "Optional agent tab id." },
+            }),
+            &["ref"],
+        ),
+        "browser__type" | "browser__select" => object(
+            json!({
+                "ref": { "type": "string" },
+                "text": { "type": "string" },
+                "tabId": { "type": "string", "description": "Optional agent tab id." },
+            }),
+            &["ref", "text"],
+        ),
+        "browser__press" => object(
+            json!({
+                "ref": { "type": "string" },
+                "key": { "type": "string", "description": "Key name (e.g. Enter)." },
+                "tabId": { "type": "string", "description": "Optional agent tab id." },
+            }),
+            &["ref", "key"],
+        ),
         _ => object(json!({}), &[]),
     }
 }
@@ -295,8 +741,6 @@ fn input_schema(name: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::context_profile::ContextProfile;
-    use crate::domain::Id;
     use crate::mcp::token::RunToolScope;
     use std::time::Instant;
 
@@ -315,7 +759,14 @@ mod tests {
         }
     }
 
-    fn test_source(url: &str, token: &str) -> Arc<BrowserToolSource> {
+    fn conversation_scope() -> RunToolScope {
+        let mut s = scope();
+        s.profile = ContextProfile::Conversation;
+        s.job_type = "chat_turn".into();
+        s
+    }
+
+    fn test_source(url: &str, token: &str, pool: Option<PgPool>) -> Arc<BrowserToolSource> {
         Arc::new(BrowserToolSource {
             base_url: url.trim_end_matches('/').to_string(),
             token: token.to_string(),
@@ -324,8 +775,17 @@ mod tests {
                 .build()
                 .unwrap(),
             lock: Mutex::new(()),
+            pool,
             _secrets: SecretGuard::register([(TOKEN_ENV, token.to_string())]),
         })
+    }
+
+    fn browser_act_names(tools: &[SourcedTool]) -> Vec<String> {
+        tools
+            .iter()
+            .filter(|t| is_browser_act_tool(&t.def.name))
+            .map(|t| t.def.name.clone())
+            .collect()
     }
 
     #[test]
@@ -345,7 +805,7 @@ mod tests {
 
     #[tokio::test]
     async fn lists_four_read_only_tools_when_constructed() {
-        let source = test_source("http://127.0.0.1:9", "tok");
+        let source = test_source("http://127.0.0.1:9", "tok", None);
         let tools = source.list(&scope()).await;
         assert_eq!(tools.len(), 4);
         for t in &tools {
@@ -367,8 +827,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn is_browser_act_list_empty_without_opt_in_pool_none() {
+        let source = test_source("http://127.0.0.1:9", "tok", None);
+        let tools = source.list(&conversation_scope()).await;
+        assert_eq!(tools.len(), 4);
+        assert!(browser_act_names(&tools).is_empty());
+    }
+
+    #[tokio::test]
     async fn second_call_waits_then_reports_browser_busy() {
-        let source = test_source("http://127.0.0.1:9", "tok");
+        let source = test_source("http://127.0.0.1:9", "tok", None);
         let hold_guard = source.lock.lock().await;
         let started = Instant::now();
         let err = source
@@ -409,7 +877,7 @@ mod tests {
     async fn registry_lists_browser_tools_with_read_only_hint() {
         use crate::mcp::registry::ToolRegistry;
         use crate::mcp::source::{CoreToolSource, SkillToolSource};
-        let browser = test_source("http://127.0.0.1:9", "tok");
+        let browser = test_source("http://127.0.0.1:9", "tok", None);
         let registry = ToolRegistry::new(vec![
             Arc::new(CoreToolSource),
             Arc::new(SkillToolSource),

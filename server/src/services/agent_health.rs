@@ -126,6 +126,8 @@ mod tests {
             model_provider: model_provider.map(Into::into),
             model: None,
             thinking_level: None,
+            browser_actions_enabled: false,
+            browser_site_allowlist: vec![],
             enabled: true,
             preset_source: None,
             created_at: now,

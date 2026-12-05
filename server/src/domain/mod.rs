@@ -2,6 +2,8 @@ pub mod agent;
 pub mod agent_health;
 pub mod attachment;
 pub mod board;
+pub mod browser_commit;
+pub mod browser_host;
 pub mod chat_action;
 pub mod chat_message;
 pub mod chat_session;

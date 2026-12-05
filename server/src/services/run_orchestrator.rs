@@ -1491,6 +1491,8 @@ mod tests {
             model_provider: None,
             model: None,
             thinking_level: None,
+            browser_actions_enabled: false,
+            browser_site_allowlist: vec![],
             enabled,
             preset_source: Some(key.into()),
             created_at: time::OffsetDateTime::now_utc(),

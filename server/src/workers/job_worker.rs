@@ -1977,6 +1977,8 @@ mod tests {
             model_provider: None,
             model: None,
             thinking_level: None,
+            browser_actions_enabled: false,
+            browser_site_allowlist: vec![],
             enabled: true,
             preset_source: preset_source.map(str::to_string),
             created_at: OffsetDateTime::now_utc(),

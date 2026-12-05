@@ -45,6 +45,8 @@ export interface AgentFormValues {
   model: string;
   /** `''` leaves the choice to the CLI. */
   thinkingLevel: ThinkingLevel | '';
+  browserActionsEnabled: boolean;
+  browserSiteAllowlist: string[];
   enabled: boolean;
   pluginIds: string[];
 }
@@ -76,6 +78,8 @@ export function agentToFormValues(agent: Agent): AgentFormValues {
     modelProvider: agent.modelProvider?.trim() ?? '',
     model: agent.model?.trim() ?? '',
     thinkingLevel: agent.thinkingLevel ?? '',
+    browserActionsEnabled: agent.browserActionsEnabled ?? false,
+    browserSiteAllowlist: [...(agent.browserSiteAllowlist ?? [])],
     enabled: agent.enabled,
     pluginIds: [],
   };
@@ -95,9 +99,23 @@ export function presetToFormValues(
     modelProvider: '',
     model: '',
     thinkingLevel: '',
+    browserActionsEnabled: false,
+    browserSiteAllowlist: [],
     enabled: true,
     pluginIds: [],
   };
+}
+
+/** Normalize a site chip entry to a bare hostname, or null if unusable. */
+export function normalizeBrowserSite(raw: string): string | null {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+  const withoutScheme = trimmed.replace(/^https?:\/\//, '');
+  const host = withoutScheme.split(/[/?#]/)[0]?.replace(/:\d+$/, '') ?? '';
+  if (!host || !/^[a-z0-9.-]+$/.test(host) || host.startsWith('.') || host.endsWith('.')) {
+    return null;
+  }
+  return host;
 }
 
 /** `cursor-agent login` in the Cursor sign-in line is inline code, not backtick characters. */
@@ -274,6 +292,7 @@ export function AgentForm({
 }: AgentFormProps) {
   const [localError, setLocalError] = useState<string | null>(null);
   const [signInOpen, setSignInOpen] = useState(false);
+  const [siteDraft, setSiteDraft] = useState('');
   const pluginsRef = useRef<HTMLFieldSetElement>(null);
   const showModelFields = values.connector !== 'mock';
   const {
@@ -670,6 +689,111 @@ export function AgentForm({
           />
         </div>
       )}
+
+      <fieldset className="rounded-lg border border-border bg-surface p-3.5">
+        <legend className="px-1 font-body text-sm font-medium text-bark-800">
+          {AGENT_COPY.browserActionsHeading}
+        </legend>
+        <div className="flex min-h-11 items-center justify-between gap-3">
+          <div>
+            <p className="font-body text-sm font-medium text-bark-800">
+              {AGENT_COPY.browserActionsToggle}
+            </p>
+            <p className="font-body text-xs text-text-secondary">
+              {values.browserActionsEnabled
+                ? AGENT_COPY.browserActionsHintOn
+                : AGENT_COPY.browserActionsHintOff}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={values.browserActionsEnabled}
+            aria-label={AGENT_COPY.browserActionsToggle}
+            onClick={() =>
+              updateField('browserActionsEnabled', !values.browserActionsEnabled)
+            }
+            className={`relative h-[26px] w-11 shrink-0 rounded-full transition-colors duration-fast ${
+              values.browserActionsEnabled ? 'bg-moss-600' : 'bg-bark-200'
+            }`}
+          >
+            <span
+              className={`absolute top-[3px] h-5 w-5 rounded-full bg-white transition-[left,right] duration-fast ${
+                values.browserActionsEnabled ? 'right-[3px]' : 'left-[3px]'
+              }`}
+            />
+          </button>
+        </div>
+        {values.browserActionsEnabled && (
+          <div className="mt-3 space-y-2">
+            <div className="flex flex-wrap gap-1.5">
+              {values.browserSiteAllowlist.map((host) => (
+                <span
+                  key={host}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-white py-0.5 pl-2.5 pr-1 font-body text-sm text-bark-800"
+                >
+                  {host}
+                  <button
+                    type="button"
+                    aria-label={AGENT_COPY.browserSiteRemove.replace('{host}', host)}
+                    onClick={() =>
+                      updateField(
+                        'browserSiteAllowlist',
+                        values.browserSiteAllowlist.filter((h) => h !== host),
+                      )
+                    }
+                    className="flex h-8 w-8 items-center justify-center rounded-full text-text-secondary hover:bg-bark-100 hover:text-bark-800"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                aria-label={AGENT_COPY.browserSiteAdd}
+                value={siteDraft}
+                onChange={(e) => setSiteDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter') return;
+                  e.preventDefault();
+                  const host = normalizeBrowserSite(siteDraft);
+                  if (!host) return;
+                  if (!values.browserSiteAllowlist.includes(host)) {
+                    updateField('browserSiteAllowlist', [
+                      ...values.browserSiteAllowlist,
+                      host,
+                    ]);
+                  }
+                  setSiteDraft('');
+                }}
+                placeholder={AGENT_COPY.browserSitePlaceholder}
+                className="min-h-11 min-w-[10rem] flex-1 rounded-lg border border-border bg-white px-2.5 font-body text-sm text-bark-800"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const host = normalizeBrowserSite(siteDraft);
+                  if (!host) return;
+                  if (!values.browserSiteAllowlist.includes(host)) {
+                    updateField('browserSiteAllowlist', [
+                      ...values.browserSiteAllowlist,
+                      host,
+                    ]);
+                  }
+                  setSiteDraft('');
+                }}
+                className="min-h-11 rounded-lg border border-border bg-surface px-4 font-body text-sm font-medium text-bark-800 hover:border-bark-300"
+              >
+                {AGENT_COPY.browserSiteAdd}
+              </button>
+            </div>
+            <p className="font-body text-xs text-text-secondary">
+              {AGENT_COPY.browserSiteSubdomains}
+            </p>
+          </div>
+        )}
+      </fieldset>
 
       {mode === 'edit' && (
         <label className="flex items-center gap-2">

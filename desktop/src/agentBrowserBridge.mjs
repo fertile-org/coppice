@@ -152,6 +152,41 @@ export function startAgentBrowserBridge({
         return;
       }
 
+      if (method === 'POST' && path === '/describe') {
+        const body = await readJson(req);
+        const result = await runBridgeOp(
+          agentBrowser,
+          body.holder,
+          () =>
+            agentBrowser.describeElement({
+              tabId: body.tabId ?? null,
+              ref: body.ref,
+            }),
+          pauseWaitMs,
+        );
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (method === 'POST' && path === '/act') {
+        const body = await readJson(req);
+        const result = await runBridgeOp(
+          agentBrowser,
+          body.holder,
+          () =>
+            agentBrowser.actOnElement({
+              tabId: body.tabId ?? null,
+              action: body.action,
+              ref: body.ref,
+              text: body.text,
+              key: body.key,
+            }),
+          pauseWaitMs,
+        );
+        sendJson(res, 200, result);
+        return;
+      }
+
       sendJson(res, 404, { error: 'not found' });
     } catch (err) {
       sendJson(res, 400, { error: err?.message || String(err) });

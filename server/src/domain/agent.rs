@@ -89,6 +89,10 @@ pub struct Agent {
     pub model_provider: Option<String>,
     pub model: Option<String>,
     pub thinking_level: Option<ThinkingLevel>,
+    /// When true, chat profiles may list browser act tools (desktop bridge only).
+    pub browser_actions_enabled: bool,
+    /// Hostnames this agent may act on when browser actions are enabled.
+    pub browser_site_allowlist: Vec<String>,
     pub enabled: bool,
     pub preset_source: Option<String>,
     pub created_at: OffsetDateTime,
@@ -110,6 +114,8 @@ mod tests {
             model_provider: None,
             model: None,
             thinking_level: None,
+            browser_actions_enabled: false,
+            browser_site_allowlist: vec![],
             enabled: true,
             preset_source: preset.map(str::to_string),
             created_at: OffsetDateTime::from_unix_timestamp(created_at).unwrap(),

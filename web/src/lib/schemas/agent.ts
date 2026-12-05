@@ -16,6 +16,8 @@ export const createAgentSchema = z.object({
   modelProvider: z.string().optional(),
   model: z.string().optional(),
   thinkingLevel: thinkingLevelSchema.optional(),
+  browserActionsEnabled: z.boolean().optional(),
+  browserSiteAllowlist: z.array(z.string()).optional(),
   enabled: z.boolean().optional(),
 });
 
@@ -30,6 +32,8 @@ export const updateAgentSchema = z.object({
   modelProvider: z.string().nullable().optional(),
   model: z.string().nullable().optional(),
   thinkingLevel: thinkingLevelSchema.nullable().optional(),
+  browserActionsEnabled: z.boolean().optional(),
+  browserSiteAllowlist: z.array(z.string()).optional(),
   enabled: z.boolean().optional(),
 });
 

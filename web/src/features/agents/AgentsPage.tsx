@@ -184,6 +184,10 @@ function CreateAgentDialog({
           modelProvider: formValues.modelProvider || undefined,
           model: formValues.model || undefined,
           thinkingLevel: formValues.thinkingLevel || undefined,
+          browserActionsEnabled: formValues.browserActionsEnabled || undefined,
+          browserSiteAllowlist: formValues.browserActionsEnabled
+            ? formValues.browserSiteAllowlist
+            : undefined,
         });
         if (agent.connectorTurnedOn?.displayName) {
           toast.success(turnedOnToast(agent.connectorTurnedOn.displayName));
@@ -328,6 +332,8 @@ function EditAgentDialog({
         modelProvider: formValues.modelProvider.trim() ? formValues.modelProvider.trim() : null,
         model: formValues.model.trim() ? formValues.model.trim() : null,
         thinkingLevel: formValues.thinkingLevel || null,
+        browserActionsEnabled: formValues.browserActionsEnabled,
+        browserSiteAllowlist: formValues.browserSiteAllowlist,
         enabled: formValues.enabled,
       });
       if (agent.connectorTurnedOn?.displayName) {

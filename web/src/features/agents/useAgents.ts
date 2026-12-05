@@ -35,6 +35,8 @@ export interface Agent {
   modelProvider?: string | null;
   model?: string | null;
   thinkingLevel?: ThinkingLevel | null;
+  browserActionsEnabled?: boolean;
+  browserSiteAllowlist?: string[];
   health: 'unknown' | 'healthy' | 'missing_config' | 'unhealthy';
   healthDetail?: string | null;
   enabled: boolean;

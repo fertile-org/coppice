@@ -51,26 +51,58 @@ function fakeWebContents() {
       detach() {
         debuggerAttached = false;
       },
-      async sendCommand(method) {
-        if (method !== 'Accessibility.getFullAXTree') {
-          throw new Error(`unexpected CDP ${method}`);
+      async sendCommand(method, params = {}) {
+        if (method === 'Accessibility.getFullAXTree') {
+          return {
+            nodes: [
+              {
+                nodeId: '1',
+                role: { value: 'RootWebArea' },
+                name: { value: 'Example' },
+                childIds: ['2', '3'],
+              },
+              {
+                nodeId: '2',
+                role: { value: 'heading' },
+                name: { value: 'Hello' },
+                backendDOMNodeId: 10,
+                childIds: [],
+              },
+              {
+                nodeId: '3',
+                role: { value: 'button' },
+                name: { value: 'Preview' },
+                backendDOMNodeId: 11,
+                childIds: [],
+              },
+            ],
+          };
         }
-        return {
-          nodes: [
-            {
-              nodeId: '1',
-              role: { value: 'RootWebArea' },
-              name: { value: 'Example' },
-              childIds: ['2'],
-            },
-            {
-              nodeId: '2',
-              role: { value: 'heading' },
-              name: { value: 'Hello' },
-              childIds: [],
-            },
-          ],
-        };
+        if (method === 'DOM.resolveNode') {
+          return { object: { objectId: `obj-${params.backendNodeId}` } };
+        }
+        if (method === 'Runtime.callFunctionOn') {
+          const fn = params.functionDeclaration || '';
+          if (fn.includes('getBoundingClientRect')) {
+            return {
+              result: {
+                value: {
+                  tag: 'button',
+                  type: 'button',
+                  ariaLabel: '',
+                  inForm: false,
+                  isSubmit: false,
+                  bounds: { x: 10, y: 20, width: 80, height: 32 },
+                },
+              },
+            };
+          }
+          return { result: { value: null } };
+        }
+        if (method === 'Input.dispatchKeyEvent') {
+          return {};
+        }
+        throw new Error(`unexpected CDP ${method}`);
       },
     },
     async capturePage() {
@@ -158,13 +190,13 @@ test('generateBridgeToken returns a long hex secret', () => {
   assert.match(token, /^[0-9a-f]{64}$/);
 });
 
-test('formatAxTree flattens role and name', () => {
+test('formatAxTree flattens role and name with refs', () => {
   const text = formatAxTree([
     { nodeId: '1', role: { value: 'RootWebArea' }, name: { value: 'Page' }, childIds: ['2'] },
     { nodeId: '2', role: { value: 'button' }, name: { value: 'Go' }, childIds: [] },
   ]);
-  assert.match(text, /RootWebArea "Page"/);
-  assert.match(text, /button "Go"/);
+  assert.match(text, /RootWebArea \[ref=e1\] "Page"/);
+  assert.match(text, /button \[ref=e2\] "Go"/);
 });
 
 test('bridge rejects missing or wrong token', async () => {
@@ -203,7 +235,37 @@ test('bridge listens on 127.0.0.1 only and serves agent-partition tabs', async (
 
   const snap = await request(`${url}/snapshot`, { method: 'POST', token, body: {} });
   assert.equal(snap.status, 200);
-  assert.match(snap.json.text, /heading "Hello"/);
+  assert.match(snap.json.text, /heading \[ref=e2\] "Hello"/);
+  assert.match(snap.json.text, /button \[ref=e3\] "Preview"/);
+
+  const desc = await request(`${url}/describe`, {
+    method: 'POST',
+    token,
+    body: { ref: 'e3' },
+  });
+  assert.equal(desc.status, 200);
+  assert.equal(desc.json.role, 'button');
+  assert.equal(desc.json.name, 'Preview');
+  assert.equal(desc.json.tag, 'button');
+  assert.equal(desc.json.url, 'https://example.com');
+
+  const act = await request(`${url}/act`, {
+    method: 'POST',
+    token,
+    body: { action: 'click', ref: 'e3' },
+  });
+  assert.equal(act.status, 200);
+  assert.equal(act.json.action, 'click');
+  assert.equal(act.json.ref, 'e3');
+  assert.equal(act.json.urlBefore, 'https://example.com');
+
+  const refusedCommit = await request(`${url}/describe`, {
+    method: 'POST',
+    token,
+    body: { ref: 'missing' },
+  });
+  assert.equal(refusedCommit.status, 400);
+  assert.match(refusedCommit.json.error, /stale ref|Unknown/);
 
   const shot = await request(`${url}/screenshot`, { method: 'POST', token, body: {} });
   assert.equal(shot.status, 200);
@@ -280,7 +342,7 @@ test('take over blocks the next bridge call until hand back', async () => {
   browser.handBack();
   const second = await secondPromise;
   assert.equal(second.status, 200);
-  assert.match(second.json.text, /heading "Hello"/);
+  assert.match(second.json.text, /heading \[ref=e\d+\] "Hello"/);
   assert.equal(browser.getState().paused, false);
 
   await bridge.close();

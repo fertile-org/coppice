@@ -1,6 +1,6 @@
 ---
 name: coppice-browser
-description: Guidance for desktop agent browser tools (browser__navigate / snapshot / screenshot / list_tabs). Load when those tools appear in the gateway list.
+description: Guidance for desktop agent browser tools (browser__navigate / snapshot / screenshot / list_tabs, and optional act tools). Load when those tools appear in the gateway list.
 ---
 
 ## Coppice platform rules — agent browser
@@ -14,8 +14,15 @@ These tools exist only in the **desktop app** (Electron agent pane). They are ab
 ### Usage
 1. `browser__list_tabs` if you need the active tab id.
 2. `browser__navigate` with an http(s) URL; wait finishes inside the tool.
-3. `browser__snapshot` for structure/text; `browser__screenshot` for a PNG when layout matters.
+3. `browser__snapshot` for structure/text (nodes include `[ref=eN]`); `browser__screenshot` for a PNG when layout matters.
 4. One browser call at a time — a second call while another runs gets "browser busy".
 
+### Act tools (opt-in, chat only)
+When `browser__click` / `browser__type` / `browser__select` / `browser__press` appear in the tool list, this agent opted in and you are in a chat profile:
+1. Snapshot first and use a fresh `ref` from that snapshot.
+2. Act only on allowlisted hosts; off-list hosts are refused before mutation.
+3. Posting, sending, deleting, form submits, and Enter-in-form are refused with an error containing `needs approval` — the page is not changed. Do not invent an approve button; ask the human in chat.
+4. Empty allowlist means every act is refused as off-list.
+
 ### Out of scope
-No click/type/act tools here. Take over / Hand back UI is separate. Do not invent CDP or remote-debugging ports.
+Take over / Hand back UI is separate. Do not invent CDP or remote-debugging ports.

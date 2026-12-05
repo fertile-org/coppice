@@ -48,6 +48,8 @@ function baseValues(overrides: Partial<AgentFormValues> = {}): AgentFormValues {
     modelProvider: '',
     model: '',
     thinkingLevel: '',
+    browserActionsEnabled: false,
+    browserSiteAllowlist: [],
     enabled: true,
     pluginIds: [],
     ...overrides,

@@ -493,19 +493,34 @@ fn is_design_tool(name: &str) -> bool {
     name.starts_with("design__")
 }
 
+fn is_browser_act_tool(name: &str) -> bool {
+    crate::mcp::browser_source::is_browser_act_tool(name)
+}
+
 fn allowed_for(profile: ContextProfile, job_type: &str, def: &ToolDefinition) -> bool {
     // Plugin builder plan/build: result_submit only (no ticket/knowledge/design/skills/proxy).
     if crate::domain::plugin_build::is_plugin_build_job(job_type) {
         return def.name == REPLY_TOOL;
     }
     if crate::domain::workflow::is_read_only_job(job_type) {
-        return def.read_only || def.name == REPLY_TOOL || is_design_tool(&def.name);
+        return def.read_only
+            || def.name == REPLY_TOOL
+            || is_design_tool(&def.name)
+            || is_browser_act_tool(&def.name);
     }
     match profile {
         ContextProfile::HumanChat | ContextProfile::Conversation => {
-            def.read_only || def.name == REPLY_TOOL || is_design_tool(&def.name)
+            def.read_only
+                || def.name == REPLY_TOOL
+                || is_design_tool(&def.name)
+                || is_browser_act_tool(&def.name)
         }
         ContextProfile::Full | ContextProfile::HumanAgent | ContextProfile::KnowledgeCompaction => {
+            // Act tools are chat-only; Full/ticket profiles never list them (source filters),
+            // and must not pass the filter if a source misfires.
+            if is_browser_act_tool(&def.name) {
+                return false;
+            }
             true
         }
         ContextProfile::ConnectorCheck => crate::mcp::catalog::core_tools_for(profile)
@@ -882,6 +897,33 @@ mod tests {
             "conversation",
             &ToolDefinition {
                 name: "comment_post".into(),
+                description: String::new(),
+                input_schema: serde_json::json!({"type":"object"}),
+                read_only: false,
+            }
+        ));
+    }
+
+    #[test]
+    fn chat_profiles_keep_browser_act_tools_full_drops_them() {
+        let click = ToolDefinition {
+            name: "browser__click".into(),
+            description: String::new(),
+            input_schema: serde_json::json!({"type":"object"}),
+            read_only: false,
+        };
+        assert!(allowed_for(
+            ContextProfile::Conversation,
+            "chat_turn",
+            &click
+        ));
+        assert!(allowed_for(ContextProfile::HumanChat, "chat_turn", &click));
+        assert!(!allowed_for(ContextProfile::Full, "work_on_ticket", &click));
+        assert!(!allowed_for(
+            ContextProfile::Full,
+            "work_on_ticket",
+            &ToolDefinition {
+                name: "browser__type".into(),
                 description: String::new(),
                 input_schema: serde_json::json!({"type":"object"}),
                 read_only: false,

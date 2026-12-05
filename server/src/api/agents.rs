@@ -47,6 +47,8 @@ struct AgentResponse {
     model_provider: Option<String>,
     model: Option<String>,
     thinking_level: Option<&'static str>,
+    browser_actions_enabled: bool,
+    browser_site_allowlist: Vec<String>,
     health: String,
     health_detail: Option<String>,
     enabled: bool,
@@ -88,6 +90,8 @@ struct CreateAgentBody {
     model_provider: Option<String>,
     model: Option<String>,
     thinking_level: Option<String>,
+    browser_actions_enabled: Option<bool>,
+    browser_site_allowlist: Option<Vec<String>>,
     enabled: Option<bool>,
 }
 
@@ -116,6 +120,8 @@ struct UpdateAgentBody {
     /// Missing keeps the saved level. JSON `null` or `""` clears it.
     #[serde(default, deserialize_with = "deserialize_present_nullable")]
     thinking_level: Option<Option<String>>,
+    browser_actions_enabled: Option<bool>,
+    browser_site_allowlist: Option<Vec<String>>,
     enabled: Option<bool>,
 }
 
@@ -150,6 +156,8 @@ fn agent_to_response_with_turn_on(
         model_provider: agent.model_provider,
         model: agent.model,
         thinking_level: agent.thinking_level.map(ThinkingLevel::as_str),
+        browser_actions_enabled: agent.browser_actions_enabled,
+        browser_site_allowlist: agent.browser_site_allowlist,
         health: health_status_to_str(record.status).into(),
         health_detail: record.detail,
         enabled: agent.enabled,
@@ -282,6 +290,29 @@ async fn create_agent(
             .map_err(map_error)?
     };
 
+    // Create ignores browser fields in the insert (DB defaults). Apply them via update when set.
+    let agent = if body.browser_actions_enabled.is_some() || body.browser_site_allowlist.is_some() {
+        service
+            .update(
+                agent.id,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                body.browser_actions_enabled,
+                body.browser_site_allowlist.as_deref(),
+                None,
+            )
+            .await
+            .map_err(map_error)?
+    } else {
+        agent
+    };
+
     Ok((
         StatusCode::CREATED,
         Json(agent_to_response_with_turn_on(
@@ -327,6 +358,8 @@ async fn update_agent(
             body.model_provider.as_ref().map(|value| value.as_deref()),
             body.model.as_ref().map(|value| value.as_deref()),
             body.thinking_level.as_ref().map(|value| value.as_deref()),
+            body.browser_actions_enabled,
+            body.browser_site_allowlist.as_deref(),
             body.enabled,
         )
         .await

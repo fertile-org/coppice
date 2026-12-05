@@ -232,7 +232,9 @@ impl AppState {
         use crate::mcp::source::{CoreToolSource, SkillToolSource, ToolSource};
         let mut sources: Vec<Arc<dyn ToolSource>> =
             vec![Arc::new(CoreToolSource), Arc::new(SkillToolSource)];
-        if let Some(browser) = crate::mcp::browser_source::BrowserToolSource::from_env() {
+        if let Some(browser) =
+            crate::mcp::browser_source::BrowserToolSource::from_env(db.cloned())
+        {
             sources.push(browser);
         }
         if let Some(db) = db {

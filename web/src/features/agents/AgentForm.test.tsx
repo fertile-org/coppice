@@ -104,6 +104,8 @@ function baseValues(overrides: Partial<AgentFormValues> = {}): AgentFormValues {
     modelProvider: '',
     model: '',
     thinkingLevel: '',
+    browserActionsEnabled: false,
+    browserSiteAllowlist: [],
     enabled: true,
     pluginIds: [],
     ...overrides,
@@ -386,6 +388,33 @@ describe('AgentForm thinking level', () => {
       />,
     );
     expect(screen.getByRole('combobox', { name: 'Thinking level' })).toHaveTextContent('Max');
+  });
+
+  it('exposes browser actions toggle and site chips', async () => {
+    const onSubmit = vi.fn();
+    render(
+      <Harness
+        initial={baseValues({ systemPrompt: 'Help' })}
+        onSubmit={onSubmit}
+        connectorOptions={[{ id: 'mock', displayName: 'Mock' }]}
+      />,
+    );
+
+    const toggle = screen.getByRole('switch', { name: 'Let this agent click and type' });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+
+    fireEvent.change(screen.getByLabelText('Add site'), {
+      target: { value: 'https://Example.com/path' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add site' }));
+    expect(screen.getByText('example.com')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0].browserActionsEnabled).toBe(true);
+    expect(onSubmit.mock.calls[0][0].browserSiteAllowlist).toEqual(['example.com']);
   });
 
   it('clears a hidden level on submit', async () => {

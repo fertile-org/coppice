@@ -197,7 +197,15 @@ export function createAgentBrowser(deps) {
       typeof input?.contextLabel === 'string' && input.contextLabel.trim()
         ? input.contextLabel.trim()
         : 'chat';
-    return { agentName, contextLabel, mode: 'read only' };
+    const mode =
+      typeof input?.mode === 'string' && input.mode.trim()
+        ? input.mode.trim()
+        : 'read only';
+    return { agentName, contextLabel, mode };
+  }
+
+  function clearTabRefs(tab) {
+    if (tab) tab.refMap = new Map();
   }
 
   function clearHolderIdleTimer() {
@@ -358,18 +366,21 @@ export function createAgentBrowser(deps) {
     wc.on('did-navigate', (_e, url) => {
       tab.url = url;
       tab.error = null;
+      clearTabRefs(tab);
       syncNavFlags(tab);
       emitState();
       layoutActive();
     });
     wc.on('did-navigate-in-page', (_e, url) => {
       tab.url = url;
+      clearTabRefs(tab);
       syncNavFlags(tab);
       emitState();
     });
     wc.on('did-start-loading', () => {
       tab.loading = true;
       tab.error = null;
+      clearTabRefs(tab);
       emitState();
       layoutActive();
     });
@@ -419,6 +430,7 @@ export function createAgentBrowser(deps) {
       error: null,
       canGoBack: false,
       canGoForward: false,
+      refMap: new Map(),
     };
     tabs.set(id, tab);
     order.push(id);
@@ -537,10 +549,7 @@ export function createAgentBrowser(deps) {
     }
   }
 
-  /** Accessibility / text snapshot via CDP; attach/detach per call. */
-  async function accessibilitySnapshot({ tabId = null } = {}) {
-    const tab = resolveTab(tabId);
-    selectDrivenTab(tab);
+  async function withDebugger(tab, work) {
     const wc = tab.view.webContents;
     const dbg = wc.debugger;
     if (!dbg) throw new Error('Debugger is not available on this tab.');
@@ -550,13 +559,7 @@ export function createAgentBrowser(deps) {
         dbg.attach('1.3');
         attachedHere = true;
       }
-      const { nodes } = await dbg.sendCommand('Accessibility.getFullAXTree');
-      return {
-        tabId: tab.id,
-        url: tab.url,
-        title: tabLabel(tab.title, tab.url),
-        text: formatAxTree(nodes),
-      };
+      return await work(dbg, wc);
     } finally {
       if (attachedHere) {
         try {
@@ -566,6 +569,223 @@ export function createAgentBrowser(deps) {
         }
       }
     }
+  }
+
+  /** Accessibility / text snapshot via CDP; attach/detach per call. */
+  async function accessibilitySnapshot({ tabId = null } = {}) {
+    const tab = resolveTab(tabId);
+    selectDrivenTab(tab);
+    return withDebugger(tab, async (dbg, wc) => {
+      const { nodes } = await dbg.sendCommand('Accessibility.getFullAXTree');
+      const { text, refs } = buildAxSnapshot(nodes);
+      tab.refMap = refs;
+      tab.url = wc.getURL() || tab.url;
+      return {
+        tabId: tab.id,
+        url: tab.url,
+        title: tabLabel(tab.title, tab.url),
+        text,
+      };
+    });
+  }
+
+  /**
+   * Describe a snapshot ref: AX fields + DOM tag/type/form/bounds.
+   * Live tab URL is always re-read (allowlist re-check on the server).
+   */
+  async function describeElement({ tabId = null, ref } = {}) {
+    if (!ref || typeof ref !== 'string') {
+      throw new Error('ref is required');
+    }
+    const tab = resolveTab(tabId);
+    selectDrivenTab(tab);
+    const entry = tab.refMap?.get(ref);
+    if (!entry) {
+      throw new Error(`Unknown or stale ref "${ref}"; take a fresh snapshot.`);
+    }
+    return withDebugger(tab, async (dbg, wc) => {
+      const liveUrl = wc.getURL() || tab.url;
+      tab.url = liveUrl;
+      let tag = entry.tag || '';
+      let inputType = entry.inputType || '';
+      let inForm = Boolean(entry.inForm);
+      let isSubmit = Boolean(entry.isSubmit);
+      let bounds = entry.bounds || null;
+      let ariaLabel = entry.ariaLabel || '';
+
+      if (entry.backendDOMNodeId != null) {
+        try {
+          const resolved = await dbg.sendCommand('DOM.resolveNode', {
+            backendNodeId: entry.backendDOMNodeId,
+          });
+          const objectId = resolved?.object?.objectId;
+          if (objectId) {
+            const evaluated = await dbg.sendCommand('Runtime.callFunctionOn', {
+              objectId,
+              returnByValue: true,
+              functionDeclaration: `function() {
+                const el = this;
+                if (!el || !el.tagName) return null;
+                const tagName = el.tagName.toLowerCase();
+                const type = (el.getAttribute('type') || '').toLowerCase();
+                const aria = el.getAttribute('aria-label') || '';
+                const form = typeof el.closest === 'function' ? el.closest('form') : null;
+                const submit =
+                  type === 'submit' ||
+                  el.getAttribute('type') === 'submit' ||
+                  (tagName === 'button' && (!type || type === 'submit') && !!form) ||
+                  el.getAttribute('aria-label')?.toLowerCase().includes('submit');
+                const rect = el.getBoundingClientRect?.();
+                return {
+                  tag: tagName,
+                  type,
+                  ariaLabel: aria,
+                  inForm: !!form,
+                  isSubmit: !!submit,
+                  bounds: rect
+                    ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+                    : null,
+                };
+              }`,
+            });
+            const meta = evaluated?.result?.value;
+            if (meta) {
+              tag = meta.tag || tag;
+              inputType = meta.type || inputType;
+              ariaLabel = meta.ariaLabel || ariaLabel;
+              inForm = Boolean(meta.inForm);
+              isSubmit = Boolean(meta.isSubmit);
+              bounds = meta.bounds || bounds;
+            }
+          }
+        } catch {
+          /* keep AX-only metadata when DOM resolve fails */
+        }
+      }
+
+      return {
+        tabId: tab.id,
+        url: liveUrl,
+        ref,
+        role: entry.role || '',
+        name: entry.name || '',
+        value: entry.value || '',
+        ariaLabel,
+        tag,
+        type: inputType,
+        inForm,
+        isSubmit,
+        bounds,
+      };
+    });
+  }
+
+  /** Perform click/type/select/press on a snapshot ref via CDP/DOM. */
+  async function actOnElement({
+    tabId = null,
+    action,
+    ref,
+    text = '',
+    key = '',
+  } = {}) {
+    if (!ref || typeof ref !== 'string') throw new Error('ref is required');
+    const allowed = new Set(['click', 'type', 'select', 'press']);
+    if (!allowed.has(action)) {
+      throw new Error(`unsupported action "${action}"`);
+    }
+    const tab = resolveTab(tabId);
+    selectDrivenTab(tab);
+    const entry = tab.refMap?.get(ref);
+    if (!entry) {
+      throw new Error(`Unknown or stale ref "${ref}"; take a fresh snapshot.`);
+    }
+    if (entry.backendDOMNodeId == null) {
+      throw new Error(`Ref "${ref}" has no DOM node; cannot act.`);
+    }
+
+    return withDebugger(tab, async (dbg, wc) => {
+      const urlBefore = wc.getURL() || tab.url;
+      const resolved = await dbg.sendCommand('DOM.resolveNode', {
+        backendNodeId: entry.backendDOMNodeId,
+      });
+      const objectId = resolved?.object?.objectId;
+      if (!objectId) {
+        throw new Error(`Ref "${ref}" could not be resolved; take a fresh snapshot.`);
+      }
+
+      if (action === 'click') {
+        await dbg.sendCommand('Runtime.callFunctionOn', {
+          objectId,
+          functionDeclaration: `function() {
+            this.focus?.();
+            this.click?.();
+          }`,
+        });
+      } else if (action === 'type') {
+        const value = typeof text === 'string' ? text : '';
+        await dbg.sendCommand('Runtime.callFunctionOn', {
+          objectId,
+          arguments: [{ value }],
+          functionDeclaration: `function(value) {
+            this.focus?.();
+            if ('value' in this) {
+              this.value = value;
+              this.dispatchEvent(new Event('input', { bubbles: true }));
+              this.dispatchEvent(new Event('change', { bubbles: true }));
+            } else if (this.isContentEditable) {
+              this.textContent = value;
+              this.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+          }`,
+        });
+      } else if (action === 'select') {
+        const value = typeof text === 'string' ? text : '';
+        await dbg.sendCommand('Runtime.callFunctionOn', {
+          objectId,
+          arguments: [{ value }],
+          functionDeclaration: `function(value) {
+            if (this.tagName && this.tagName.toLowerCase() === 'select') {
+              this.value = value;
+              this.dispatchEvent(new Event('input', { bubbles: true }));
+              this.dispatchEvent(new Event('change', { bubbles: true }));
+              return;
+            }
+            throw new Error('not a select element');
+          }`,
+        });
+      } else if (action === 'press') {
+        const keyName = typeof key === 'string' && key.trim() ? key.trim() : 'Enter';
+        await dbg.sendCommand('Runtime.callFunctionOn', {
+          objectId,
+          functionDeclaration: `function() { this.focus?.(); }`,
+        });
+        await dbg.sendCommand('Input.dispatchKeyEvent', {
+          type: 'keyDown',
+          key: keyName,
+          code: keyName === 'Enter' || keyName === 'Return' ? 'Enter' : keyName,
+          windowsVirtualKeyCode: keyName === 'Enter' || keyName === 'Return' ? 13 : 0,
+          nativeVirtualKeyCode: keyName === 'Enter' || keyName === 'Return' ? 13 : 0,
+          text: keyName === 'Enter' || keyName === 'Return' ? '\r' : '',
+        });
+        await dbg.sendCommand('Input.dispatchKeyEvent', {
+          type: 'keyUp',
+          key: keyName,
+          code: keyName === 'Enter' || keyName === 'Return' ? 'Enter' : keyName,
+          windowsVirtualKeyCode: keyName === 'Enter' || keyName === 'Return' ? 13 : 0,
+          nativeVirtualKeyCode: keyName === 'Enter' || keyName === 'Return' ? 13 : 0,
+        });
+      }
+
+      const urlAfter = wc.getURL() || tab.url;
+      tab.url = urlAfter;
+      return {
+        tabId: tab.id,
+        urlBefore,
+        urlAfter,
+        action,
+        ref,
+      };
+    });
   }
 
   /** PNG screenshot of an agent-partition tab via capturePage. */
@@ -680,6 +900,8 @@ export function createAgentBrowser(deps) {
     navigate,
     navigateAndWait,
     accessibilitySnapshot,
+    describeElement,
+    actOnElement,
     screenshot,
     goBack,
     goForward,
@@ -704,7 +926,18 @@ export function createAgentBrowser(deps) {
 
 /** Flatten CDP AX nodes into indented text (role + name). */
 export function formatAxTree(nodes) {
-  if (!Array.isArray(nodes) || nodes.length === 0) return '';
+  return buildAxSnapshot(nodes).text;
+}
+
+/**
+ * Build snapshot text with stable `[ref=eN]` markers and a ref→node map.
+ * Map entries keep backendDOMNodeId for describe/act until navigation clears them.
+ */
+export function buildAxSnapshot(nodes) {
+  const refs = new Map();
+  if (!Array.isArray(nodes) || nodes.length === 0) {
+    return { text: '', refs };
+  }
   const byId = new Map();
   for (const node of nodes) {
     if (node && node.nodeId != null) byId.set(node.nodeId, node);
@@ -715,13 +948,28 @@ export function formatAxTree(nodes) {
   }
   const roots = nodes.filter((n) => n?.nodeId != null && !childIds.has(n.nodeId));
   const lines = [];
+  let nextRef = 1;
 
   function walk(node, depth) {
     if (!node) return;
     const role = axProp(node, 'role') || node.role?.value || 'generic';
     const name = axProp(node, 'name') || node.name?.value || '';
     const value = axProp(node, 'value') || node.value?.value || '';
-    const bits = [role];
+    const ref = `e${nextRef++}`;
+    refs.set(ref, {
+      ref,
+      role: String(role),
+      name: String(name),
+      value: String(value),
+      ariaLabel: '',
+      backendDOMNodeId: node.backendDOMNodeId ?? null,
+      tag: '',
+      inputType: '',
+      inForm: false,
+      isSubmit: false,
+      bounds: null,
+    });
+    const bits = [role, `[ref=${ref}]`];
     if (name) bits.push(`"${name}"`);
     if (value && value !== name) bits.push(`= ${value}`);
     lines.push(`${'  '.repeat(depth)}${bits.join(' ')}`);
@@ -733,7 +981,7 @@ export function formatAxTree(nodes) {
   for (const root of roots.length ? roots : nodes.slice(0, 1)) {
     walk(root, 0);
   }
-  return lines.join('\n');
+  return { text: lines.join('\n'), refs };
 }
 
 function axProp(node, name) {
