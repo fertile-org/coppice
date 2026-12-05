@@ -6,8 +6,10 @@ use crate::domain::knowledge::{
     KnowledgeScope, KnowledgeSourceType,
 };
 use crate::knowledge::citations::{
-    resolve_anchors, validate_citation_path, ResolvedCitation, MAX_CITATIONS_PER_CANDIDATE,
+    list_web_citations, resolve_anchors, sort_citation, ResolvedCitation, SortedCitation,
+    WebCitation, MAX_CITATIONS_PER_CANDIDATE,
 };
+use time::{Duration, OffsetDateTime};
 use crate::knowledge::freshness::{freshness_for, Freshness};
 use crate::knowledge::retrieval::{fetch_visible, retrieve, RetrievalScope};
 use crate::mcp::tools::{ToolCtx, ToolError};
@@ -137,12 +139,25 @@ pub async fn call_knowledge_get(ctx: &ToolCtx<'_>, args: Value) -> Result<Value,
     let workspace = ctx.scope.workspace_chat();
     let revision_ids: Vec<Id> = found.iter().map(|k| k.revision_id).collect();
     let freshness = freshness_for(ctx.pool, &revision_ids).await;
+    let web_rows = list_web_citations(ctx.pool, &revision_ids).await?;
     let items: Vec<Value> = found
         .iter()
         .zip(&section.entries)
         .map(|(k, entry)| {
             let report = freshness.get(&k.revision_id);
             let state = report.map_or(Freshness::Unknown, |r| r.state);
+            let web_citations: Vec<Value> = web_rows
+                .iter()
+                .filter(|(revision_id, _, _)| *revision_id == k.revision_id)
+                .map(|(_, url, retrieved_at)| {
+                    json!({
+                        "url": url,
+                        "retrievedAt": retrieved_at
+                            .format(&time::format_description::well_known::Rfc3339)
+                            .unwrap_or_default(),
+                    })
+                })
+                .collect();
             let mut item = json!({
                 "id": k.item_id,
                 "revisionId": k.revision_id,
@@ -151,6 +166,7 @@ pub async fn call_knowledge_get(ctx: &ToolCtx<'_>, args: Value) -> Result<Value,
                 "content": entry.rendered_content,
                 "freshness": state,
                 "changedPaths": report.map_or(&[][..], |r| r.paths.as_slice()),
+                "webCitations": web_citations,
             });
             if matches!(state, Freshness::Changed | Freshness::Missing) {
                 item["verify"] = json!(VERIFY_NOTE);
@@ -246,8 +262,9 @@ pub async fn call_knowledge_flag(ctx: &ToolCtx<'_>, args: Value) -> Result<Value
 /// Lets a working agent propose one Pending item for the run's board. Nothing
 /// a run proposes is searchable until a reviewer approves it. A close match
 /// already on the board comes back as `existing` instead of a second copy, or
-/// as `rejected` when a reviewer turned that text down. A citation that fails validation is dropped and reported; the item is still
-/// created.
+/// as `rejected` when a reviewer turned that text down. Invalid repo paths are
+/// dropped and reported; disallowed URL schemes fail the whole call. When any
+/// https citation is kept, the item gets a default expiry unless one is set.
 pub async fn call_knowledge_propose(ctx: &ToolCtx<'_>, args: Value) -> Result<Value, ToolError> {
     let (Some(ticket_id), Some(board_id)) = (ctx.scope.ticket_id, ctx.scope.board_id) else {
         return Err(ToolError::Denied(
@@ -279,29 +296,70 @@ pub async fn call_knowledge_propose(ctx: &ToolCtx<'_>, args: Value) -> Result<Va
         None => Vec::new(),
         Some(v) => v
             .as_array()
-            .ok_or_else(|| ToolError::InvalidArgs("citations must be an array of paths".into()))?
+            .ok_or_else(|| {
+                ToolError::InvalidArgs(
+                    "citations must be an array of repo-relative paths or https URLs".into(),
+                )
+            })?
             .iter()
             .map(|p| {
                 p.as_str().map(str::to_string).ok_or_else(|| {
-                    ToolError::InvalidArgs("citations must be an array of paths".into())
+                    ToolError::InvalidArgs(
+                        "citations must be an array of repo-relative paths or https URLs".into(),
+                    )
                 })
             })
             .collect::<Result<_, _>>()?,
+    };
+    let expires_in_days = match args.get("expiresInDays").filter(|v| !v.is_null()) {
+        None => None,
+        Some(v) => {
+            let n = v.as_u64().ok_or_else(|| {
+                ToolError::InvalidArgs("expiresInDays must be a positive integer".into())
+            })?;
+            if n == 0 {
+                return Err(ToolError::InvalidArgs(
+                    "expiresInDays must be a positive integer".into(),
+                ));
+            }
+            Some(n)
+        }
     };
 
     if !ctx.state.config.knowledge.enabled {
         return Err(ToolError::Denied("knowledge is turned off".into()));
     }
     let mut paths: Vec<String> = Vec::new();
+    let mut urls: Vec<String> = Vec::new();
     let mut dropped: Vec<Value> = Vec::new();
+    let mut kept = 0usize;
     for raw in requested {
-        match validate_citation_path(&raw) {
-            Ok(path) if paths.contains(&path) => {}
-            Ok(path) if paths.len() >= MAX_CITATIONS_PER_CANDIDATE => dropped.push(json!({
-                "path": path,
-                "reason": format!("at most {MAX_CITATIONS_PER_CANDIDATE} citations are kept"),
-            })),
-            Ok(path) => paths.push(path),
+        match sort_citation(&raw) {
+            Ok(SortedCitation::Path(path)) if paths.contains(&path) => {}
+            Ok(SortedCitation::Url(url)) if urls.contains(&url) => {}
+            Ok(SortedCitation::Path(path)) if kept >= MAX_CITATIONS_PER_CANDIDATE => {
+                dropped.push(json!({
+                    "path": path,
+                    "reason": format!("at most {MAX_CITATIONS_PER_CANDIDATE} citations are kept"),
+                }))
+            }
+            Ok(SortedCitation::Url(url)) if kept >= MAX_CITATIONS_PER_CANDIDATE => {
+                dropped.push(json!({
+                    "path": url,
+                    "reason": format!("at most {MAX_CITATIONS_PER_CANDIDATE} citations are kept"),
+                }))
+            }
+            Ok(SortedCitation::Path(path)) => {
+                paths.push(path);
+                kept += 1;
+            }
+            Ok(SortedCitation::Url(url)) => {
+                urls.push(url);
+                kept += 1;
+            }
+            Err(reason) if reason.contains("scheme") || reason.contains("https URL") => {
+                return Err(ToolError::InvalidArgs(reason));
+            }
             Err(reason) => dropped.push(json!({ "path": raw, "reason": reason })),
         }
     }
@@ -311,6 +369,14 @@ pub async fn call_knowledge_propose(ctx: &ToolCtx<'_>, args: Value) -> Result<Va
         .await?
         .flatten();
     let citations: Vec<ResolvedCitation> = resolve_anchors(ctx.pool, repo_id, &paths).await;
+    let retrieved_at = OffsetDateTime::now_utc();
+    let web_citations: Vec<WebCitation> = urls
+        .into_iter()
+        .map(|url| WebCitation {
+            url,
+            retrieved_at,
+        })
+        .collect();
 
     let input = KnowledgeRevisionInput {
         scope: KnowledgeScope::Board,
@@ -358,13 +424,24 @@ pub async fn call_knowledge_propose(ctx: &ToolCtx<'_>, args: Value) -> Result<Va
         return Ok(json!({ "itemId": close.item_id, "status": status }));
     }
     let item_id = KnowledgeService::new(ctx.pool, &ctx.state.config.knowledge)
-        .create_from_run_in_tx(&mut tx, run, input, &citations)
+        .create_from_run_in_tx(&mut tx, run, input, &citations, &web_citations)
         .await
         .map_err(|e| match e {
             KnowledgeError::Validation(m) => ToolError::InvalidArgs(m),
             KnowledgeError::Capacity(m) => ToolError::Limit(m),
             other => ToolError::Internal(other.into()),
         })?;
+    if !web_citations.is_empty() {
+        let days = expires_in_days.unwrap_or(ctx.state.config.knowledge.web_citation_expiry_days);
+        let expires_at = retrieved_at + Duration::days(days as i64);
+        sqlx::query(
+            "UPDATE knowledge_items SET expires_at = $2, updated_at = now() WHERE id = $1",
+        )
+        .bind(item_id)
+        .bind(expires_at)
+        .execute(&mut *tx)
+        .await?;
+    }
     tx.commit().await?;
     let mut out = json!({ "itemId": item_id, "status": "pending" });
     if !dropped.is_empty() {

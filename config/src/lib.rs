@@ -313,6 +313,9 @@ pub struct KnowledgeConfig {
     pub context_budget: ContextBudgetConfig,
     #[serde(default = "default_knowledge_poll_interval_ms")]
     pub poll_interval_ms: u64,
+    /// Default days until a proposed item with a web URL citation expires.
+    #[serde(default = "default_web_citation_expiry_days")]
+    pub web_citation_expiry_days: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -431,6 +434,9 @@ impl KnowledgeConfig {
                 ));
             }
         }
+        if self.web_citation_expiry_days == 0 {
+            return Err("knowledge.web_citation_expiry_days must be greater than zero".into());
+        }
         if self.retrieval.top_k == 0 || self.retrieval.top_k > 20 {
             return Err("knowledge.retrieval.top_k must be between 1 and 20".into());
         }
@@ -496,6 +502,7 @@ impl Default for KnowledgeConfig {
             retrieval: KnowledgeRetrievalConfig::default(),
             context_budget: ContextBudgetConfig::default(),
             poll_interval_ms: default_knowledge_poll_interval_ms(),
+            web_citation_expiry_days: default_web_citation_expiry_days(),
         }
     }
 }
@@ -589,6 +596,9 @@ fn default_knowledge_board_capacity() -> i64 {
 }
 fn default_knowledge_workspace_capacity() -> i64 {
     10_000
+}
+fn default_web_citation_expiry_days() -> u64 {
+    90
 }
 fn default_knowledge_poll_interval_ms() -> u64 {
     500
@@ -2477,6 +2487,7 @@ mod tests {
         assert_eq!(cfg.retrieval.max_active_per_board, 1_000);
         assert_eq!(cfg.retrieval.max_active_workspace, 10_000);
         assert_eq!(cfg.context_budget.max_tokens, 24_000);
+        assert_eq!(cfg.web_citation_expiry_days, 90);
         assert!(cfg.validate().is_ok());
     }
 

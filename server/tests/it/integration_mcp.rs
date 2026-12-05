@@ -3909,6 +3909,208 @@ async fn parallel_proposals_respect_the_run_limit() {
 }
 
 #[tokio::test]
+async fn propose_with_https_citation_sets_web_link_and_default_expiry() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let fx = run_fixture().await;
+    let url = serve(&fx).await;
+    let token =
+        common::mint_test_token(&fx.state, fx.scope.run_id, ContextProfile::HumanAgent).await;
+    let mut args = proposal(
+        "Postgres 16 full-text defaults",
+        "Postgres 16 FTS defaults match Coppice's knowledge search setup.",
+    );
+    args["citations"] = json!(["https://www.postgresql.org/docs/16/textsearch.html"]);
+    let before = time::OffsetDateTime::now_utc();
+    let out = call_tool_json(&url, &token, "knowledge_propose", args).await;
+    let after = time::OffsetDateTime::now_utc();
+    assert_eq!(out["status"], "pending", "{out}");
+    let item: Id = out["itemId"].as_str().unwrap().parse().unwrap();
+
+    let (expires_at,): (Option<time::OffsetDateTime>,) =
+        sqlx::query_as("SELECT expires_at FROM knowledge_items WHERE id = $1")
+            .bind(item)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    let expires_at = expires_at.expect("web citation sets expiry");
+    let min = before + time::Duration::days(89);
+    let max = after + time::Duration::days(91);
+    assert!(expires_at >= min && expires_at <= max, "{expires_at}");
+
+    let webs: Vec<(String, time::OffsetDateTime)> = sqlx::query_as(
+        "SELECT w.url, w.retrieved_at FROM knowledge_web_citations w \
+         JOIN knowledge_items i ON i.current_revision_id = w.revision_id WHERE i.id = $1",
+    )
+    .bind(item)
+    .fetch_all(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(webs.len(), 1);
+    assert_eq!(
+        webs[0].0,
+        "https://www.postgresql.org/docs/16/textsearch.html"
+    );
+    assert!(webs[0].1 >= before && webs[0].1 <= after);
+
+    let api_item = api(
+        &fx.app,
+        "GET",
+        &format!("/api/knowledge/{item}"),
+        serde_json::Value::Null,
+        &fx.cookie,
+        &fx.csrf,
+    )
+    .await;
+    assert_eq!(
+        api_item["webCitations"][0]["url"],
+        "https://www.postgresql.org/docs/16/textsearch.html"
+    );
+    assert!(api_item["webCitations"][0]["retrievedAt"].is_string());
+    assert!(api_item["expiresAt"].is_string());
+}
+
+#[tokio::test]
+async fn propose_path_only_ignores_expires_in_days() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let fx = run_fixture().await;
+    let url = serve(&fx).await;
+    let token =
+        common::mint_test_token(&fx.state, fx.scope.run_id, ContextProfile::HumanAgent).await;
+    let mut args = proposal(
+        "Path-only propose stays open-ended",
+        "Repo path citations must not invent an expiry.",
+    );
+    args["citations"] = json!(["README.md"]);
+    args["expiresInDays"] = json!(7);
+    let out = call_tool_json(&url, &token, "knowledge_propose", args).await;
+    assert_eq!(out["status"], "pending", "{out}");
+    let item: Id = out["itemId"].as_str().unwrap().parse().unwrap();
+    let expires_at: Option<time::OffsetDateTime> =
+        sqlx::query_scalar("SELECT expires_at FROM knowledge_items WHERE id = $1")
+            .bind(item)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert!(expires_at.is_none());
+    let web_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM knowledge_web_citations w \
+         JOIN knowledge_items i ON i.current_revision_id = w.revision_id WHERE i.id = $1",
+    )
+    .bind(item)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(web_count, 0);
+}
+
+#[tokio::test]
+async fn propose_rejects_disallowed_url_schemes_without_creating() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let fx = run_fixture().await;
+    let url = serve(&fx).await;
+    let token =
+        common::mint_test_token(&fx.state, fx.scope.run_id, ContextProfile::HumanAgent).await;
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM knowledge_items")
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    for (citation, scheme) in [
+        ("javascript:alert(1)", "javascript"),
+        ("file:///etc/passwd", "file"),
+        ("http://example.com", "http"),
+        ("data:text/plain,hi", "data"),
+    ] {
+        let mut args = proposal(
+            &format!("Reject {scheme} scheme"),
+            "Disallowed schemes must fail the whole propose.",
+        );
+        args["citations"] = json!([citation]);
+        let (is_error, text) = call_tool(&url, &token, "knowledge_propose", args).await;
+        assert!(is_error, "{citation} → {text}");
+        assert!(text.contains(scheme), "{citation} → {text}");
+    }
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM knowledge_items")
+        .fetch_one(&fx.pool)
+        .await
+        .unwrap();
+    assert_eq!(before, after);
+}
+
+#[tokio::test]
+async fn propose_expires_in_days_overrides_default_for_web_citations() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let fx = run_fixture().await;
+    let url = serve(&fx).await;
+    let token =
+        common::mint_test_token(&fx.state, fx.scope.run_id, ContextProfile::HumanAgent).await;
+    let mut args = proposal(
+        "Short-lived web citation",
+        "expiresInDays should win over the config default.",
+    );
+    args["citations"] = json!(["https://example.com/short-lived"]);
+    args["expiresInDays"] = json!(14);
+    let before = time::OffsetDateTime::now_utc();
+    let out = call_tool_json(&url, &token, "knowledge_propose", args).await;
+    let after = time::OffsetDateTime::now_utc();
+    assert_eq!(out["status"], "pending", "{out}");
+    let item: Id = out["itemId"].as_str().unwrap().parse().unwrap();
+    let expires_at: Option<time::OffsetDateTime> =
+        sqlx::query_scalar("SELECT expires_at FROM knowledge_items WHERE id = $1")
+            .bind(item)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    let expires_at = expires_at.expect("expiry set");
+    let min = before + time::Duration::days(13);
+    let max = after + time::Duration::days(15);
+    assert!(expires_at >= min && expires_at <= max, "{expires_at}");
+
+    // Freshness and auto-save only read code citations; web URLs stay separate.
+    let code_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM knowledge_citations c \
+         JOIN knowledge_items i ON i.current_revision_id = c.revision_id WHERE i.id = $1",
+    )
+    .bind(item)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    assert_eq!(code_count, 0);
+    let approved = api(
+        &fx.app,
+        "POST",
+        &format!("/api/knowledge/{item}/approve"),
+        json!({"expectedVersion": 1}),
+        &fx.cookie,
+        &fx.csrf,
+    )
+    .await;
+    assert_eq!(approved["status"], "approved", "{approved}");
+    let fresh = api(
+        &fx.app,
+        "GET",
+        &format!("/api/knowledge/{item}/freshness"),
+        Value::Null,
+        &fx.cookie,
+        &fx.csrf,
+    )
+    .await;
+    assert_eq!(fresh["state"], "uncited", "{fresh}");
+    assert!(fresh["citations"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn parallel_identical_proposals_make_one_item() {
     let _guard = common::DB_TEST_LOCK.lock().await;
     if !common::db_available().await {

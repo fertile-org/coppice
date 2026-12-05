@@ -334,19 +334,49 @@ export function KnowledgeCard({
           <dl className="grid gap-x-5 gap-y-3 sm:grid-cols-2 lg:grid-cols-1">
             <Meta label="Scope">{scopeLabel(item)}</Meta>
             <Meta label="Source">
-              <span className="flex items-center gap-2">
-                {humanize(item.sourceType)}
-                {sourceCanOpen && (
-                  <button
-                    type="button"
-                    onClick={() => void onOpenTicket(item.sourceId!)}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-moss-700 hover:underline"
-                  >
-                    Open
-                    <ExternalLink className="size-3" aria-hidden="true" />
-                  </button>
+              <div className="space-y-1">
+                <span className="flex items-center gap-2">
+                  {humanize(item.sourceType)}
+                  {sourceCanOpen && (
+                    <button
+                      type="button"
+                      onClick={() => void onOpenTicket(item.sourceId!)}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-moss-700 hover:underline"
+                    >
+                      Open
+                      <ExternalLink className="size-3" aria-hidden="true" />
+                    </button>
+                  )}
+                </span>
+                {item.webCitations.length > 0 && (
+                  <ul className="space-y-1" data-testid="web-citations">
+                    {item.webCitations.map((citation) => {
+                      const https = citation.url.startsWith('https://')
+                        || citation.url.startsWith('HTTPS://');
+                      return (
+                        <li key={`${citation.url}:${citation.retrievedAt}`}>
+                          {https ? (
+                            <a
+                              href={citation.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="break-all text-moss-700 hover:underline"
+                            >
+                              {citation.url}
+                            </a>
+                          ) : (
+                            <span className="break-all">{citation.url}</span>
+                          )}
+                          <span className="text-text-muted">
+                            {' '}
+                            · checked {formatDate(citation.retrievedAt)}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 )}
-              </span>
+              </div>
             </Meta>
             <Meta label="Revision">
               {item.revisionNumber} · version {item.version}

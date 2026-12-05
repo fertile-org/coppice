@@ -80,6 +80,14 @@ export const knowledgeItemSchema = z.object({
   lastUsedAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  webCitations: z
+    .array(
+      z.object({
+        url: z.string(),
+        retrievedAt: z.string(),
+      }),
+    )
+    .default([]),
 });
 
 export const knowledgePageSchema = z.object({

@@ -166,7 +166,12 @@ impl CoreTool {
                             "type": "array",
                             "items": { "type": "string" },
                             "maxItems": 10,
-                            "description": "Repo-relative paths of the code this rests on. Used to tell reviewers and later agents when that code changes.",
+                            "description": "Repo-relative paths and/or https URLs this rests on. Paths tell reviewers when code changes; https URLs store a retrieval time and set a default expiry.",
+                        },
+                        "expiresInDays": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "When any citation is an https URL, days until the item expires. Defaults to knowledge.web_citation_expiry_days (90). Ignored for path-only proposals.",
                         },
                     }),
                     &["type", "title", "content"],

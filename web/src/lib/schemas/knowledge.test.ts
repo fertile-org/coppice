@@ -69,11 +69,18 @@ describe('knowledge schemas', () => {
       lastUsedAt: '2026-08-03T12:30:00Z',
       createdAt: '2026-08-03T11:00:00Z',
       updatedAt: '2026-08-03T12:00:00Z',
+      webCitations: [
+        {
+          url: 'https://example.com/docs',
+          retrievedAt: '2026-08-03T11:30:00Z',
+        },
+      ],
     });
 
     expect(parsed.revisionId).toBe(REVISION_ID);
     expect(parsed.usageCount).toBe(4);
     expect(parsed.sourceTicketIds).toHaveLength(1);
+    expect(parsed.webCitations).toHaveLength(1);
   });
 
   it('rejects unknown types and preserves the exact used revision', () => {

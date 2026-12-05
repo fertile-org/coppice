@@ -1,14 +1,17 @@
-//! Code citations on knowledge candidates: path validation, anchoring to the
-//! default branch head, and storage. Nothing here fails a compaction batch.
+//! Code and web citations on knowledge candidates: path validation, URL
+//! sorting, anchoring to the default branch head, and storage. Nothing here
+//! fails a compaction batch.
 use crate::domain::Id;
 
 use sqlx::{PgPool, Postgres, Transaction};
 use std::path::Path;
 use std::time::Duration;
+use time::OffsetDateTime;
 use crate::services::git_cmd;
 
 pub const MAX_CITATIONS_PER_CANDIDATE: usize = 10;
 const MAX_PATH_BYTES: usize = 512;
+const MAX_URL_BYTES: usize = 512;
 pub(crate) const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A repo-relative path, safe to hand to git as part of a `<rev>:<path>` argument.
@@ -35,10 +38,94 @@ pub fn validate_citation_path(raw: &str) -> Result<String, String> {
     Ok(path.to_string())
 }
 
+/// Leading RFC3986 scheme (`ALPHA *(ALPHA / DIGIT / "+" / "-" / ".") ":"`).
+pub fn leading_scheme(raw: &str) -> Option<&str> {
+    let bytes = raw.as_bytes();
+    let first = *bytes.first()?;
+    if !first.is_ascii_alphabetic() {
+        return None;
+    }
+    let mut i = 1;
+    while i < bytes.len()
+        && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'+' | b'-' | b'.'))
+    {
+        i += 1;
+    }
+    if i < bytes.len() && bytes[i] == b':' {
+        Some(&raw[..i])
+    } else {
+        None
+    }
+}
+
+/// Only `https` with a host and no userinfo. Other schemes return an error that
+/// names the scheme so callers can reject the whole propose.
+pub fn validate_citation_url(raw: &str) -> Result<String, String> {
+    let url = raw.trim();
+    if url.is_empty() {
+        return Err("url is empty".into());
+    }
+    if url.len() > MAX_URL_BYTES {
+        return Err(format!("url is longer than {MAX_URL_BYTES} bytes"));
+    }
+    if url.chars().any(char::is_control) {
+        return Err("url contains a control character".into());
+    }
+    let Some(scheme) = leading_scheme(url) else {
+        return Err("url must include a scheme".into());
+    };
+    let scheme_lower = scheme.to_ascii_lowercase();
+    if scheme_lower != "https" {
+        return Err(format!(
+            "citation scheme \"{scheme_lower}\" is not allowed; only https URLs and repo-relative paths are accepted"
+        ));
+    }
+    let after_scheme = &url[scheme.len() + 1..];
+    if !after_scheme.starts_with("//") {
+        return Err("https URL must include a host".into());
+    }
+    let authority_and_rest = &after_scheme[2..];
+    if authority_and_rest.contains('@') {
+        return Err("https URL must not include userinfo".into());
+    }
+    let host_end = authority_and_rest
+        .find(['/', '?', '#'])
+        .unwrap_or(authority_and_rest.len());
+    let host = &authority_and_rest[..host_end];
+    let hostname = host.split(':').next().unwrap_or("");
+    if hostname.is_empty() {
+        return Err("https URL must include a host".into());
+    }
+    Ok(url.to_string())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SortedCitation {
+    Path(String),
+    Url(String),
+}
+
+/// Sort one citation string as a URL (leading scheme) or a repo path.
+/// Disallowed / invalid URL schemes fail; invalid paths return the path error.
+pub fn sort_citation(raw: &str) -> Result<SortedCitation, String> {
+    let trimmed = raw.trim();
+    if leading_scheme(trimmed).is_some() {
+        validate_citation_url(trimmed).map(SortedCitation::Url)
+    } else {
+        validate_citation_path(trimmed).map(SortedCitation::Path)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedCitation {
     pub path: String,
     pub commit_sha: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebCitation {
+    pub url: String,
+    pub retrieved_at: OffsetDateTime,
 }
 
 /// Anchor each path to the head of the repo's default branch. `commit_sha` is
@@ -170,6 +257,82 @@ pub async fn copy_citations(
     Ok(())
 }
 
+pub async fn insert_web_citations(
+    tx: &mut Transaction<'_, Postgres>,
+    revision_id: Id,
+    citations: &[WebCitation],
+) -> Result<(), sqlx::Error> {
+    for citation in citations {
+        sqlx::query(
+            r#"
+            INSERT INTO knowledge_web_citations (id, revision_id, url, retrieved_at)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT DO NOTHING
+            "#,
+        )
+        .bind(Id::new())
+        .bind(revision_id)
+        .bind(&citation.url)
+        .bind(citation.retrieved_at)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn copy_web_citations(
+    tx: &mut Transaction<'_, Postgres>,
+    from_revision_id: Id,
+    to_revision_id: Id,
+) -> Result<(), sqlx::Error> {
+    let rows: Vec<(String, OffsetDateTime)> = sqlx::query_as(
+        r#"
+        SELECT url, retrieved_at
+        FROM knowledge_web_citations
+        WHERE revision_id = $1
+        "#,
+    )
+    .bind(from_revision_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (url, retrieved_at) in rows {
+        sqlx::query(
+            r#"
+            INSERT INTO knowledge_web_citations (id, revision_id, url, retrieved_at)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT DO NOTHING
+            "#,
+        )
+        .bind(Id::new())
+        .bind(to_revision_id)
+        .bind(url)
+        .bind(retrieved_at)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn list_web_citations(
+    pool: &PgPool,
+    revision_ids: &[Id],
+) -> Result<Vec<(Id, String, OffsetDateTime)>, sqlx::Error> {
+    if revision_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as(
+        r#"
+        SELECT revision_id, url, retrieved_at
+        FROM knowledge_web_citations
+        WHERE revision_id = ANY($1)
+        ORDER BY revision_id, created_at, url
+        "#,
+    )
+    .bind(revision_ids)
+    .fetch_all(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,5 +361,58 @@ mod tests {
         let long = "a".repeat(513);
         assert!(validate_citation_path(&long).is_err());
         assert!(validate_citation_path(&"a".repeat(512)).is_ok());
+    }
+
+    #[test]
+    fn accepts_https_urls_with_host() {
+        assert_eq!(
+            validate_citation_url("https://example.com/docs").unwrap(),
+            "https://example.com/docs"
+        );
+        assert_eq!(
+            validate_citation_url("HTTPS://Example.COM/a?q=1#x").unwrap(),
+            "HTTPS://Example.COM/a?q=1#x"
+        );
+    }
+
+    #[test]
+    fn rejects_non_https_schemes_by_name() {
+        for (raw, scheme) in [
+            ("javascript:alert(1)", "javascript"),
+            ("file:///etc/passwd", "file"),
+            ("http://example.com", "http"),
+            ("data:text/plain,hi", "data"),
+        ] {
+            let err = validate_citation_url(raw).unwrap_err();
+            assert!(err.contains(scheme), "{raw} → {err}");
+            assert!(err.contains("not allowed"), "{raw} → {err}");
+        }
+    }
+
+    #[test]
+    fn rejects_https_without_host_or_with_userinfo() {
+        assert!(validate_citation_url("https://").unwrap_err().contains("host"));
+        assert!(validate_citation_url("https:///path")
+            .unwrap_err()
+            .contains("host"));
+        assert!(validate_citation_url("https://user:pass@example.com/")
+            .unwrap_err()
+            .contains("userinfo"));
+    }
+
+    #[test]
+    fn sort_citation_splits_urls_and_paths() {
+        assert_eq!(
+            sort_citation("server/src/lib.rs").unwrap(),
+            SortedCitation::Path("server/src/lib.rs".into())
+        );
+        assert_eq!(
+            sort_citation("https://docs.rs/sqlx").unwrap(),
+            SortedCitation::Url("https://docs.rs/sqlx".into())
+        );
+        assert!(sort_citation("javascript:x")
+            .unwrap_err()
+            .contains("javascript"));
+        assert!(sort_citation("../etc/passwd").is_err());
     }
 }

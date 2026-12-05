@@ -237,6 +237,14 @@ pub(crate) struct KnowledgeResponse {
     last_used_at: Option<String>,
     created_at: String,
     updated_at: String,
+    web_citations: Vec<WebCitationResponse>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WebCitationResponse {
+    url: String,
+    retrieved_at: String,
 }
 
 #[derive(Serialize)]
@@ -369,6 +377,17 @@ pub(crate) fn item_response(item: KnowledgeItemView) -> KnowledgeResponse {
         last_used_at: format(item.last_used_at),
         created_at: item.created_at.format(&Rfc3339).unwrap_or_default(),
         updated_at: item.updated_at.format(&Rfc3339).unwrap_or_default(),
+        web_citations: item
+            .web_citations
+            .into_iter()
+            .map(|citation| WebCitationResponse {
+                url: citation.url,
+                retrieved_at: citation
+                    .retrieved_at
+                    .format(&Rfc3339)
+                    .unwrap_or_default(),
+            })
+            .collect(),
     }
 }
 

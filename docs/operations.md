@@ -81,6 +81,7 @@ Settings live under `[knowledge]` and `[knowledge.compaction]` in TOML. There is
 |-----|---------|---------|
 | `knowledge.enabled` | `true` | Master switch for retrieval and the compaction scheduler |
 | `knowledge.poll_interval_ms` | `500` | Scheduler tick (reconcile finished runs, continue drain cycles) |
+| `knowledge.web_citation_expiry_days` | `90` | Default days until a `knowledge_propose` item with an https citation expires (`expiresInDays` overrides; path-only proposals stay unexpired) |
 | `knowledge.retrieval.index_rows` | `10` | Titles listed in a Full run's start-of-run index (3,200 bytes at most); `0` turns the index off |
 | `knowledge.compaction.interval_secs` | `1800` | Time between scheduled compaction cycles |
 | `knowledge.compaction.batch_max_tickets` | `10` | Done tickets per batch (one agent run) |

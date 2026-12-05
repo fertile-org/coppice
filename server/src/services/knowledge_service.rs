@@ -4,9 +4,12 @@ use crate::domain::knowledge::{
     confidence_from_str, confidence_to_str, scope_from_str, scope_to_str, source_type_from_str,
     source_type_to_str, status_from_str, status_to_str, type_from_str, type_to_str,
     validate_revision, KnowledgeConfidence, KnowledgeItemView, KnowledgeRevisionInput,
-    KnowledgeScope, KnowledgeSourceType, KnowledgeStatus, KnowledgeType,
+    KnowledgeScope, KnowledgeSourceType, KnowledgeStatus, KnowledgeType, KnowledgeWebCitation,
 };
-use crate::knowledge::citations::{copy_citations, insert_citations, ResolvedCitation};
+use crate::knowledge::citations::{
+    copy_citations, copy_web_citations, insert_citations, insert_web_citations, list_web_citations,
+    ResolvedCitation, WebCitation,
+};
 use crate::knowledge::freshness::{freshness_for, Freshness};
 use crate::knowledge::fts::build_tsquery;
 use crate::knowledge::retrieval::{
@@ -251,6 +254,7 @@ impl<'a> KnowledgeService<'a> {
         run: RunProposal,
         mut input: KnowledgeRevisionInput,
         citations: &[ResolvedCitation],
+        web_citations: &[WebCitation],
     ) -> Result<Id, KnowledgeError> {
         input.scope = KnowledgeScope::Board;
         input.board_id = Some(run.board_id);
@@ -278,6 +282,7 @@ impl<'a> KnowledgeService<'a> {
                 .fetch_one(&mut **tx)
                 .await?;
         insert_citations(tx, revision_id, run.repo_id, citations).await?;
+        insert_web_citations(tx, revision_id, web_citations).await?;
         Ok(item_id)
     }
 
@@ -288,7 +293,9 @@ impl<'a> KnowledgeService<'a> {
             .fetch_optional(self.pool)
             .await?
             .ok_or(KnowledgeError::NotFound)?;
-        row_to_view(&row)
+        let mut item = row_to_view(&row)?;
+        attach_web_citations(self.pool, std::slice::from_mut(&mut item)).await?;
+        Ok(item)
     }
 
     /// Freshness of the item's active revision (the current one when it has
@@ -475,6 +482,7 @@ LIMIT $6"#
             .take(limit)
             .map(row_to_view)
             .collect::<Result<Vec<_>, _>>()?;
+        attach_web_citations(self.pool, &mut items).await?;
         let next_cursor = match (has_more, items.last()) {
             (true, Some(item)) if filter.flagged => {
                 let flagged_at: OffsetDateTime = rows[limit - 1].try_get("last_flagged_at")?;
@@ -584,6 +592,7 @@ LIMIT $6"#
         )
         .await?;
         copy_citations(&mut tx, item.current_revision_id, revision_id).await?;
+        copy_web_citations(&mut tx, item.current_revision_id, revision_id).await?;
         sqlx::query(
             "UPDATE knowledge_items SET current_revision_id = $2, version = version + 1, updated_at = now() WHERE id = $1",
         )
@@ -699,6 +708,7 @@ LIMIT $6"#
                 .fetch_one(&mut *tx)
                 .await?;
         copy_citations(&mut tx, source_revision_id, replacement_revision_id).await?;
+        copy_web_citations(&mut tx, source_revision_id, replacement_revision_id).await?;
         sqlx::query(
             "UPDATE knowledge_items SET version = version + 1, updated_at = now() WHERE id = $1",
         )
@@ -1220,7 +1230,28 @@ fn row_to_view(row: &sqlx::postgres::PgRow) -> Result<KnowledgeItemView, Knowled
         last_used_at: row.try_get("last_used_at")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
+        web_citations: Vec::new(),
     })
+}
+
+async fn attach_web_citations(
+    pool: &PgPool,
+    items: &mut [KnowledgeItemView],
+) -> Result<(), KnowledgeError> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let revision_ids: Vec<Id> = items.iter().map(|item| item.revision_id).collect();
+    let rows = list_web_citations(pool, &revision_ids).await?;
+    for (revision_id, url, retrieved_at) in rows {
+        if let Some(item) = items.iter_mut().find(|item| item.revision_id == revision_id) {
+            item.web_citations.push(KnowledgeWebCitation {
+                url,
+                retrieved_at,
+            });
+        }
+    }
+    Ok(())
 }
 
 pub fn format_cursor(updated_at: OffsetDateTime, id: Id) -> String {

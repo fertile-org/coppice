@@ -87,6 +87,8 @@ default = false
 [knowledge]
 enabled = true
 poll_interval_ms = 500
+# Days until a knowledge_propose item with an https citation expires (default).
+web_citation_expiry_days = 90
 
 # Done tickets queue automatically; the compaction agent is chosen in the UI
 # (Agents → Knowledge compaction). No agent selected means no compaction.

@@ -113,6 +113,13 @@ pub struct KnowledgeItemView {
     pub last_used_at: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
+    pub web_citations: Vec<KnowledgeWebCitation>,
+}
+
+#[derive(Debug, Clone)]
+pub struct KnowledgeWebCitation {
+    pub url: String,
+    pub retrieved_at: OffsetDateTime,
 }
 
 macro_rules! string_enum {

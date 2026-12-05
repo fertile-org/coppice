@@ -69,6 +69,7 @@ export const item: KnowledgeItem = {
   lastUsedAt: '2026-08-03T12:30:00Z',
   createdAt: '2026-08-03T11:00:00Z',
   updatedAt: '2026-08-03T12:00:00Z',
+  webCitations: [],
 };
 
 export function mutation(mutateAsync: ReturnType<typeof vi.fn>) {
