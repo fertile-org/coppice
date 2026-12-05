@@ -366,40 +366,10 @@ export function createAgentBrowser(deps) {
     return tab;
   }
 
-  function waitForLoad(tab, timeoutMs) {
-    const wc = tab.view.webContents;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        cleanup();
-        reject(new Error(`Navigate timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
-
-      function cleanup() {
-        clearTimeout(timer);
-        wc.removeListener('did-stop-loading', onStop);
-        wc.removeListener('did-fail-load', onFail);
-      }
-
-      function onStop() {
-        cleanup();
-        if (tab.error) reject(new Error(tab.error));
-        else resolve(snapshotTab(tab));
-      }
-
-      function onFail(_e, errorCode, errorDescription, _validatedURL, isMainFrame) {
-        if (!isMainFrame || errorCode === -3) return;
-        cleanup();
-        reject(new Error(errorDescription || `Error ${errorCode}`));
-      }
-
-      wc.on('did-stop-loading', onStop);
-      wc.on('did-fail-load', onFail);
-    });
-  }
-
   /**
    * Load a URL on an agent-partition tab and wait for load (or timeout).
-   * Creates a tab when none is open / tabId is missing.
+   * Uses webContents.loadURL's promise so fast loads cannot finish before a
+   * did-stop-loading listener is attached.
    */
   async function navigateAndWait(url, { tabId = null, timeoutMs = 30000 } = {}) {
     const target = normalizeAgentUrl(url);
@@ -408,16 +378,42 @@ export function createAgentBrowser(deps) {
     let tab;
     if (tabId) {
       tab = resolveTab(tabId);
-      navigate(tab.id, target);
     } else if (activeId && tabs.has(activeId)) {
       tab = resolveTab(activeId);
-      navigate(tab.id, target);
     } else {
-      const created = createTab(target, { select: true });
+      // Blank shell first so we can await the real navigation below.
+      const created = createTab('about:blank', { select: true });
       tab = tabs.get(created.id);
     }
 
-    return waitForLoad(tab, timeoutMs);
+    tab.error = null;
+    const wc = tab.view.webContents;
+    const loadPromise = Promise.resolve(wc.loadURL(target)).then(() => {
+      if (tab.error) throw new Error(tab.error);
+      tab.url = wc.getURL() || target;
+      syncNavFlags(tab);
+      emitState();
+      layoutActive();
+      return snapshotTab(tab);
+    });
+
+    emitState();
+    layoutActive();
+
+    let timer;
+    try {
+      return await Promise.race([
+        loadPromise,
+        new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`Navigate timed out after ${timeoutMs}ms`)),
+            timeoutMs,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Accessibility / text snapshot via CDP; attach/detach per call. */

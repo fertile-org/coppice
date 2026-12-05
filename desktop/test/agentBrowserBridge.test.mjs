@@ -26,10 +26,9 @@ function fakeWebContents() {
       url = next;
       title = next === 'about:blank' ? '' : next;
       listeners.get('did-start-loading')?.(null);
-      setTimeout(() => {
-        listeners.get('did-navigate')?.(null, next);
-        listeners.get('did-stop-loading')?.();
-      }, 0);
+      listeners.get('did-navigate')?.(null, next);
+      listeners.get('did-stop-loading')?.();
+      return Promise.resolve();
     },
     goBack() {},
     goForward() {},
@@ -232,4 +231,14 @@ test('bridge refuses non-loopback host', () => {
       }),
     /127\.0\.0\.1/,
   );
+});
+
+test('navigateAndWait resolves when loadURL finishes synchronously', async () => {
+  const browser = makeBrowser();
+  const started = Date.now();
+  const tab = await browser.navigateAndWait('https://example.com/sync', {
+    timeoutMs: 2000,
+  });
+  assert.equal(tab.url, 'https://example.com/sync');
+  assert.ok(Date.now() - started < 1500, 'must not hit the navigate timeout');
 });

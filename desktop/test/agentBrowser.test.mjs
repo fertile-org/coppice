@@ -91,6 +91,7 @@ function fakeWebContents() {
       title = next === 'about:blank' ? '' : next;
       listeners.get('did-navigate')?.(null, next);
       listeners.get('did-stop-loading')?.();
+      return Promise.resolve();
     },
     goBack() {},
     goForward() {},

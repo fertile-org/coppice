@@ -106,11 +106,6 @@ export function startAgentBrowserBridge({ agentBrowser, token, host = '127.0.0.1
         return;
       }
 
-      if (method === 'POST' && path === '/list_tabs') {
-        sendJson(res, 200, agentBrowser.getState());
-        return;
-      }
-
       sendJson(res, 404, { error: 'not found' });
     } catch (err) {
       sendJson(res, 400, { error: err?.message || String(err) });

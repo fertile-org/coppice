@@ -6,6 +6,10 @@
 //! Every other `CLAUDE_CODE_*` variable is a user setting (for example
 //! `CLAUDE_CODE_USE_BEDROCK` or `CLAUDE_CODE_GIT_BASH_PATH`) and stays.
 //!
+//! Desktop also injects `COPPICE_AGENT_BROWSER_URL` / `COPPICE_AGENT_BROWSER_TOKEN`
+//! into the server process for the MCP gateway bridge. Agent children must not
+//! inherit those — a shell run could curl the bridge and bypass the gateway lock.
+//!
 //! The inherited `PWD` is replaced too: it names the server's own folder
 //! (`$HOME` under the desktop app), and some CLIs trust it over the real
 //! working directory.
@@ -16,6 +20,8 @@ const EXACT: &[&str] = &[
     "CLAUDE_CODE_EXECPATH",
     "CLAUDE_CODE_SESSION_ID",
     "CLAUDE_CODE_SSE_PORT",
+    "COPPICE_AGENT_BROWSER_URL",
+    "COPPICE_AGENT_BROWSER_TOKEN",
 ];
 
 /// `CLAUDECODE_*` (no underscore between the words) is internal only.
@@ -27,9 +33,12 @@ pub fn is_inherited_marker(key: &str) -> bool {
 
 /// Removes the markers this process has from `cmd`'s inherited environment.
 pub fn scrub(cmd: &mut tokio::process::Command) {
+    for key in EXACT {
+        cmd.env_remove(*key);
+    }
     for (key, _) in std::env::vars_os() {
         if let Some(key) = key.to_str() {
-            if is_inherited_marker(key) {
+            if key.starts_with(PREFIX) {
                 cmd.env_remove(key);
             }
         }
@@ -56,6 +65,8 @@ mod tests {
             "CLAUDE_CODE_SESSION_ID",
             "CLAUDE_CODE_SSE_PORT",
             "CLAUDECODE_ANYTHING",
+            "COPPICE_AGENT_BROWSER_URL",
+            "COPPICE_AGENT_BROWSER_TOKEN",
         ] {
             assert!(is_inherited_marker(key), "{key}");
         }
@@ -66,9 +77,26 @@ mod tests {
             "CLAUDE_CODE_TMPDIR",
             "ANTHROPIC_API_KEY",
             "PATH",
+            "COPPICE_MCP_TOKEN",
+            "COPPICE_MCP_URL",
         ] {
             assert!(!is_inherited_marker(key), "{key}");
         }
+    }
+
+    #[tokio::test]
+    async fn scrub_drops_agent_browser_bridge_vars_from_child() {
+        let mut cmd = tokio::process::Command::new("printenv");
+        cmd.arg("COPPICE_AGENT_BROWSER_TOKEN")
+            .env("COPPICE_AGENT_BROWSER_URL", "http://127.0.0.1:9")
+            .env("COPPICE_AGENT_BROWSER_TOKEN", "bridge-secret");
+        scrub(&mut cmd);
+        let output = cmd.output().await.expect("printenv");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.trim().is_empty(),
+            "bridge token must not reach the child: {stdout:?}"
+        );
     }
 
     #[tokio::test]
