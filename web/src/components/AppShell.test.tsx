@@ -203,15 +203,38 @@ describe('AppShell', () => {
     }
   });
 
-  it('lists Browser in the work nav only inside the desktop app', () => {
+  it('lists Browser under System only inside the desktop app', () => {
     renderShell(['/boards']);
+    const work = screen.getByTestId('nav-zone-work');
+    expect(within(work).queryByRole('link', { name: 'Browser' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'System' }));
     expect(screen.queryByRole('link', { name: 'Browser' })).not.toBeInTheDocument();
     cleanup();
 
     window.coppiceDesktop = { pickDirectory: vi.fn(async () => null), platform: 'linux' };
     try {
       renderShell(['/boards']);
-      expect(screen.getByRole('link', { name: 'Browser' })).toHaveAttribute('href', '/browser');
+      expect(within(screen.getByTestId('nav-zone-work')).queryByRole('link', { name: 'Browser' })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'System' }));
+      const system = screen.getByTestId('nav-group-system');
+      expect(within(system).getByRole('link', { name: 'Browser' })).toHaveAttribute(
+        'href',
+        '/browser',
+      );
+    } finally {
+      delete window.coppiceDesktop;
+    }
+  });
+
+  it('opens System when the Browser page is open', () => {
+    window.coppiceDesktop = { pickDirectory: vi.fn(async () => null), platform: 'linux' };
+    try {
+      renderShell(['/browser']);
+      expect(screen.getByRole('button', { name: 'System' })).toHaveAttribute(
+        'aria-expanded',
+        'true',
+      );
+      expect(screen.getByRole('link', { name: 'Browser' })).toHaveAttribute('aria-current', 'page');
     } finally {
       delete window.coppiceDesktop;
     }

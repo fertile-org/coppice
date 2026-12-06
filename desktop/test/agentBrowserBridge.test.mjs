@@ -144,6 +144,7 @@ function fakeWindow() {
       send() {},
     },
     contentView: {
+      children,
       addChildView(view) {
         if (!children.includes(view)) children.push(view);
       },
@@ -151,7 +152,6 @@ function fakeWindow() {
         const index = children.indexOf(view);
         if (index >= 0) children.splice(index, 1);
       },
-      getChildViews: () => [...children],
     },
   };
 }

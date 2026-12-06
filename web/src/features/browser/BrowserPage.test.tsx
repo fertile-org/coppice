@@ -118,10 +118,17 @@ describe('BrowserPage', () => {
     renderBrowser();
 
     expect(await screen.findByTestId('browser-empty')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'About this browser' }));
+    expect(screen.getByRole('dialog', { name: 'About this browser' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Read more' })).toHaveAttribute(
+      'href',
+      'https://getcoppice.app/docs/concepts#the-browser',
+    );
     expect(
       screen.getByText('Sign in once, and agents can read these sites.'),
     ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Open x.com' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open x.com' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Type an address above and sign in/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Forward' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Reload' })).toBeDisabled();
@@ -137,8 +144,11 @@ describe('BrowserPage', () => {
     renderBrowser();
     await screen.findByTestId('browser-empty');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open x.com' }));
-    await waitFor(() => expect(bridge.createTab).toHaveBeenCalledWith('https://x.com'));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Address' }), {
+      target: { value: 'https://github.com' },
+    });
+    fireEvent.submit(screen.getByRole('textbox', { name: 'Address' }).closest('form')!);
+    await waitFor(() => expect(bridge.createTab).toHaveBeenCalledWith('https://github.com'));
 
     setState({
       activeTabId: 'tab-1',

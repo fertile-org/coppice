@@ -538,11 +538,23 @@ export function createAgentBrowser(deps) {
     tab.canGoForward = wc.canGoForward();
   }
 
+  /**
+   * Electron 35's `View` (what `BrowserWindow.contentView` is) lists children
+   * on `children` and changes them with `addChildView` / `removeChildView`.
+   * `getChildViews` is not on that object, and calling it crashes the main
+   * process the first time a page is shown.
+   */
+  function listedChildViews(parent) {
+    if (!parent || !Array.isArray(parent.children)) return [];
+    return parent.children;
+  }
+
   function attachView(tab) {
     const win = getWindow?.();
     if (!win || win.isDestroyed()) return;
     const parent = win.contentView;
-    if (!parent.getChildViews().includes(tab.view)) {
+    if (!parent || typeof parent.addChildView !== 'function') return;
+    if (!listedChildViews(parent).includes(tab.view)) {
       parent.addChildView(tab.view);
     }
   }
@@ -550,11 +562,10 @@ export function createAgentBrowser(deps) {
   function detachView(tab) {
     const win = getWindow?.();
     if (!win || win.isDestroyed()) return;
-    try {
-      win.contentView.removeChildView(tab.view);
-    } catch {
-      /* already removed */
-    }
+    const parent = win.contentView;
+    if (!parent || typeof parent.removeChildView !== 'function') return;
+    if (!listedChildViews(parent).includes(tab.view)) return;
+    parent.removeChildView(tab.view);
   }
 
   function layoutActive() {
