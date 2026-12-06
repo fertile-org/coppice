@@ -516,10 +516,7 @@ fn allowed_for(profile: ContextProfile, job_type: &str, def: &ToolDefinition) ->
         ContextProfile::Full | ContextProfile::HumanAgent | ContextProfile::KnowledgeCompaction => {
             // Act tools are chat-only; Full/ticket profiles never list them (source filters),
             // and must not pass the filter if a source misfires.
-            if is_browser_act_tool(&def.name) {
-                return false;
-            }
-            true
+            !is_browser_act_tool(&def.name)
         }
         ContextProfile::ConnectorCheck => crate::mcp::catalog::core_tools_for(profile)
             .into_iter()
