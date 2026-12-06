@@ -141,12 +141,7 @@ async fn clone_case_database(session_url: &str, template: &str) -> anyhow::Resul
     let mut admin = admin_connection(session_url).await?;
     cleanup_inactive_case_databases(&mut admin).await?;
 
-    let case = format!(
-        "{CASE_DATABASE_PREFIX}{}_{}_{}",
-        unix_millis(),
-        std::process::id(),
-        CASE_COUNTER.fetch_add(1, Ordering::Relaxed)
-    );
+    let case = fresh_case_database_name();
     create_database(&mut admin, &case, Some(template)).await?;
 
     match connect_database_pool(session_url, &case, 10).await {
@@ -211,6 +206,22 @@ fn unix_millis() -> u128 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis())
         .unwrap_or_default()
+}
+
+/// Name for a database that case cleanup will not drop during the gap
+/// between `CREATE DATABASE` and the first connection.
+///
+/// Cleanup matches every `coppice_case_*` database with no sessions. A name
+/// whose first component is not a millisecond timestamp is treated as
+/// leftover and dropped immediately. `coppice_case_mig_{pid}_{nanos}` is
+/// that shape, so a parallel test's cleanup deleted it before connect.
+pub fn fresh_case_database_name() -> String {
+    format!(
+        "{CASE_DATABASE_PREFIX}{}_{}_{}",
+        unix_millis(),
+        std::process::id(),
+        CASE_COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 /// A case database is stale once it has no connections and is older than
@@ -516,8 +527,12 @@ mod tests {
         let fresh = format!("{}{}_42_0", super::CASE_DATABASE_PREFIX, now - 5_000);
         let old = format!("{}{}_42_0", super::CASE_DATABASE_PREFIX, now - 120_000);
         let legacy = format!("{}4242_7", super::CASE_DATABASE_PREFIX);
+        // The old migration-test name: `mig` is not a timestamp, so cleanup
+        // dropped it the moment it had no connection yet.
+        let mig = format!("{}mig_122209_1796573901255931489", super::CASE_DATABASE_PREFIX);
         assert!(!super::case_database_is_stale(&fresh, now));
         assert!(super::case_database_is_stale(&old, now));
         assert!(super::case_database_is_stale(&legacy, now));
+        assert!(super::case_database_is_stale(&mig, now));
     }
 }

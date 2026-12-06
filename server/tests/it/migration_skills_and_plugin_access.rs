@@ -18,14 +18,7 @@ struct MigrationDb {
 impl MigrationDb {
     async fn create() -> anyhow::Result<Self> {
         let session = coppice_server::db::session_database_url().await?;
-        let name = format!(
-            "coppice_case_mig_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_nanos())
-                .unwrap_or(0)
-        );
+        let name = coppice_server::db::fresh_case_database_name();
         let mut admin = admin_connection(&session).await?;
         sqlx::query(&format!("CREATE DATABASE {name}"))
             .execute(&mut admin)
