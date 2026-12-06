@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { WikiPage, WikiTree } from '../../lib/schemas/wiki';
 import { WikiPanel } from './WikiPanel';
 
 const mocks = vi.hoisted(() => ({
@@ -26,7 +27,7 @@ const mocks = vi.hoisted(() => ({
         ],
       },
     ],
-  },
+  } as WikiTree,
   page: {
     scope: { kind: 'global' as const },
     path: 'style.md',
@@ -34,7 +35,7 @@ const mocks = vi.hoisted(() => ({
     mustFollow: true,
     description: 'tone',
     body: 'Be clear.',
-  },
+  } as WikiPage,
   upsert: vi.fn(),
   reorder: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn() },
