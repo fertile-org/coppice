@@ -1,4 +1,4 @@
-import { Globe, Plus, RotateCw, X } from 'lucide-react';
+import { CircleHelp, Globe, Plus, RotateCw, X } from 'lucide-react';
 import {
   useEffect,
   useEffectEvent,
@@ -15,6 +15,8 @@ import {
   type AgentBrowserTab,
 } from '../../lib/desktop';
 import { cn } from '../../lib/utils';
+
+const BROWSER_DOCS_URL = 'https://getcoppice.app/docs/concepts#the-browser';
 
 const EMPTY_STATE: AgentBrowserState = {
   activeTabId: null,
@@ -33,6 +35,7 @@ export function BrowserPage() {
   const bridge = desktop ? window.coppiceDesktop?.agentBrowser : undefined;
   const [state, setState] = useState<AgentBrowserState>(EMPTY_STATE);
   const [address, setAddress] = useState('');
+  const [helpOpen, setHelpOpen] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
   const submitting = useRef(false);
 
@@ -159,7 +162,7 @@ export function BrowserPage() {
         </div>
       )}
 
-      <div className="flex items-center gap-1.5 border-b border-border p-2">
+      <div className="relative flex items-center gap-1.5 border-b border-border p-2">
         <ChromeButton
           label="Back"
           disabled={chromeDisabled || !tab?.canGoBack}
@@ -196,6 +199,40 @@ export function BrowserPage() {
             className="h-11"
           />
         </form>
+        <button
+          type="button"
+          aria-label="About this browser"
+          aria-expanded={helpOpen}
+          aria-controls="browser-help"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-raised font-body text-base text-text-primary hover:bg-paper-200"
+          onClick={() => setHelpOpen((open) => !open)}
+        >
+          <CircleHelp className="h-4 w-4" aria-hidden />
+        </button>
+        {helpOpen && (
+          <div
+            id="browser-help"
+            role="dialog"
+            aria-label="About this browser"
+            className="absolute right-2 top-full z-20 mt-1 w-[min(22rem,calc(100%-1rem))] rounded-lg border border-border bg-surface-raised p-3 shadow-md"
+          >
+            <p className="font-body text-sm font-semibold text-text-primary">About this browser</p>
+            <ul className="mt-2 list-disc space-y-1.5 pl-4 font-body text-sm text-text-secondary">
+              <li>This is a separate browser that agents can use.</li>
+              <li>Sign in to a site here once. Agents can then read it, or act on it, for you.</li>
+              <li>Logins stay after a restart, and they stay apart from your own browser.</li>
+              <li>Open it when an agent needs a login, or when you want to see a site the way the agent sees it.</li>
+            </ul>
+            <a
+              href={BROWSER_DOCS_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-2 inline-block font-body text-sm text-accent hover:underline"
+            >
+              Read more
+            </a>
+          </div>
+        )}
       </div>
 
       {state.holder && (
@@ -258,12 +295,9 @@ export function BrowserPage() {
               Sign in once, and agents can read these sites.
             </p>
             <p className="max-w-md font-body text-sm text-text-secondary">
-              Open a site and log in. Logins stay here after restart and are kept apart from your
-              own browser.
+              Type an address above and sign in. Logins stay here after a restart and are kept
+              apart from your own browser.
             </p>
-            <Button type="button" className="mt-2" onClick={() => void openUrl('https://x.com')}>
-              Open x.com
-            </Button>
           </div>
         )}
         {showError && tab && (

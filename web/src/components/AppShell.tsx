@@ -60,7 +60,6 @@ const WORK_NAV_ITEMS: NavItem[] = [
   { to: '/chat', label: 'Chat', icon: MessageSquare },
   { to: '/agents', label: 'Agents', icon: Bot },
   { to: '/knowledge', label: 'Knowledge', icon: BookOpen },
-  { to: '/browser', label: 'Browser', icon: Globe, desktopOnly: true },
   { to: '/settings/repositories', label: 'Repositories', icon: FolderGit2 },
   { to: '/settings/plugins', label: 'Plugins', icon: Puzzle, adminOnly: true },
 ];
@@ -71,6 +70,7 @@ const WORK_NAV_ITEMS: NavItem[] = [
  */
 const SYSTEM_ITEMS: NavItem[] = [
   { to: '/settings', label: 'Settings', icon: Settings, adminOnly: true, end: true },
+  { to: '/browser', label: 'Browser', icon: Globe, desktopOnly: true },
   { to: '/settings/usage', label: 'Usage', icon: ChartColumn, adminOnly: true },
   { to: '/settings/users', label: 'Users', icon: Users, adminOnly: true },
   { to: SYSTEM_PATHS.connectors, label: 'Connectors', icon: Plug, adminOnly: true },
@@ -80,6 +80,7 @@ const SYSTEM_ITEMS: NavItem[] = [
 ];
 
 function isSystemRoute(pathname: string): boolean {
+  if (pathname === '/browser' || pathname.startsWith('/browser/')) return true;
   if (pathname === '/system' || pathname.startsWith('/system/')) return true;
   if (pathname === '/settings' || pathname === '/settings/') return true;
   if (pathname === '/settings/usage' || pathname.startsWith('/settings/usage/')) return true;
@@ -217,12 +218,13 @@ export function AppShell() {
     setSidebarCollapsed((prev) => !prev);
   }, []);
 
-  const showSystem = user?.role === 'admin';
+  const isAdmin = user?.role === 'admin';
   const systemItems = SYSTEM_ITEMS.filter((item) => {
     if (item.desktopOnly && !isDesktopShell()) return false;
     if (desktopMode && item.to === '/settings/users') return false;
-    return !item.adminOnly || showSystem;
+    return !item.adminOnly || isAdmin;
   });
+  const showSystem = systemItems.length > 0;
   const workNavItems = WORK_NAV_ITEMS.filter((item) => {
     if (item.desktopOnly && !isDesktopShell()) return false;
     return !item.adminOnly || showSystem;

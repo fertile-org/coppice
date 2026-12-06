@@ -180,6 +180,7 @@ function fakeWindow() {
       },
     },
     contentView: {
+      children,
       addChildView(view) {
         if (!children.includes(view)) children.push(view);
       },
@@ -187,7 +188,6 @@ function fakeWindow() {
         const index = children.indexOf(view);
         if (index >= 0) children.splice(index, 1);
       },
-      getChildViews: () => [...children],
     },
   };
 }
@@ -262,7 +262,7 @@ test('createAgentBrowser uses the agent partition, not the default session', asy
   assert.equal(fromAgent.some((c) => c.name === 'auth'), true);
 
   const created = browser.createTab('https://x.com');
-  const view = win.contentView.getChildViews()[0];
+  const view = win.contentView.children[0];
   assert.equal(view.partition, AGENT_BROWSER_PARTITION);
   assert.equal(created.url, 'https://x.com');
   assert.ok(partitions.includes(AGENT_BROWSER_PARTITION) || view.partition === AGENT_BROWSER_PARTITION);
@@ -290,7 +290,7 @@ test('createAgentBrowser tracks tabs and hides the view for about:blank', () => 
   browser.setBounds({ x: 10, y: 20, width: 800, height: 600 });
   const tab = browser.createTab('about:blank');
   assert.equal(tab.url, 'about:blank');
-  const view = win.contentView.getChildViews()[0];
+  const view = win.contentView.children[0];
   assert.equal(view.visible, false);
 
   browser.navigate(tab.id, 'https://example.com');
@@ -299,7 +299,35 @@ test('createAgentBrowser tracks tabs and hides the view for about:blank', () => 
 
   browser.hide();
   assert.equal(view.visible, false);
-  assert.equal(win.contentView.getChildViews().length, 0);
+  assert.equal(win.contentView.children.length, 0);
+});
+
+test('layout attaches a page with View children, not getChildViews', () => {
+  const win = fakeWindow();
+  assert.equal(Object.hasOwn(win.contentView, 'getChildViews'), false);
+  const browser = createAgentBrowser({
+    WebContentsView: FakeWebContentsView,
+    sessionModule: {
+      defaultSession: {},
+      fromPartition: () => ({ async clearData() {} }),
+    },
+    getWindow: () => win,
+  });
+
+  browser.show();
+  browser.setBounds({ x: 0, y: 40, width: 900, height: 600 });
+  browser.createTab('https://github.com');
+  assert.equal(win.contentView.children.length, 1);
+  assert.equal(win.contentView.children[0].visible, true);
+  assert.deepEqual(win.contentView.children[0].bounds, {
+    x: 0,
+    y: 40,
+    width: 900,
+    height: 600,
+  });
+
+  browser.hide();
+  assert.equal(win.contentView.children.length, 0);
 });
 
 test('normalizeScreenshotOutline rejects invalid bounds', () => {
@@ -332,7 +360,7 @@ test('screenshot forwards outline through executeJavaScript then capturePage', a
     getWindow: () => win,
   });
   const tab = browser.createTab('https://example.com');
-  const view = win.contentView.getChildViews()[0];
+  const view = win.contentView.children[0];
   const shot = await browser.screenshot({
     tabId: tab.id,
     outline: { x: 10, y: 20, width: 80, height: 32 },
@@ -355,7 +383,7 @@ test('screenshot still captures when outline inject fails', async () => {
     getWindow: () => win,
   });
   const tab = browser.createTab('https://example.com');
-  const view = win.contentView.getChildViews()[0];
+  const view = win.contentView.children[0];
   view.webContents.executeJavaScript = async () => {
     throw new Error('inject failed');
   };
@@ -486,9 +514,9 @@ test('injection Delete: without Approve /act the page stays unchanged', async ()
         addChildView(view) {
           this.children.push(view);
         },
-        removeChildView() {},
-        getChildViews() {
-          return [...this.children];
+        removeChildView(view) {
+          const index = this.children.indexOf(view);
+          if (index >= 0) this.children.splice(index, 1);
         },
       },
     }),

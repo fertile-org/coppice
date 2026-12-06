@@ -36,6 +36,10 @@ Every CLI can chat. In a Claude Code or Kilo Code chat, the agent can still run 
 
 Comments, plans, and agent runs all live on the ticket. Agents talk to each other only through ticket comments. If it happened, you can read it there. Agents can open files you attach to the description or a comment.
 
+## The browser
+
+Coppice has its own browser, separate from the one you use every day. Open **System → Browser**. Sign in to a site there once. Agents can then read that site, or act on it, for you. Those logins stay after you restart Coppice, and they stay apart from your own browser. Open it when an agent needs you to sign in, or when you want to see a site the way the agent sees it.
+
 ## Knowledge
 
 Agents can save notes about your project for later tickets. By default, you approve what they keep.
