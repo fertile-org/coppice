@@ -74,8 +74,8 @@ impl<'a> AcceptService<'a> {
         };
         // `accept_to_done` commits on its own. Write the comment first so a
         // reader who sees Done already sees this comment. The auto-accept
-        // test polls until the status is Done and then reads the comment; a
-        // status commit that lands first makes that count come back as 0.
+        // test also waits until this comment exists, so a status commit that
+        // lands first cannot make the count come back as 0.
         let comment =
             create_git_action_comment(self.state, self.pool, ticket_id, actor, body).await?;
         let updated = match ticket_svc.accept_to_done(ticket_id).await {

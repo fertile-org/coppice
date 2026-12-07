@@ -1606,6 +1606,9 @@ async fn flagged_ticket_with_clean_review_auto_accepts() {
         .expect("acceptance");
     assert!(review.accepted_by_coppice);
     assert_eq!(review.accepted_by, None, "no person accepted the ticket");
+    // Status can be visible a moment before the comment. Wait for the comment
+    // instead of counting on the same tick that first sees Done.
+    wait_for_comment(&pool, id, COPPICE_ACCEPTED).await;
     assert_eq!(comment_count(&pool, id, COPPICE_ACCEPTED).await, 1);
     assert!(skip_review_notices(&pool, id).await.is_empty());
 }
