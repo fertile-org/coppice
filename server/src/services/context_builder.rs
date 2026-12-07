@@ -190,8 +190,7 @@ fn write_tool_first_task(out: &mut String, input: &ContextInput<'_>) {
              directly via MCP. Act tools (`browser__click` / `browser__type` / `browser__select` / `browser__press`) \
              only when listed; commit-like steps and `checkpoint: true` return `Held for approval…` and a \
              `browser_act` chat card — never claim the click ran until Approve posts back. \
-             If the needed site is not logged in, ask the user to log in to that site in **Browser** \
-             (do not invent credentials). If the host is not allowlisted for acts, ask the user to allow it \
+             If a page needs a login you do not have, call `browser__request_sign_in` with the URL and a short reason, then end your turn. Do not type a password or ask for credentials. If the host is not allowlisted for acts, ask the user to allow it \
              on the agent (Browser site allowlist / enable browser actions).\n\n\
              Use at most 5 actions per reply and only when asked. The human confirms each one in the chat \
              with Create/Approve or Reject. Say the draft is ready for them to confirm. Never say it was created.\n\n\
@@ -312,9 +311,7 @@ fn write_capability_block(
             out.push_str("- Browser acts are off for this agent.\n");
         }
     }
-    out.push_str(
-        "\nLoad `coppice-assistant` for playbooks",
-    );
+    out.push_str("\nLoad `coppice-assistant` for playbooks");
     if browser.is_some() {
         out.push_str(" (and `coppice-browser` when browser tools are listed)");
     }
@@ -325,7 +322,7 @@ fn write_host_list_line(out: &mut String, label: &str, hosts: &[String], empty_l
     if hosts.is_empty() {
         if empty_login_hint {
             out.push_str(&format!(
-                "- {label}: none yet — ask the user to log in in Browser.\n"
+                "- {label}: none yet — call `browser__request_sign_in` and end your turn. Do not ask for credentials.\n"
             ));
         } else {
             out.push_str(&format!("- {label}: (empty).\n"));
@@ -613,9 +610,9 @@ mod tests {
         let full = build_tool_first_context(&input, &test_skills(), None);
         assert!(full.contains("### Conversation transcript"));
         assert!(full.contains("First question"));
-        assert!(full.contains(
-            "Do not change files, tickets, workflow state, or knowledge directly."
-        ));
+        assert!(
+            full.contains("Do not change files, tickets, workflow state, or knowledge directly.")
+        );
         assert!(full.contains("\"type\":\"call_tool\""));
         assert!(full.contains("Prefer a granted plugin write tool when it covers the site"));
         assert!(full.contains("Held for approval"));
@@ -739,7 +736,7 @@ mod tests {
             act_allowlist: &empty,
         });
         let md = build_tool_first_context(&input, &[], None);
-        assert!(md.contains("Logged-in sites: none yet — ask the user to log in in Browser."));
+        assert!(md.contains("Logged-in sites: none yet — call `browser__request_sign_in` and end your turn. Do not ask for credentials."));
         assert!(md.contains("Browser acts are off for this agent."));
         assert!(!md.contains("Act allowlist:"));
     }

@@ -6,7 +6,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useSearchParams } from 'react-router-dom';
+import { notifyBrowserHandBack } from './BrowserSignInCard';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import {
@@ -36,8 +37,11 @@ export function BrowserPage() {
   const [state, setState] = useState<AgentBrowserState>(EMPTY_STATE);
   const [address, setAddress] = useState('');
   const [helpOpen, setHelpOpen] = useState(false);
+  const [params] = useSearchParams();
   const contentRef = useRef<HTMLDivElement>(null);
   const submitting = useRef(false);
+  const openedTab = useRef<string | null>(null);
+  const requestedTab = params.get('tab');
 
   const onState = useEffectEvent((next: AgentBrowserState) => {
     setState(next);
@@ -61,6 +65,12 @@ export function BrowserPage() {
       void bridge.hide();
     };
   }, [bridge]);
+
+  useEffect(() => {
+    if (!bridge || !requestedTab || openedTab.current === requestedTab) return;
+    openedTab.current = requestedTab;
+    void bridge.selectTab(requestedTab).then(() => bridge.takeOver());
+  }, [bridge, requestedTab]);
 
   useEffect(() => {
     if (!bridge || !contentRef.current) return;
@@ -271,9 +281,16 @@ export function BrowserPage() {
           <Button
             type="button"
             className="min-h-11"
-            onClick={() =>
-              void (state.paused ? bridge.handBack() : bridge.takeOver())
-            }
+            onClick={() => {
+              if (!state.paused) {
+                void bridge.takeOver();
+                return;
+              }
+              const url = activeTab(state)?.url;
+              void bridge.handBack().then(() => {
+                void notifyBrowserHandBack(url).catch(() => undefined);
+              });
+            }}
           >
             {state.paused ? 'Hand back' : 'Take over'}
           </Button>

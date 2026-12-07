@@ -124,7 +124,16 @@ pub fn build_substatus_display(
     agent_name: Option<&str>,
 ) -> Option<SubstatusDisplay> {
     let s = substatus?;
-    let label = substatus_label(s).to_string();
+    let sign_in = metadata
+        .as_ref()
+        .and_then(|m| m.get("kind"))
+        .and_then(|v| v.as_str())
+        == Some(crate::domain::browser_sign_in::KIND);
+    let label = if sign_in && s == Substatus::WaitingForHuman {
+        crate::domain::browser_sign_in::NEEDS_YOU_LABEL.to_string()
+    } else {
+        substatus_label(s).to_string()
+    };
     let detail = match s {
         Substatus::WaitingForAgent => agent_name.map(String::from),
         Substatus::BlockedByMissingSecret => metadata
@@ -185,5 +194,20 @@ mod tests {
     fn display_waiting_for_agent_uses_generic_label() {
         let label = substatus_label(Substatus::WaitingForAgent);
         assert_eq!(label, "Waiting for agent");
+    }
+
+    #[test]
+    fn browser_sign_in_displays_needs_you() {
+        let display = build_substatus_display(
+            Some(Substatus::WaitingForHuman),
+            &Some(serde_json::json!({
+                "kind": "browser_sign_in",
+                "reason": "Sign in to substack.com"
+            })),
+            None,
+        )
+        .unwrap();
+        assert_eq!(display.label, "Needs you");
+        assert_eq!(display.detail.as_deref(), Some("Sign in to substack.com"));
     }
 }

@@ -47,8 +47,7 @@ use crate::services::ticket_thread;
 use crate::services::workflow_service::WorkflowService;
 use crate::services::worktree_service::{
     compute_paths, ensure_ticket_branch_name, finalize_worktree_git, format_git_comment_footer,
-    git_head_sha,
-    sync_worktree_to_branch_tip, GitAuthor, WorktreeService,
+    git_head_sha, sync_worktree_to_branch_tip, GitAuthor, WorktreeService,
 };
 use crate::util::error_format::format_job_error;
 use crate::util::truncate::truncate_with_ellipsis;
@@ -173,7 +172,31 @@ async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<(
         None => execute_job_catching_panic(state, pool, &run_svc, &run, job.id).await,
     };
     match executed {
-        Ok(()) => job_svc.mark_done(job.id).await?,
+        Ok(()) => {
+            job_svc.mark_done(job.id).await?;
+            match crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+                .dispatch_after_run(run.agent_id, run.ticket_id, run.chat_session_id)
+                .await
+            {
+                Ok(dispatch) => {
+                    for ticket_id in dispatch.ticket_ids {
+                        if let Ok(ticket) =
+                            crate::services::ticket_service::TicketService::new(pool)
+                                .get(ticket_id)
+                                .await
+                        {
+                            crate::events::publish::publish_ticket_updated(
+                                &state.event_bus,
+                                &ticket,
+                            );
+                        }
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(run_id = %run.id, error = %err, "browser sign-in follow-up was not started");
+                }
+            }
+        }
         Err(err) if err.downcast_ref::<JobCancelled>().is_some() => {
             state.run_streams.remove(run.id);
             // Early is_cancelled in execute_job never reaches execute_plugin_build.
@@ -191,8 +214,7 @@ async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<(
         Err(err) => {
             state.run_streams.remove(run.id);
             let is_check = run.job_type == crate::domain::connector_check::JOB_TYPE_CONNECTOR_CHECK;
-            let is_plugin_build =
-                crate::domain::plugin_build::is_plugin_build_job(&run.job_type);
+            let is_plugin_build = crate::domain::plugin_build::is_plugin_build_job(&run.job_type);
             let message = if is_check {
                 connector_check::sanitize_run_error(&err)
             } else {
@@ -299,17 +321,11 @@ async fn fail_check_for_run(pool: &PgPool, run_id: Id, failure: &str) {
 }
 
 /// Revert plugin-build status after a failed/cancelled run without discard.
-async fn revert_plugin_build_on_fail(
-    pool: &PgPool,
-    state: &AppState,
-    run_id: Id,
-    job_type: &str,
-) {
-    let builds =
-        crate::services::plugin_build_service::PluginBuildService::new(
-            pool,
-            state.config.agent.worktrees_path.clone(),
-        );
+async fn revert_plugin_build_on_fail(pool: &PgPool, state: &AppState, run_id: Id, job_type: &str) {
+    let builds = crate::services::plugin_build_service::PluginBuildService::new(
+        pool,
+        state.config.agent.worktrees_path.clone(),
+    );
     let Ok(build_id) = builds.build_id_for_run(run_id).await else {
         return;
     };

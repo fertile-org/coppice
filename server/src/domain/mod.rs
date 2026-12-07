@@ -5,6 +5,7 @@ pub mod board;
 pub mod browser_act_hold;
 pub mod browser_commit;
 pub mod browser_host;
+pub mod browser_sign_in;
 pub mod chat_action;
 pub mod chat_message;
 pub mod chat_session;

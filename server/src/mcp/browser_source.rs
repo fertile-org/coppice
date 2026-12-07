@@ -765,6 +765,70 @@ impl BrowserToolSource {
     }
 }
 
+impl BrowserToolSource {
+    async fn request_sign_in(
+        &self,
+        ctx: &ToolCtx<'_>,
+        args: &Value,
+    ) -> Result<ToolResult, ToolError> {
+        let pool = self.pool.as_ref().ok_or_else(|| {
+            ToolError::Internal(anyhow::anyhow!("browser sign-in has no database"))
+        })?;
+        let url = args
+            .get("url")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| ToolError::InvalidArgs("url is required".into()))?;
+        let reason = args
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let mut tab_id = args
+            .get("tabId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if tab_id.is_none() {
+            if let Ok(state) = self.post_json("/tabs", json!({})).await {
+                tab_id = state
+                    .get("activeTabId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+            }
+        }
+        let outcome = crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+            .ask(crate::services::browser_sign_in_service::SignInAsk {
+                url: url.to_string(),
+                reason,
+                tab_id,
+                agent_id: ctx.scope.agent_id,
+                run_id: ctx.scope.run_id,
+                chat_session_id: ctx.scope.chat_session_id,
+                ticket_id: ctx.scope.ticket_id,
+            })
+            .await
+            .map_err(|err| match err {
+                crate::services::browser_sign_in_service::SignInError::Validation(msg) => {
+                    ToolError::InvalidArgs(msg)
+                }
+                other => ToolError::Internal(anyhow::anyhow!(other.to_string())),
+            })?;
+        use crate::services::browser_sign_in_service::SignInOutcome;
+        let text = match outcome {
+            SignInOutcome::Waiting { host, .. } | SignInOutcome::AlreadyWaiting { host, .. } => {
+                format!(
+                    "Sign-in requested for {host}. A card is waiting for the person. End your turn now. Do not ask for credentials and do not try to log in."
+                )
+            }
+            SignInOutcome::Stop { host } => format!(
+                "Sign-in was already requested again for {host} and the page is still not signed in. Stop and tell the person. Do not call this tool again."
+            ),
+        };
+        Ok(ToolResult::text(text, false))
+    }
+}
+
 #[async_trait]
 impl ToolSource for BrowserToolSource {
     fn kind(&self) -> SourceKind {
@@ -780,6 +844,7 @@ impl ToolSource for BrowserToolSource {
         if self.act_tools_enabled(scope).await {
             tools.extend(ACT_TOOLS.iter().map(|name| sourced_tool(name, false)));
         }
+        tools.push(sourced_tool("browser__request_sign_in", false));
         tools
     }
 
@@ -869,6 +934,7 @@ impl ToolSource for BrowserToolSource {
                     let value = self.post_json("/tabs", body).await?;
                     Ok(json_text(value))
                 }
+                "browser__request_sign_in" => self.request_sign_in(ctx, &args).await,
                 "browser__click" | "browser__type" | "browser__select" | "browser__press" => {
                     self.call_act_tool(ctx, tool.key.as_str(), &args).await
                 }
@@ -912,6 +978,9 @@ fn description(name: &str) -> &'static str {
             "Capture a PNG screenshot of the active (or specified) agent browser tab."
         }
         "browser__list_tabs" => "List open agent browser tabs and the active tab id.",
+        "browser__request_sign_in" => {
+            "Ask the person to sign in to a site in Coppice's browser. Use this when a page needs a login you do not have. Pass the page URL and a short reason, then end your turn. Do not type a password, do not ask for credentials, and do not try to log in."
+        }
         "browser__click" => {
             "Click a snapshot ref in the agent browser. Requires admin opt-in and site allowlist. Commit-like clicks (or checkpoint: true) post a chat approval card and are not performed until the human approves."
         }
@@ -975,6 +1044,14 @@ fn input_schema(name: &str) -> Value {
                 "checkpoint": checkpoint_prop(),
             }),
             &["ref", "key"],
+        ),
+        "browser__request_sign_in" => object(
+            json!({
+                "url": { "type": "string", "description": "Site or http(s) URL that needs a sign-in." },
+                "reason": { "type": "string", "description": "Short note of what you were doing and why a sign-in is needed." },
+                "tabId": { "type": "string", "description": "Optional agent tab id." },
+            }),
+            &["url", "reason"],
         ),
         _ => object(json!({}), &[]),
     }
@@ -1046,15 +1123,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lists_four_read_only_tools_when_constructed() {
+    async fn lists_read_tools_and_sign_in_when_constructed() {
         let source = test_source("http://127.0.0.1:9", "tok", None);
         let tools = source.list(&scope()).await;
-        assert_eq!(tools.len(), 4);
+        assert_eq!(tools.len(), 5);
         for t in &tools {
             assert!(t.def.name.starts_with("browser__"));
-            assert!(t.def.read_only);
             assert_eq!(t.source, SourceKind::Core);
             assert!(t.plugin_id.is_none());
+            let read = t.def.name != "browser__request_sign_in";
+            assert_eq!(t.def.read_only, read, "{}", t.def.name);
         }
         let names: Vec<_> = tools.iter().map(|t| t.def.name.as_str()).collect();
         assert_eq!(
@@ -1063,7 +1141,8 @@ mod tests {
                 "browser__navigate",
                 "browser__snapshot",
                 "browser__screenshot",
-                "browser__list_tabs"
+                "browser__list_tabs",
+                "browser__request_sign_in"
             ]
         );
     }
@@ -1072,7 +1151,7 @@ mod tests {
     async fn is_browser_act_list_empty_without_opt_in_pool_none() {
         let source = test_source("http://127.0.0.1:9", "tok", None);
         let tools = source.list(&conversation_scope()).await;
-        assert_eq!(tools.len(), 4);
+        assert_eq!(tools.len(), 5);
         assert!(browser_act_names(&tools).is_empty());
     }
 
@@ -1125,9 +1204,10 @@ mod tests {
             .iter()
             .filter(|t| t.def.name.starts_with("browser__"))
             .collect();
-        assert_eq!(browser_tools.len(), 4);
+        assert_eq!(browser_tools.len(), 5);
         for t in &browser_tools {
-            assert!(t.def.read_only, "{} must be read_only", t.def.name);
+            let read = t.def.name != "browser__request_sign_in";
+            assert_eq!(t.def.read_only, read, "{}", t.def.name);
         }
     }
 

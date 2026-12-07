@@ -9,6 +9,7 @@ import {
 } from '../connectors/signInHelp';
 import { LiveRunView } from '../runs/LiveRunView';
 import { FilePreviewProvider } from '../files/FilePreviewProvider';
+import { TicketBrowserSignIns } from '../browser/BrowserSignInCard';
 import { TicketDetailPanel } from './TicketDetailPanel';
 import { TicketMetadataPanel } from './TicketMetadataPanel';
 import { TicketRunsTab } from './TicketRunsTab';
@@ -541,6 +542,7 @@ function TicketDrawerPanel({
         {ticket && detailLoaded && tab === 'detail' && (
           <div className="grid h-full gap-0 md:grid-cols-[minmax(0,1fr)_minmax(0,calc(16rem+50px))]">
             <div className="min-h-0 overflow-y-auto px-6 py-5">
+              <TicketBrowserSignIns ticketId={ticket.id} />
               <TicketDetailPanel
                 ticket={ticket}
                 parentTicket={parentTicket}

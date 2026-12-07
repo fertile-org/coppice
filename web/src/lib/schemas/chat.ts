@@ -43,7 +43,7 @@ export const chatBrowserActTypedFieldSchema = z.object({
 
 export const chatProposalSchema = z.object({
   id: idSchema,
-  type: z.enum(['create_ticket', 'create_knowledge', 'call_tool', 'browser_act']),
+  type: z.enum(['create_ticket', 'create_knowledge', 'call_tool', 'browser_act', 'browser_sign_in']),
   status: z.enum([
     'pending',
     'created',
@@ -72,6 +72,8 @@ export const chatProposalSchema = z.object({
   error: z.string().nullish(),
   action: z.string().optional(),
   url: z.string().optional(),
+  host: z.string().optional(),
+  reason: z.string().optional(),
   // nullish: older holds may still serialize JSON null for missing tab/shot.
   tabId: z.string().nullish(),
   ref: z.string().optional(),
