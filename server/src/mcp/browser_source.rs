@@ -846,20 +846,26 @@ impl BrowserToolSource {
                 crate::events::publish::publish_ticket_updated(&ctx.state.event_bus, &ticket);
             }
         }
-        use crate::services::browser_sign_in_service::SignInOutcome;
-        let text = match outcome {
-            SignInOutcome::Waiting { host, .. }
-            | SignInOutcome::AlreadyWaiting { host, .. }
-            | SignInOutcome::Limited { host } => {
-                format!(
-                    "Sign-in requested for {host}. A card is waiting for the person. End your turn now. Do not ask for credentials and do not try to log in."
-                )
-            }
-            SignInOutcome::Stop { host } => format!(
-                "Sign-in was already requested again for {host} and the page is still not signed in. Stop and tell the person. Do not call this tool again."
-            ),
-        };
+        let text = sign_in_agent_text(&outcome);
         Ok(ToolResult::text(text, false))
+    }
+}
+
+fn sign_in_agent_text(outcome: &crate::services::browser_sign_in_service::SignInOutcome) -> String {
+    use crate::services::browser_sign_in_service::SignInOutcome;
+    match outcome {
+        SignInOutcome::Waiting { host, .. } | SignInOutcome::AlreadyWaiting { host, .. } => {
+            format!(
+                "Sign-in requested for {host}. A card is waiting for the person. End your turn now. Do not ask for credentials and do not try to log in."
+            )
+        }
+        SignInOutcome::Limited { .. } => {
+            "No sign-in card was created because too many are open. Stop and tell the person."
+                .to_string()
+        }
+        SignInOutcome::Stop { host } => format!(
+            "Sign-in was already requested again for {host} and the page is still not signed in. Stop and tell the person. Do not call this tool again."
+        ),
     }
 }
 
@@ -1099,6 +1105,19 @@ fn input_schema(name: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use super::sign_in_agent_text;
+    use crate::services::browser_sign_in_service::SignInOutcome;
+
+    #[test]
+    fn a_full_sign_in_cap_does_not_claim_a_card_was_created() {
+        let text = sign_in_agent_text(&SignInOutcome::Limited {
+            host: "example.com".into(),
+        });
+        assert!(text.contains("No sign-in card was created"));
+        assert!(text.contains("Stop and tell the person"));
+        assert!(!text.contains("A card is waiting"));
+    }
+
     use super::*;
     use crate::mcp::token::RunToolScope;
     use std::time::Instant;

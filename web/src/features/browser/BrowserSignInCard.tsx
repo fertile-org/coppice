@@ -9,15 +9,19 @@ import { chatMessagesQueryKey } from '../chat/useChat';
 
 const TAKEOVER_KEY = 'coppice.browserSignInTakeover';
 
-export async function notifyBrowserHandBack(url: string | null | undefined): Promise<number> {
-  if (!url || url === 'about:blank') return 0;
+export async function notifyBrowserHandBack(
+  url: string | null | undefined,
+): Promise<{ matched: number; pending: number }> {
+  if (!url || url === 'about:blank') return { matched: 0, pending: 0 };
   const response = await apiFetch('/api/browser-sign-ins/hand-back', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url }),
   });
-  const body = z.object({ matched: z.number() }).parse(await response.json());
-  return body.matched;
+  return z
+    .object({ matched: z.number(), pending: z.number().optional() })
+    .transform((body) => ({ matched: body.matched, pending: body.pending ?? 0 }))
+    .parse(await response.json());
 }
 
 export function rememberSignInTakeover(requestId: string) {
@@ -57,6 +61,7 @@ export function BrowserSignInCard({
   const [error, setError] = useState<string | null>(null);
   const [closed, setClosed] = useState<string | null>(null);
 
+  if (closed === '') return null;
   if (closed) {
     return (
       <p className="mt-2 font-body text-sm text-text-secondary" data-testid="browser-sign-in-closed">
@@ -80,10 +85,38 @@ export function BrowserSignInCard({
   }
   if (status === 'rejected') {
     return (
-      <p className="mt-2 font-body text-sm text-text-secondary" data-testid="browser-sign-in-closed">
-        {summary || 'Cancelled.'}
-      </p>
+      <div className="mt-2" data-testid="browser-sign-in-closed">
+        <p className="font-body text-sm text-text-secondary">{summary || 'Cancelled.'}</p>
+        <Button
+          type="button"
+          variant="secondary"
+          className="mt-2"
+          disabled={busy}
+          onClick={() => void dismissFailed()}
+        >
+          Dismiss
+        </Button>
+      </div>
     );
+  }
+
+  async function dismissFailed() {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch(`/api/browser-sign-ins/${id}/dismiss`, { method: 'POST' });
+      setClosed('');
+      if (sessionId) {
+        await queryClient.invalidateQueries({ queryKey: chatMessagesQueryKey(sessionId) });
+      }
+      if (ticketId) {
+        await queryClient.invalidateQueries({ queryKey: ['browser-sign-ins', ticketId] });
+      }
+    } catch {
+      setError('Could not dismiss. Try again.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function settle(path: 'done' | 'cancel') {
@@ -146,7 +179,7 @@ export function BrowserSignInCard({
             const params = new URLSearchParams();
             if (tabId) params.set('tab', tabId);
             if (url) params.set('url', url);
-            rememberSignInTakeover(id);
+            params.set('signIn', id);
             navigate(`/browser?${params.toString()}`);
           }}
         >

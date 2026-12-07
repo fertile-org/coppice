@@ -238,6 +238,28 @@ impl<'a> NotificationService<'a> {
         .await
     }
 
+    /// The sign-in ended without the work continuing. One notice per request.
+    pub async fn create_for_browser_sign_in_note(
+        &self,
+        ticket_id: Id,
+        request_id: Id,
+        title: &str,
+    ) -> Result<Vec<Id>, NotificationError> {
+        let source_key = format!("browser_sign_in_note:{request_id}");
+        self.fan_out(FanOutInput {
+            kind: NotificationType::BrowserSignIn,
+            title,
+            body: Some("The sign-in did not continue. The ticket says what happened."),
+            ticket_id: Some(ticket_id),
+            run_id: None,
+            agent_id: None,
+            comment_id: None,
+            mention_id: None,
+            source_key: &source_key,
+        })
+        .await
+    }
+
     async fn fan_out(&self, input: FanOutInput<'_>) -> Result<Vec<Id>, NotificationError> {
         let user_ids: Vec<Id> = sqlx::query_scalar("SELECT id FROM users ORDER BY created_at")
             .fetch_all(self.pool)

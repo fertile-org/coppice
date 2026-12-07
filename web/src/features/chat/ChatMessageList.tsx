@@ -737,6 +737,7 @@ function ChatProposalCard({
     );
   }
   if (proposal.type === 'browser_sign_in') {
+    if (proposal.status === 'dismissed') return null;
     return (
       <BrowserSignInCard
         id={proposal.id}

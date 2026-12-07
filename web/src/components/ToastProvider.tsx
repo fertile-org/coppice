@@ -10,7 +10,7 @@ import {
 import { X } from 'lucide-react';
 import { cn } from '../lib/utils';
 
-type ToastVariant = 'success' | 'error';
+type ToastVariant = 'success' | 'error' | 'info';
 
 interface ToastItem {
   id: string;
@@ -28,6 +28,7 @@ interface ToastErrorOptions {
 interface ToastApi {
   success: (message: string) => void;
   error: (message: string, opts?: ToastErrorOptions) => void;
+  info: (message: string) => void;
 }
 
 const ToastContext = createContext<ToastApi | null>(null);
@@ -84,6 +85,7 @@ function ToastMessage({
           'border-success-muted bg-success-muted text-success',
         toast.variant === 'error' &&
           'border-danger-muted bg-danger-muted text-danger',
+        toast.variant === 'info' && 'border-border bg-surface-raised text-text-primary',
       )}
     >
       <div className="flex items-start gap-2 px-4 py-3">
@@ -150,6 +152,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     () => ({
       success: (message) => push(message, 'success'),
       error: (message, opts) => push(message, 'error', opts),
+      info: (message) => push(message, 'info'),
     }),
     [push],
   );

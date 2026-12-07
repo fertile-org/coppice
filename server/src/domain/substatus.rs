@@ -130,8 +130,17 @@ pub fn build_substatus_display(
         .and_then(|v| v.as_str());
     let sign_in = kind == Some(crate::domain::browser_sign_in::KIND)
         || kind == Some(crate::domain::browser_sign_in::CANCELLED_KIND);
+    let ended = kind == Some(crate::domain::browser_sign_in::EXPIRED_KIND)
+        || kind == Some(crate::domain::browser_sign_in::FAILED_KIND);
     let label = if sign_in && s == Substatus::WaitingForHuman {
         crate::domain::browser_sign_in::NEEDS_YOU_LABEL.to_string()
+    } else if ended && s == Substatus::WaitingForHuman {
+        metadata
+            .as_ref()
+            .and_then(|m| m.get("reason"))
+            .and_then(|v| v.as_str())
+            .unwrap_or(crate::domain::browser_sign_in::SIGN_IN_FAILED)
+            .to_string()
     } else {
         substatus_label(s).to_string()
     };
@@ -210,5 +219,19 @@ mod tests {
         .unwrap();
         assert_eq!(display.label, "Needs you");
         assert_eq!(display.detail.as_deref(), Some("Sign in to substack.com"));
+    }
+
+    #[test]
+    fn sign_in_ended_displays_the_note() {
+        let display = build_substatus_display(
+            Some(Substatus::WaitingForHuman),
+            &Some(serde_json::json!({
+                "kind": "browser_sign_in_expired",
+                "reason": "Sign-in expired"
+            })),
+            None,
+        )
+        .unwrap();
+        assert_eq!(display.label, "Sign-in expired");
     }
 }

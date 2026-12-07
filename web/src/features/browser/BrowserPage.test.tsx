@@ -318,11 +318,11 @@ describe('BrowserPage', () => {
     await waitFor(() => expect(bridge.takeOver).toHaveBeenCalled());
   });
 
-  it('says when handing back did not match a sign-in', async () => {
+  it('stays quiet when handing back with nothing waiting', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
-        new Response(JSON.stringify({ matched: 0 }), {
+        new Response(JSON.stringify({ matched: 0, pending: 0 }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         }),
@@ -354,8 +354,60 @@ describe('BrowserPage', () => {
     };
     renderBrowser();
     fireEvent.click(await screen.findByRole('button', { name: 'Hand back' }));
-    expect(
-      await screen.findByText('No sign-in was waiting for that site.'),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(bridge.handBack).toHaveBeenCalled());
+    expect(screen.queryByText('No sign-in was waiting for that site.')).not.toBeInTheDocument();
+  });
+
+  it('says when a sign-in is still waiting for a different site', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ matched: 0, pending: 1 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    const { bridge } = mockBridge({
+      activeTabId: 'tab-1',
+      tabs: [
+        {
+          id: 'tab-1',
+          title: 'Example',
+          url: 'https://example.com/home',
+          loading: false,
+          error: null,
+          canGoBack: false,
+          canGoForward: false,
+        },
+      ],
+      holder: {
+        agentName: 'Researcher',
+        contextLabel: 'chat',
+        mode: 'read only',
+      },
+      paused: true,
+    });
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: bridge,
+    };
+    renderBrowser();
+    fireEvent.click(await screen.findByRole('button', { name: 'Hand back' }));
+    expect(await screen.findByText('No sign-in was waiting for that site.')).toBeInTheDocument();
+  });
+
+  it('records the take over only after the browser opens', async () => {
+    const { bridge } = mockBridge();
+    bridge.selectTab = vi.fn(async () => null);
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: bridge,
+    };
+    renderBrowser(
+      '/browser?tab=missing&url=https%3A%2F%2Fexample.com%2Flogin&signIn=req-9',
+    );
+    await waitFor(() => expect(bridge.takeOver).toHaveBeenCalled());
+    expect(sessionStorage.getItem('coppice.browserSignInTakeover')).toBe('req-9');
   });
 });

@@ -12,6 +12,11 @@ pub const MAX_SIGN_IN_ATTEMPTS: i32 = 2;
 
 pub const KIND: &str = "browser_sign_in";
 pub const CANCELLED_KIND: &str = "browser_sign_in_cancelled";
+pub const EXPIRED_KIND: &str = "browser_sign_in_expired";
+pub const FAILED_KIND: &str = "browser_sign_in_failed";
+
+pub const SIGN_IN_EXPIRED: &str = "Sign-in expired";
+pub const SIGN_IN_FAILED: &str = "Sign-in failed";
 
 /// Board label while a ticket is waiting for this sign-in.
 pub const NEEDS_YOU_LABEL: &str = "Needs you";
@@ -57,6 +62,11 @@ pub fn parse_sign_in_target(raw: &str) -> Option<SignInTarget> {
     let rebuilt = format!("{scheme}://{host_port}{path}");
     let host = http_url_hostname(&rebuilt).or_else(|| normalize_hostname(host_port))?;
     normalize_hostname(&host)?;
+    // A single label such as "com" is not a site. It would also match every
+    // subdomain of that label on hand-back.
+    if !host.contains('.') {
+        return None;
+    }
     let path = if path.is_empty() {
         "/".to_string()
     } else {
@@ -186,6 +196,8 @@ mod tests {
     fn rejects_non_web_urls() {
         assert!(parse_sign_in_target("file:///etc/passwd").is_none());
         assert!(parse_sign_in_target("").is_none());
+        assert!(parse_sign_in_target("https://com/login").is_none());
+        assert!(parse_sign_in_target("com").is_none());
     }
 
     #[test]

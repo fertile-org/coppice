@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS browser_sign_in_requests (
         )
     ),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    claimed_at TIMESTAMPTZ,
     expires_at TIMESTAMPTZ NOT NULL,
     resolved_at TIMESTAMPTZ
 );

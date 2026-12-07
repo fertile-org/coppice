@@ -25,6 +25,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         )
         .route("/api/browser-sign-ins/{id}/done", post(done))
         .route("/api/browser-sign-ins/{id}/cancel", post(cancel))
+        .route("/api/browser-sign-ins/{id}/dismiss", post(dismiss))
         .route("/api/browser-sign-ins/hand-back", post(hand_back))
 }
 
@@ -94,7 +95,22 @@ async fn hand_back(
         .await
         .map_err(ApiError::from)?;
     publish_dispatch(&state, pool, &dispatch).await;
-    Ok(Json(json!({ "matched": dispatch.matched })))
+    Ok(Json(
+        json!({ "matched": dispatch.matched, "pending": dispatch.pending }),
+    ))
+}
+
+async fn dismiss(
+    State(state): State<Arc<AppState>>,
+    AuthUser { user, .. }: AuthUser,
+    Path(id): Path<Id>,
+) -> Result<StatusCode, ApiError> {
+    let pool = pool_from_state(&state).map_err(ApiError::Status)?;
+    BrowserSignInService::new(pool)
+        .dismiss(id, user.id)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 enum ApiError {

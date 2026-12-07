@@ -796,11 +796,16 @@ async fn execute_job(
             None
         };
 
-    let sign_in_session = crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
-        .resume_session_for_follow_up(run.id)
-        .await
-        .ok()
-        .flatten();
+    let sign_in_session =
+        if crate::domain::browser_sign_in::follow_up_uses_session_resume(connector_name, false) {
+            crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+                .resume_session_for_follow_up(run.id)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
     let resume_session_id = if sign_in_session.is_some() {
         sign_in_session
     } else {
@@ -834,6 +839,7 @@ async fn execute_job(
             mcp: Some(grant.access.clone()),
         }
     };
+    let session_for_retry = session_created_tx.clone();
     let mut provider_result = connector
         .run(ticket_input(
             resume_session_id.clone(),
@@ -848,7 +854,9 @@ async fn execute_job(
                     connector = connector_name,
                     "ticket resume invalid, retrying without the session"
                 );
-                provider_result = connector.run(ticket_input(None, cancel_rx, None)).await;
+                provider_result = connector
+                    .run(ticket_input(None, cancel_rx, session_for_retry))
+                    .await;
             }
         }
     }
@@ -913,7 +921,17 @@ async fn execute_job(
         result_contract::apply_agent_result(&result)
     }
     .map_err(|err| anyhow::anyhow!("apply agent result: {err}"))?;
-    if run.job_type == "respond_to_mention" && apply.run_status == RunStatus::Succeeded {
+    let sign_in_held = crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+        .run_is_waiting(run.id)
+        .await
+        .unwrap_or(false)
+        || crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+            .ticket_is_waiting(ticket_id)
+            .await
+            .unwrap_or(false);
+    if sign_in_held {
+        apply.comment.intent = CommentIntent::SystemEvent;
+    } else if run.job_type == "respond_to_mention" && apply.run_status == RunStatus::Succeeded {
         apply.comment.intent = CommentIntent::ClarificationAnswer;
     } else if run.job_type == "work_on_ticket"
         && apply.run_status == RunStatus::Succeeded

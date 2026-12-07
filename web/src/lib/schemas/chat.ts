@@ -52,6 +52,7 @@ export const chatProposalSchema = z.object({
     'failed',
     'running',
     'page_changed',
+    'dismissed',
   ]),
   title: z.string().optional(),
   description: z.string().optional(),

@@ -46,6 +46,7 @@ describe('BrowserSignInCard', () => {
     renderCard();
     fireEvent.click(screen.getByRole('button', { name: 'Open Browser' }));
     expect(screen.getByText('Opened tab-1')).toBeInTheDocument();
+    expect(sessionStorage.getItem('coppice.browserSignInTakeover')).toBeNull();
   });
 
   it('marks the sign-in done', async () => {
@@ -74,6 +75,26 @@ describe('BrowserSignInCard', () => {
     renderCard();
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(await screen.findByText('Expired.')).toBeInTheDocument();
+  });
+
+  it('dismisses a failed sign-in card', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <BrowserSignInCard
+            id="req-9"
+            summary="This ticket has no repository, so the work cannot continue."
+            status="rejected"
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() =>
+      expect(screen.queryByTestId('browser-sign-in-closed')).not.toBeInTheDocument(),
+    );
   });
 
   it('opens the address when there is no tab id', () => {

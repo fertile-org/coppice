@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Navigate, useSearchParams } from 'react-router-dom';
-import { notifyBrowserHandBack } from './BrowserSignInCard';
+import { notifyBrowserHandBack, rememberSignInTakeover } from './BrowserSignInCard';
 import { useToast } from '../../components/ToastProvider';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -44,6 +44,7 @@ export function BrowserPage() {
   const openedTab = useRef<string | null>(null);
   const requestedTab = params.get('tab');
   const requestedUrl = params.get('url');
+  const signInRequest = params.get('signIn');
   const toast = useToast();
 
   const onState = useEffectEvent((next: AgentBrowserState) => {
@@ -75,19 +76,20 @@ export function BrowserPage() {
     if (openedTab.current === key) return;
     openedTab.current = key;
     void (async () => {
+      let opened = false;
       if (requestedTab) {
         const tab = await bridge.selectTab(requestedTab);
-        if (tab) {
-          await bridge.takeOver();
-          return;
-        }
+        if (tab) opened = true;
       }
-      if (requestedUrl) {
+      if (!opened && requestedUrl) {
         await bridge.createTab(requestedUrl);
-        await bridge.takeOver();
+        opened = true;
       }
+      if (!opened) return;
+      await bridge.takeOver();
+      if (signInRequest) rememberSignInTakeover(signInRequest);
     })();
-  }, [bridge, requestedTab, requestedUrl]);
+  }, [bridge, requestedTab, requestedUrl, signInRequest]);
 
   useEffect(() => {
     if (!bridge || !contentRef.current) return;
@@ -305,9 +307,12 @@ export function BrowserPage() {
               }
               const url = activeTab(state)?.url;
               void bridge.handBack().then(async () => {
-                const matched = await notifyBrowserHandBack(url).catch(() => -1);
-                if (matched === 0) {
-                  toast.error('No sign-in was waiting for that site.');
+                const result = await notifyBrowserHandBack(url).catch(() => ({
+                  matched: -1,
+                  pending: 0,
+                }));
+                if (result.matched === 0 && result.pending > 0) {
+                  toast.info('No sign-in was waiting for that site.');
                 }
               });
             }}
