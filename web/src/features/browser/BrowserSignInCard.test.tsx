@@ -7,7 +7,7 @@ import { BrowserSignInCard } from './BrowserSignInCard';
 
 function BrowserTarget() {
   const [params] = useSearchParams();
-  return <div>Opened {params.get('tab')}</div>;
+  return <div>Opened {params.get('tab') ?? params.get('url')}</div>;
 }
 
 function renderCard() {
@@ -38,6 +38,8 @@ function renderCard() {
 describe('BrowserSignInCard', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    sessionStorage.clear();
+    delete window.coppiceDesktop;
   });
 
   it('opens the browser on the waiting tab', () => {
@@ -57,5 +59,66 @@ describe('BrowserSignInCard', () => {
         expect.objectContaining({ method: 'POST' }),
       );
     });
+  });
+
+  it('shows Expired or Already handled when the card is gone', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ state: 'expired' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    renderCard();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(await screen.findByText('Expired.')).toBeInTheDocument();
+  });
+
+  it('opens the address when there is no tab id', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <Routes>
+            <Route
+              path="/"
+              element={
+                <BrowserSignInCard
+                  id="req-2"
+                  summary="Waiting for you to sign in to example.com"
+                  url="https://example.com/login"
+                  status="pending"
+                />
+              }
+            />
+            <Route path="/browser" element={<BrowserTarget />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Browser' }));
+    expect(screen.getByText('Opened https://example.com/login')).toBeInTheDocument();
+  });
+
+  it('hands the browser back on Cancel when this card took over', async () => {
+    const handBack = vi.fn(async () => ({
+      activeTabId: null,
+      tabs: [],
+      holder: null,
+      paused: false,
+    }));
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: { handBack } as unknown as NonNullable<
+        Window['coppiceDesktop']
+      >['agentBrowser'],
+    };
+    sessionStorage.setItem('coppice.browserSignInTakeover', 'req-1');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+    renderCard();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(handBack).toHaveBeenCalled());
   });
 });

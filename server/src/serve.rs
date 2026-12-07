@@ -254,12 +254,7 @@ async fn note_restart(
     }
 }
 
-async fn leave_restart_comment(
-    pool: &sqlx::PgPool,
-    ticket_id: Id,
-    run_id: Id,
-    comment: &str,
-) {
+async fn leave_restart_comment(pool: &sqlx::PgPool, ticket_id: Id, run_id: Id, comment: &str) {
     if let Err(err) = CommentService::new(pool)
         .create(
             ticket_id,
@@ -441,6 +436,7 @@ pub async fn serve(
         state.clone(),
     );
     crate::workers::run_watchdog::spawn_run_watchdog(state.clone());
+    crate::services::browser_sign_in_service::spawn_sweep(state.clone());
 
     let shutdown_state = state.clone();
     let mut app = crate::app(state);

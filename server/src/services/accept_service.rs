@@ -88,6 +88,7 @@ impl<'a> AcceptService<'a> {
                 "Accepted by Coppice (human review skipped): ticket moved to **Done**."
             }
         };
+<<<<<<< HEAD
         let (author_type, author_id, author_label) = actor.author();
         // The comment and Done commit together. Events go out only after that
         // commit, so a crash cannot leave an "Accepted" comment on a ticket
@@ -99,6 +100,13 @@ impl<'a> AcceptService<'a> {
                 TicketError::AlreadyAccepted => AcceptError::Conflict,
                 other => AcceptError::Ticket(other),
             })?;
+        if let Err(err) =
+            crate::services::browser_sign_in_service::BrowserSignInService::new(self.pool)
+                .cancel_open_for_ticket(ticket_id, "Sign-in cancelled because the ticket is done.")
+                .await
+        {
+            tracing::warn!(%ticket_id, error = %err, "could not cancel an open sign-in");
+        }
         self.state.event_bus.publish(AppEvent::CommentCreated {
             comment_id,
             ticket_id,

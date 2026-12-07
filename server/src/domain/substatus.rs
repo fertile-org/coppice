@@ -124,11 +124,12 @@ pub fn build_substatus_display(
     agent_name: Option<&str>,
 ) -> Option<SubstatusDisplay> {
     let s = substatus?;
-    let sign_in = metadata
+    let kind = metadata
         .as_ref()
         .and_then(|m| m.get("kind"))
-        .and_then(|v| v.as_str())
-        == Some(crate::domain::browser_sign_in::KIND);
+        .and_then(|v| v.as_str());
+    let sign_in = kind == Some(crate::domain::browser_sign_in::KIND)
+        || kind == Some(crate::domain::browser_sign_in::CANCELLED_KIND);
     let label = if sign_in && s == Substatus::WaitingForHuman {
         crate::domain::browser_sign_in::NEEDS_YOU_LABEL.to_string()
     } else {

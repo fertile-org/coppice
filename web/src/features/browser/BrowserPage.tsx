@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { notifyBrowserHandBack } from './BrowserSignInCard';
+import { useToast } from '../../components/ToastProvider';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import {
@@ -42,6 +43,8 @@ export function BrowserPage() {
   const submitting = useRef(false);
   const openedTab = useRef<string | null>(null);
   const requestedTab = params.get('tab');
+  const requestedUrl = params.get('url');
+  const toast = useToast();
 
   const onState = useEffectEvent((next: AgentBrowserState) => {
     setState(next);
@@ -67,10 +70,24 @@ export function BrowserPage() {
   }, [bridge]);
 
   useEffect(() => {
-    if (!bridge || !requestedTab || openedTab.current === requestedTab) return;
-    openedTab.current = requestedTab;
-    void bridge.selectTab(requestedTab).then(() => bridge.takeOver());
-  }, [bridge, requestedTab]);
+    if (!bridge || (!requestedTab && !requestedUrl)) return;
+    const key = `${requestedTab ?? ''}|${requestedUrl ?? ''}`;
+    if (openedTab.current === key) return;
+    openedTab.current = key;
+    void (async () => {
+      if (requestedTab) {
+        const tab = await bridge.selectTab(requestedTab);
+        if (tab) {
+          await bridge.takeOver();
+          return;
+        }
+      }
+      if (requestedUrl) {
+        await bridge.createTab(requestedUrl);
+        await bridge.takeOver();
+      }
+    })();
+  }, [bridge, requestedTab, requestedUrl]);
 
   useEffect(() => {
     if (!bridge || !contentRef.current) return;
@@ -287,8 +304,11 @@ export function BrowserPage() {
                 return;
               }
               const url = activeTab(state)?.url;
-              void bridge.handBack().then(() => {
-                void notifyBrowserHandBack(url).catch(() => undefined);
+              void bridge.handBack().then(async () => {
+                const matched = await notifyBrowserHandBack(url).catch(() => -1);
+                if (matched === 0) {
+                  toast.error('No sign-in was waiting for that site.');
+                }
               });
             }}
           >

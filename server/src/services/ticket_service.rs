@@ -1,4 +1,3 @@
-use crate::domain::Id;
 use crate::domain::substatus::{
     build_substatus_display, validate_status_substatus_combo, Substatus, SubstatusDisplay,
     TicketStatus,
@@ -8,6 +7,7 @@ use crate::domain::ticket::{
     substatus_to_str, Ticket, TicketPriority,
 };
 use crate::domain::workflow::{PendingRecommendation, PendingSplitRecommendation};
+use crate::domain::Id;
 use crate::knowledge::fts::build_tsquery;
 use crate::services::human_review_service::{HumanReview, HumanReviewService};
 use crate::services::review_capacity::ReviewCapacityService;
@@ -1316,6 +1316,12 @@ impl<'a> TicketService<'a> {
         if current.ticket.archived_at.is_some() {
             return Ok(current);
         }
+        let _ = crate::services::browser_sign_in_service::BrowserSignInService::new(self.pool)
+            .cancel_open_for_ticket(
+                ticket_id,
+                "Sign-in cancelled because the ticket was archived.",
+            )
+            .await;
 
         let row = sqlx::query(
             r#"

@@ -6,6 +6,7 @@ pub enum NotificationType {
     AgentMentioned,
     KnowledgeCompactionFailed,
     GitNeedsAction,
+    BrowserSignIn,
 }
 
 impl NotificationType {
@@ -15,6 +16,7 @@ impl NotificationType {
             NotificationType::AgentMentioned => "agent_mentioned",
             NotificationType::KnowledgeCompactionFailed => "knowledge_compaction_failed",
             NotificationType::GitNeedsAction => "git_needs_action",
+            NotificationType::BrowserSignIn => "browser_sign_in",
         }
     }
 
@@ -24,6 +26,7 @@ impl NotificationType {
             "agent_mentioned" => Some(NotificationType::AgentMentioned),
             "knowledge_compaction_failed" => Some(NotificationType::KnowledgeCompactionFailed),
             "git_needs_action" => Some(NotificationType::GitNeedsAction),
+            "browser_sign_in" => Some(NotificationType::BrowserSignIn),
             _ => None,
         }
     }

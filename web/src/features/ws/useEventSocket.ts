@@ -133,12 +133,18 @@ function dispatchMessage(raw: string) {
       void queryClient.invalidateQueries({
         queryKey: gitInfoQueryKey(msg.ticket_id),
       });
+      void queryClient.invalidateQueries({
+        queryKey: ['browser-sign-ins', msg.ticket_id],
+      });
     }
   }
 
   if (msg.type === 'comment.created' && msg.ticket_id) {
     void queryClient.invalidateQueries({
       queryKey: ['comments', msg.ticket_id],
+    });
+    void queryClient.invalidateQueries({
+      queryKey: ['browser-sign-ins', msg.ticket_id],
     });
   }
 

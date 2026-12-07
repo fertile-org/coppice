@@ -1,15 +1,14 @@
 //! Pending browser sign-in requests, the card that asks the person, and the
 //! follow-up run after they hand the browser back.
 
+use crate::domain::browser_host::hosts_related;
 use crate::domain::browser_sign_in::{
-    card_summary, follow_up_brief, next_attempt, parse_sign_in_target, KIND, SIGN_IN_TTL_HOURS,
+    card_summary, chain_attempt, clip_reason, follow_up_brief, parse_sign_in_target,
+    CANCELLED_KIND, KIND, MAX_OPEN_PER_SCOPE, SIGN_IN_TTL_HOURS,
 };
 use crate::domain::comment::{AuthorType, CommentIntent};
-use crate::domain::substatus::Substatus;
 use crate::domain::Id;
-use crate::services::chat_service::ChatService;
 use crate::services::comment_service::CommentService;
-use crate::services::run_service::{RunService, StartRunOptions};
 use crate::services::ticket_service::TicketService;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -23,6 +22,11 @@ pub enum SignInError {
     Validation(String),
     #[error("{0}")]
     Internal(String),
+    #[error("forbidden")]
+    Forbidden,
+    /// The request is no longer waiting. `state` is `expired` or `handled`.
+    #[error("{state}")]
+    Gone { state: &'static str },
 }
 
 impl From<sqlx::Error> for SignInError {
@@ -48,8 +52,10 @@ pub enum SignInOutcome {
     Waiting { id: Id, host: String },
     /// A card for this site is already waiting on this run.
     AlreadyWaiting { id: Id, host: String },
-    /// A retry already happened. The agent must stop.
+    /// A retry already happened on this resume chain. The agent must stop.
     Stop { host: String },
+    /// This run, or this chat or ticket, already has a sign-in waiting.
+    Limited { host: String },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -61,11 +67,14 @@ pub struct SignInCard {
     pub tab_id: Option<String>,
     pub reason: String,
     pub summary: String,
+    pub status: String,
+    pub failure_note: Option<String>,
 }
 
 #[derive(Debug, Default)]
 pub struct SignInDispatch {
     pub ticket_ids: Vec<Id>,
+    pub matched: usize,
 }
 
 pub struct BrowserSignInService<'a> {
@@ -77,11 +86,43 @@ impl<'a> BrowserSignInService<'a> {
         Self { pool }
     }
 
+    pub async fn run_is_waiting(&self, run_id: Id) -> Result<bool, SignInError> {
+        self.expire_due().await?;
+        let waiting: bool = sqlx::query_scalar(
+            r#"
+            SELECT EXISTS (
+                SELECT 1 FROM browser_sign_in_requests
+                WHERE run_id = $1 AND status IN ('pending', 'ready', 'dispatching')
+            )
+            "#,
+        )
+        .bind(run_id)
+        .fetch_one(self.pool)
+        .await?;
+        Ok(waiting)
+    }
+
+    pub async fn ticket_is_waiting(&self, ticket_id: Id) -> Result<bool, SignInError> {
+        self.expire_due().await?;
+        let waiting: bool = sqlx::query_scalar(
+            r#"
+            SELECT EXISTS (
+                SELECT 1 FROM browser_sign_in_requests
+                WHERE ticket_id = $1 AND status IN ('pending', 'ready', 'dispatching')
+            )
+            "#,
+        )
+        .bind(ticket_id)
+        .fetch_one(self.pool)
+        .await?;
+        Ok(waiting)
+    }
+
     pub async fn ask(&self, ask: SignInAsk) -> Result<SignInOutcome, SignInError> {
         self.expire_due().await?;
         let target = parse_sign_in_target(&ask.url)
             .ok_or_else(|| SignInError::Validation("Enter an http(s) address.".into()))?;
-        let reason = ask.reason.trim();
+        let reason = clip_reason(&ask.reason);
         if reason.is_empty() {
             return Err(SignInError::Validation(
                 "Say why a sign-in is needed.".into(),
@@ -93,33 +134,62 @@ impl<'a> BrowserSignInService<'a> {
             ));
         }
 
-        if let Some(existing) = self.pending_for_run(&ask, &target.host).await? {
-            return Ok(SignInOutcome::AlreadyWaiting {
-                id: existing,
-                host: target.host,
-            });
+        if let Some((id, host)) = self.pending_on_run(ask.run_id).await? {
+            if host == target.host {
+                return Ok(SignInOutcome::AlreadyWaiting { id, host });
+            }
+            return Ok(SignInOutcome::Limited { host });
         }
 
-        let previous = self.highest_attempt(&ask, &target.host).await?;
-        let attempt = next_attempt(previous).map_err(|_| SignInOutcome::Stop {
-            host: target.host.clone(),
-        });
+        let open = self.open_in_scope(&ask).await?;
+        if open >= MAX_OPEN_PER_SCOPE {
+            return Ok(SignInOutcome::Limited { host: target.host });
+        }
+
+        let (attempt, parent_id) = self.chain_for(&ask, &target.host).await?;
         let attempt = match attempt {
             Ok(n) => n,
-            Err(stop) => return Ok(stop),
+            Err(()) => return Ok(SignInOutcome::Stop { host: target.host }),
+        };
+
+        let run_row = sqlx::query(
+            "SELECT job_type, context_profile, chat_message_id FROM agent_runs WHERE id = $1",
+        )
+        .bind(ask.run_id)
+        .fetch_optional(self.pool)
+        .await?;
+        let (job_type, context_profile, source_human): (String, String, Option<Id>) =
+            if let Some(row) = run_row {
+                (
+                    row.get("job_type"),
+                    row.get("context_profile"),
+                    row.try_get("chat_message_id").ok().flatten(),
+                )
+            } else {
+                ("work_on_ticket".into(), "full".into(), None)
+            };
+        let owner_user_id: Option<Id> = if let Some(session_id) = ask.chat_session_id {
+            sqlx::query_scalar("SELECT owner_user_id FROM chat_sessions WHERE id = $1")
+                .bind(session_id)
+                .fetch_optional(self.pool)
+                .await?
+        } else {
+            None
         };
 
         let id = Id::new();
         let summary = card_summary(&target.host);
+        let mut tx = self.pool.begin().await?;
         sqlx::query(
             r#"
             INSERT INTO browser_sign_in_requests (
                 id, host, url, tab_id, reason, agent_id, run_id,
-                chat_session_id, ticket_id, attempt, status, expires_at
+                chat_session_id, ticket_id, source_human_message_id, parent_request_id,
+                owner_user_id, job_type, context_profile, attempt, status, expires_at
             )
             VALUES (
-                $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending',
-                now() + ($11::int * interval '1 hour')
+                $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'pending',
+                now() + ($16::int * interval '1 hour')
             )
             "#,
         )
@@ -127,59 +197,104 @@ impl<'a> BrowserSignInService<'a> {
         .bind(&target.host)
         .bind(&target.url)
         .bind(ask.tab_id.as_deref())
-        .bind(reason)
+        .bind(&reason)
         .bind(ask.agent_id)
         .bind(ask.run_id)
         .bind(ask.chat_session_id)
         .bind(ask.ticket_id)
+        .bind(source_human)
+        .bind(parent_id)
+        .bind(owner_user_id)
+        .bind(&job_type)
+        .bind(&context_profile)
         .bind(attempt)
         .bind(SIGN_IN_TTL_HOURS)
-        .execute(self.pool)
+        .execute(&mut *tx)
         .await?;
 
         if let Some(session_id) = ask.chat_session_id {
-            let message = ChatService::new(self.pool)
-                .append_agent_message_with_proposals(
-                    session_id,
-                    ask.run_id,
-                    &summary,
-                    Some(json!({
-                        "proposals": [{
-                            "id": id,
-                            "type": "browser_sign_in",
-                            "status": "pending",
-                            "summary": summary,
-                            "url": target.url,
-                            "host": target.host,
-                            "tabId": ask.tab_id,
-                            "reason": reason,
-                        }]
-                    })),
+            sqlx::query("SELECT id FROM chat_sessions WHERE id = $1 FOR UPDATE")
+                .bind(session_id)
+                .fetch_one(&mut *tx)
+                .await?;
+            let next_seq: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM chat_messages WHERE session_id = $1",
+            )
+            .bind(session_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            let message_id = Id::new();
+            let card = json!({
+                "proposals": [{
+                    "id": id,
+                    "type": "browser_sign_in",
+                    "status": "pending",
+                    "summary": summary,
+                    "url": target.url,
+                    "host": target.host,
+                    "tabId": ask.tab_id,
+                    "reason": reason,
+                }]
+            });
+            sqlx::query(
+                r#"
+                INSERT INTO chat_messages (
+                    id, session_id, seq, role, body, agent_run_id, action_metadata, attachment_ids
                 )
-                .await
-                .map_err(|err| SignInError::Internal(err.to_string()))?;
+                VALUES ($1, $2, $3, 'agent', $4, $5, $6, '{}')
+                "#,
+            )
+            .bind(message_id)
+            .bind(session_id)
+            .bind(next_seq)
+            .bind(&summary)
+            .bind(ask.run_id)
+            .bind(card)
+            .execute(&mut *tx)
+            .await?;
             sqlx::query("UPDATE browser_sign_in_requests SET chat_message_id = $2 WHERE id = $1")
                 .bind(id)
-                .bind(message.id)
-                .execute(self.pool)
+                .bind(message_id)
+                .execute(&mut *tx)
                 .await?;
         }
 
         if let Some(ticket_id) = ask.ticket_id {
-            CommentService::new(self.pool)
-                .create(
-                    ticket_id,
-                    AuthorType::System,
-                    None,
-                    &format!("{summary}. {reason}"),
-                    CommentIntent::SystemEvent,
-                    &[],
-                    &[],
+            sqlx::query(
+                r#"
+                INSERT INTO ticket_comments (
+                    id, ticket_id, author_type, author_id, body, intent, mentions, attachment_ids
                 )
-                .await
-                .map_err(|err| SignInError::Internal(err.to_string()))?;
-            self.mark_ticket_needs_you(ticket_id, &target.host, &summary)
-                .await?;
+                VALUES ($1, $2, 'system', NULL, $3, 'system_event', '[]', '{}')
+                "#,
+            )
+            .bind(Id::new())
+            .bind(ticket_id)
+            .bind(format!("{summary}. {reason}"))
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                r#"
+                UPDATE tickets
+                SET substatus = 'waiting_for_human', substatus_metadata = $2
+                WHERE id = $1 AND status <> 'done' AND archived_at IS NULL
+                "#,
+            )
+            .bind(ticket_id)
+            .bind(json!({
+                "kind": KIND,
+                "reason": summary,
+                "host": target.host,
+            }))
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+
+        if let Some(ticket_id) = ask.ticket_id {
+            let _ = crate::services::notification_service::NotificationService::new(self.pool)
+                .create_for_browser_sign_in(ticket_id, id, &target.host)
+                .await;
         }
 
         Ok(SignInOutcome::Waiting {
@@ -195,9 +310,9 @@ impl<'a> BrowserSignInService<'a> {
         self.expire_due().await?;
         let rows = sqlx::query(
             r#"
-            SELECT id, host, url, tab_id, reason
+            SELECT id, host, url, tab_id, reason, status, failure_note
             FROM browser_sign_in_requests
-            WHERE ticket_id = $1 AND status = 'pending'
+            WHERE ticket_id = $1 AND status IN ('pending', 'ready', 'failed')
             ORDER BY created_at ASC
             "#,
         )
@@ -207,33 +322,73 @@ impl<'a> BrowserSignInService<'a> {
         Ok(rows.iter().map(card_from_row).collect())
     }
 
-    /// Done on a card. Every pending request for that site is resolved.
-    pub async fn complete(&self, id: Id) -> Result<SignInDispatch, SignInError> {
+    /// Done on a card. Every request this person can act on for that site is resolved.
+    pub async fn complete(&self, id: Id, user_id: Id) -> Result<SignInDispatch, SignInError> {
         self.expire_due().await?;
-        let host = self.host_of_pending(id).await?;
-        self.resolve_host(&host).await
+        let row = self.load_for_actor(id, user_id).await?;
+        match row.status.as_str() {
+            "pending" => {}
+            "expired" => return Err(SignInError::Gone { state: "expired" }),
+            _ => return Err(SignInError::Gone { state: "handled" }),
+        }
+        self.resolve_host_for_user(&row.host, user_id).await
     }
 
     /// Hand back while a tab for this address is showing.
-    pub async fn hand_back(&self, url: &str) -> Result<SignInDispatch, SignInError> {
+    /// A related host (a subdomain, or the parent) counts. Other people's requests stay put.
+    pub async fn hand_back(&self, url: &str, user_id: Id) -> Result<SignInDispatch, SignInError> {
         self.expire_due().await?;
         let Some(target) = parse_sign_in_target(url) else {
             return Ok(SignInDispatch::default());
         };
-        let pending: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM browser_sign_in_requests WHERE host = $1 AND status = 'pending'",
+        let rows = sqlx::query(
+            r#"
+            SELECT id, host, owner_user_id, ticket_id
+            FROM browser_sign_in_requests
+            WHERE status = 'pending'
+            "#,
         )
-        .bind(&target.host)
-        .fetch_one(self.pool)
+        .fetch_all(self.pool)
         .await?;
-        if pending == 0 {
-            return Ok(SignInDispatch::default());
+        let mut hosts = Vec::<String>::new();
+        let mut matched = 0usize;
+        for row in rows {
+            let host: String = row.get("host");
+            if !hosts_related(&host, &target.host) {
+                continue;
+            }
+            let owner: Option<Id> = row.try_get("owner_user_id").ok().flatten();
+            let ticket_id: Option<Id> = row.try_get("ticket_id").ok().flatten();
+            if !actor_may_act(owner, ticket_id, user_id) {
+                continue;
+            }
+            matched += 1;
+            if !hosts.iter().any(|existing| existing == &host) {
+                hosts.push(host);
+            }
         }
-        self.resolve_host(&target.host).await
+        let mut dispatch = SignInDispatch {
+            ticket_ids: Vec::new(),
+            matched,
+        };
+        for host in hosts {
+            let part = self.resolve_host_for_user(&host, user_id).await?;
+            dispatch.ticket_ids.extend(part.ticket_ids);
+        }
+        dispatch.ticket_ids.sort();
+        dispatch.ticket_ids.dedup();
+        dispatch.matched = matched;
+        Ok(dispatch)
     }
 
-    pub async fn cancel(&self, id: Id) -> Result<SignInDispatch, SignInError> {
+    pub async fn cancel(&self, id: Id, user_id: Id) -> Result<SignInDispatch, SignInError> {
         self.expire_due().await?;
+        let loaded = self.load_for_actor(id, user_id).await?;
+        match loaded.status.as_str() {
+            "pending" => {}
+            "expired" => return Err(SignInError::Gone { state: "expired" }),
+            _ => return Err(SignInError::Gone { state: "handled" }),
+        }
         let row = sqlx::query(
             r#"
             UPDATE browser_sign_in_requests
@@ -245,20 +400,95 @@ impl<'a> BrowserSignInService<'a> {
         .bind(id)
         .fetch_optional(self.pool)
         .await?
-        .ok_or(SignInError::NotFound)?;
+        .ok_or(SignInError::Gone { state: "handled" })?;
         let message_id: Option<Id> = row.try_get("chat_message_id").ok().flatten();
         let ticket_id: Option<Id> = row.try_get("ticket_id").ok().flatten();
         if let Some(message_id) = message_id {
-            self.set_card_status(message_id, id, "rejected", None)
+            self.set_card_status(message_id, id, "rejected", Some("Cancelled."))
                 .await?;
         }
         let mut ticket_ids = Vec::new();
         if let Some(ticket_id) = ticket_id {
-            if self.clear_needs_you_if_idle(ticket_id).await? {
-                ticket_ids.push(ticket_id);
+            let _ = CommentService::new(self.pool)
+                .create(
+                    ticket_id,
+                    AuthorType::System,
+                    None,
+                    "Sign-in cancelled.",
+                    CommentIntent::SystemEvent,
+                    &[],
+                    &[],
+                )
+                .await;
+            let still_open: i64 = sqlx::query_scalar(
+                r#"
+                SELECT COUNT(*) FROM browser_sign_in_requests
+                WHERE ticket_id = $1 AND status IN ('pending', 'ready', 'dispatching')
+                "#,
+            )
+            .bind(ticket_id)
+            .fetch_one(self.pool)
+            .await?;
+            if still_open == 0 {
+                sqlx::query(
+                    r#"
+                    UPDATE tickets
+                    SET substatus = 'waiting_for_human',
+                        substatus_metadata = $2
+                    WHERE id = $1 AND status <> 'done' AND archived_at IS NULL
+                    "#,
+                )
+                .bind(ticket_id)
+                .bind(json!({
+                    "kind": CANCELLED_KIND,
+                    "reason": "Sign-in cancelled",
+                }))
+                .execute(self.pool)
+                .await?;
+            }
+            ticket_ids.push(ticket_id);
+        }
+        Ok(SignInDispatch {
+            ticket_ids,
+            matched: 0,
+        })
+    }
+
+    async fn load_for_actor(&self, id: Id, user_id: Id) -> Result<ActorRequest, SignInError> {
+        let row = sqlx::query(
+            r#"
+            SELECT status, host, owner_user_id, ticket_id, chat_session_id
+            FROM browser_sign_in_requests
+            WHERE id = $1
+            "#,
+        )
+        .bind(id)
+        .fetch_optional(self.pool)
+        .await?
+        .ok_or(SignInError::Gone { state: "handled" })?;
+        let owner: Option<Id> = row.try_get("owner_user_id").ok().flatten();
+        let ticket_id: Option<Id> = row.try_get("ticket_id").ok().flatten();
+        let chat_session_id: Option<Id> = row.try_get("chat_session_id").ok().flatten();
+        if let Some(ticket_id) = ticket_id {
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tickets WHERE id = $1)")
+                    .bind(ticket_id)
+                    .fetch_one(self.pool)
+                    .await?;
+            if !exists {
+                return Err(SignInError::Forbidden);
             }
         }
-        Ok(SignInDispatch { ticket_ids })
+        if chat_session_id.is_some() && !actor_may_act(owner, ticket_id, user_id) {
+            return Err(SignInError::Forbidden);
+        }
+        if chat_session_id.is_none() && ticket_id.is_none() {
+            return Err(SignInError::Forbidden);
+        }
+        Ok(ActorRequest {
+            status: row.get("status"),
+            host: row.get("host"),
+        })
     }
 
     /// Start follow-ups the person already approved, now that this run has stopped.
@@ -295,16 +525,26 @@ impl<'a> BrowserSignInService<'a> {
         Ok(dispatch)
     }
 
-    async fn resolve_host(&self, host: &str) -> Result<SignInDispatch, SignInError> {
+    async fn resolve_host_for_user(
+        &self,
+        host: &str,
+        user_id: Id,
+    ) -> Result<SignInDispatch, SignInError> {
         let rows = sqlx::query(
             r#"
             UPDATE browser_sign_in_requests
             SET status = 'ready', resolved_at = now()
-            WHERE host = $1 AND status = 'pending'
+            WHERE host = $1
+              AND status = 'pending'
+              AND (
+                owner_user_id = $2
+                OR (owner_user_id IS NULL AND ticket_id IS NOT NULL)
+              )
             RETURNING id, chat_message_id, ticket_id
             "#,
         )
         .bind(host)
+        .bind(user_id)
         .fetch_all(self.pool)
         .await?;
         let mut ticket_ids = Vec::new();
@@ -312,8 +552,13 @@ impl<'a> BrowserSignInService<'a> {
             let id: Id = row.get("id");
             let message_id: Option<Id> = row.try_get("chat_message_id").ok().flatten();
             if let Some(message_id) = message_id {
-                self.set_card_status(message_id, id, "executed", None)
-                    .await?;
+                self.set_card_status(
+                    message_id,
+                    id,
+                    "running",
+                    Some("Signed in. Waiting for the current run to finish."),
+                )
+                .await?;
             }
             let ticket_id: Option<Id> = row.try_get("ticket_id").ok().flatten();
             if let Some(ticket_id) = ticket_id {
@@ -332,7 +577,8 @@ impl<'a> BrowserSignInService<'a> {
     async fn dispatch_host(&self, host: &str) -> Result<SignInDispatch, SignInError> {
         let rows = sqlx::query(
             r#"
-            SELECT id, agent_id, run_id, chat_session_id, ticket_id, url, reason, attempt
+            SELECT id, agent_id, run_id, chat_session_id, ticket_id, url, reason, attempt,
+                   job_type, context_profile, chat_message_id, source_human_message_id
             FROM browser_sign_in_requests
             WHERE host = $1 AND status = 'ready'
             ORDER BY attempt DESC, created_at DESC
@@ -362,102 +608,308 @@ impl<'a> BrowserSignInService<'a> {
             let url: String = row.get("url");
             let reason: String = row.get("reason");
             let attempt: i32 = row.get("attempt");
-            let original = self.original_ask(ticket_id, chat_session_id).await?;
+            let source_human: Option<Id> = row.try_get("source_human_message_id").ok().flatten();
+            let original = self
+                .original_ask(ticket_id, chat_session_id, source_human)
+                .await?;
             let brief = follow_up_brief(host, &url, &reason, attempt, &original);
-            let started = if let Some(session_id) = chat_session_id {
-                self.start_chat_follow_up(session_id, &brief).await?
-            } else if let Some(ticket_id) = ticket_id {
-                self.start_ticket_follow_up(ticket_id, agent_id, &brief)
-                    .await?
-            } else {
-                false
+            let request_id: Id = row.get("id");
+            let claimed = sqlx::query(
+                "UPDATE browser_sign_in_requests SET status = 'dispatching' WHERE id = $1 AND status = 'ready' RETURNING id",
+            )
+            .bind(request_id)
+            .fetch_optional(self.pool)
+            .await?;
+            if claimed.is_none() {
+                continue;
+            }
+            let job_type: String = row
+                .try_get("job_type")
+                .unwrap_or_else(|_| "work_on_ticket".into());
+            let context_profile: String = row
+                .try_get("context_profile")
+                .unwrap_or_else(|_| "full".into());
+            let message_id: Option<Id> = row.try_get("chat_message_id").ok().flatten();
+            let started = match self
+                .start_claimed(
+                    request_id,
+                    agent_id,
+                    chat_session_id,
+                    ticket_id,
+                    &job_type,
+                    &context_profile,
+                    &brief,
+                )
+                .await
+            {
+                Ok(true) => true,
+                Ok(false) => {
+                    let _ = sqlx::query(
+                        "UPDATE browser_sign_in_requests SET status = 'ready' WHERE id = $1 AND status = 'dispatching'",
+                    )
+                    .bind(request_id)
+                    .execute(self.pool)
+                    .await;
+                    false
+                }
+                Err(err) => {
+                    let note = friendly_start_error(&err);
+                    let _ = sqlx::query(
+                        "UPDATE browser_sign_in_requests SET status = 'failed', failure_note = $2, resolved_at = now() WHERE id = $1",
+                    )
+                    .bind(request_id)
+                    .bind(&note)
+                    .execute(self.pool)
+                    .await;
+                    if let Some(message_id) = message_id {
+                        let _ = self
+                            .set_card_status(message_id, request_id, "rejected", Some(&note))
+                            .await;
+                    }
+                    false
+                }
             };
             if started {
-                sqlx::query(
-                    r#"
-                    UPDATE browser_sign_in_requests
-                    SET status = 'resumed'
-                    WHERE host = $1 AND status = 'ready' AND agent_id = $2
-                      AND chat_session_id IS NOT DISTINCT FROM $3
-                      AND ticket_id IS NOT DISTINCT FROM $4
-                    "#,
-                )
-                .bind(host)
-                .bind(agent_id)
-                .bind(chat_session_id)
-                .bind(ticket_id)
-                .execute(self.pool)
-                .await?;
+                if let Some(message_id) = message_id {
+                    let _ = self
+                        .set_card_status(
+                            message_id,
+                            request_id,
+                            "executed",
+                            Some("Signed in. Continuing."),
+                        )
+                        .await;
+                }
                 if let Some(ticket_id) = ticket_id {
                     ticket_ids.push(ticket_id);
                 }
             }
         }
-        Ok(SignInDispatch { ticket_ids })
+        Ok(SignInDispatch {
+            ticket_ids,
+            matched: 0,
+        })
     }
 
-    async fn start_chat_follow_up(&self, session_id: Id, brief: &str) -> Result<bool, SignInError> {
-        let session = ChatService::new(self.pool)
-            .get_session_by_id(session_id)
-            .await
-            .map_err(|err| SignInError::Internal(err.to_string()))?;
-        match ChatService::new(self.pool)
-            .post_message(
-                session_id,
-                session.owner_user_id,
-                brief,
-                &[],
-                None,
-                Vec::new(),
-            )
-            .await
-        {
-            Ok(_) => Ok(true),
-            Err(crate::services::chat_service::ChatError::ActiveRunExists) => Ok(false),
-            Err(err) => Err(SignInError::Internal(err.to_string())),
+    #[allow(clippy::too_many_arguments)]
+    async fn start_claimed(
+        &self,
+        request_id: Id,
+        agent_id: Id,
+        chat_session_id: Option<Id>,
+        ticket_id: Option<Id>,
+        job_type: &str,
+        context_profile: &str,
+        brief: &str,
+    ) -> Result<bool, SignInError> {
+        if let Some(session_id) = chat_session_id {
+            return self
+                .start_chat_follow_up(request_id, session_id, agent_id, brief)
+                .await;
         }
+        if let Some(ticket_id) = ticket_id {
+            return self
+                .start_ticket_follow_up(
+                    request_id,
+                    ticket_id,
+                    agent_id,
+                    job_type,
+                    context_profile,
+                    brief,
+                )
+                .await;
+        }
+        Err(SignInError::Validation(
+            "This sign-in is not attached to a chat or a ticket.".into(),
+        ))
+    }
+
+    async fn start_chat_follow_up(
+        &self,
+        request_id: Id,
+        session_id: Id,
+        agent_id: Id,
+        brief: &str,
+    ) -> Result<bool, SignInError> {
+        let status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM chat_sessions WHERE id = $1")
+                .bind(session_id)
+                .fetch_optional(self.pool)
+                .await?;
+        if status.as_deref() != Some("active") {
+            return Err(SignInError::Validation(
+                "This chat is no longer active.".into(),
+            ));
+        }
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT id FROM chat_sessions WHERE id = $1 FOR UPDATE")
+            .bind(session_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let next_seq: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(seq), 0) + 1 FROM chat_messages WHERE session_id = $1",
+        )
+        .bind(session_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let message_id = Id::new();
+        sqlx::query(
+            r#"
+            INSERT INTO chat_messages (
+                id, session_id, seq, role, body, agent_run_id, action_metadata, attachment_ids
+            )
+            VALUES ($1, $2, $3, 'system', $4, NULL, NULL, '{}')
+            "#,
+        )
+        .bind(message_id)
+        .bind(session_id)
+        .bind(next_seq)
+        .bind(brief)
+        .execute(&mut *tx)
+        .await?;
+        let run_id = Id::new();
+        let inserted = sqlx::query(
+            r#"
+            INSERT INTO agent_runs (
+                id, ticket_id, chat_session_id, chat_message_id,
+                agent_id, job_type, status, sandbox_profile_id, context_profile
+            )
+            VALUES ($1, NULL, $2, $3, $4, 'chat_turn', 'queued', 'permissive-default', 'conversation')
+            ON CONFLICT (chat_session_id, agent_id)
+                WHERE status IN ('queued', 'running') AND chat_session_id IS NOT NULL
+            DO NOTHING
+            RETURNING id
+            "#,
+        )
+        .bind(run_id)
+        .bind(session_id)
+        .bind(message_id)
+        .bind(agent_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if inserted.is_none() {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        sqlx::query(
+            "INSERT INTO agent_jobs (id, run_id, job_type, status) VALUES ($1, $2, 'chat_turn', 'pending')",
+        )
+        .bind(Id::new())
+        .bind(run_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE browser_sign_in_requests SET status = 'resumed', follow_up_run_id = $2 WHERE id = $1",
+        )
+        .bind(request_id)
+        .bind(run_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     async fn start_ticket_follow_up(
         &self,
+        request_id: Id,
         ticket_id: Id,
         agent_id: Id,
+        job_type: &str,
+        context_profile: &str,
         brief: &str,
     ) -> Result<bool, SignInError> {
-        let comment = CommentService::new(self.pool)
-            .create(
-                ticket_id,
-                AuthorType::System,
-                None,
-                brief,
-                CommentIntent::SystemEvent,
-                &[],
-                &[],
-            )
+        let ticket = TicketService::new(self.pool)
+            .get(ticket_id)
             .await
             .map_err(|err| SignInError::Internal(err.to_string()))?;
-        match RunService::new(self.pool)
-            .start_run_for_agent(
-                ticket_id,
-                agent_id,
-                "work_on_ticket",
-                StartRunOptions {
-                    trigger_comment_id: Some(comment.id),
-                    ..StartRunOptions::default()
-                },
-            )
-            .await
-        {
-            Ok(_) => Ok(true),
-            Err(crate::services::run_service::RunError::ActiveRunExists) => Ok(false),
-            Err(err) => Err(SignInError::Internal(err.to_string())),
+        if ticket.ticket.archived_at.is_some() {
+            return Err(SignInError::Validation("This ticket is archived.".into()));
         }
+        if ticket.ticket.status == crate::domain::substatus::TicketStatus::Done {
+            return Err(SignInError::Validation(
+                "This ticket is already done.".into(),
+            ));
+        }
+        if ticket.ticket.repo_id.is_none() {
+            return Err(SignInError::Validation(
+                "This ticket has no repository, so the work cannot continue.".into(),
+            ));
+        }
+        let hold = crate::services::review_capacity::ReviewCapacityService::new(self.pool)
+            .block_ready_start(ticket_id)
+            .await
+            .map_err(|err| SignInError::Internal(err.to_string()))?;
+        if hold.is_some() && job_type == "work_on_ticket" {
+            return Err(SignInError::Validation(
+                "Review is full, so this cannot continue yet.".into(),
+            ));
+        }
+
+        let mut tx = self.pool.begin().await?;
+        let comment_id = Id::new();
+        sqlx::query(
+            r#"
+            INSERT INTO ticket_comments (
+                id, ticket_id, author_type, author_id, body, intent, mentions, attachment_ids
+            )
+            VALUES ($1, $2, 'system', NULL, $3, 'system_event', '[]', '{}')
+            "#,
+        )
+        .bind(comment_id)
+        .bind(ticket_id)
+        .bind(brief)
+        .execute(&mut *tx)
+        .await?;
+        let run_id = Id::new();
+        let inserted = sqlx::query(
+            r#"
+            INSERT INTO agent_runs (
+                id, ticket_id, agent_id, job_type, status, sandbox_profile_id,
+                context_profile, trigger_comment_id
+            )
+            VALUES ($1, $2, $3, $4, 'queued', 'permissive-default', $5, $6)
+            ON CONFLICT (ticket_id, agent_id)
+                WHERE status IN ('queued', 'running') AND ticket_id IS NOT NULL
+            DO NOTHING
+            RETURNING id
+            "#,
+        )
+        .bind(run_id)
+        .bind(ticket_id)
+        .bind(agent_id)
+        .bind(job_type)
+        .bind(context_profile)
+        .bind(comment_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if inserted.is_none() {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        sqlx::query(
+            "INSERT INTO agent_jobs (id, run_id, job_type, status) VALUES ($1, $2, $3, 'pending')",
+        )
+        .bind(Id::new())
+        .bind(run_id)
+        .bind(job_type)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE browser_sign_in_requests SET status = 'resumed', follow_up_run_id = $2 WHERE id = $1",
+        )
+        .bind(request_id)
+        .bind(run_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     async fn original_ask(
         &self,
         ticket_id: Option<Id>,
         chat_session_id: Option<Id>,
+        source_human: Option<Id>,
     ) -> Result<String, SignInError> {
         if let Some(ticket_id) = ticket_id {
             let ticket = TicketService::new(self.pool)
@@ -471,12 +923,23 @@ impl<'a> BrowserSignInService<'a> {
             }
             return Ok(format!("{title}. {description}"));
         }
+        if let Some(message_id) = source_human {
+            let body: Option<String> = sqlx::query_scalar(
+                "SELECT body FROM chat_messages WHERE id = $1 AND role = 'human'",
+            )
+            .bind(message_id)
+            .fetch_optional(self.pool)
+            .await?;
+            if let Some(body) = body {
+                return Ok(body);
+            }
+        }
         if let Some(session_id) = chat_session_id {
             let body: Option<String> = sqlx::query_scalar(
                 r#"
                 SELECT body FROM chat_messages
                 WHERE session_id = $1 AND role = 'human'
-                ORDER BY seq ASC
+                ORDER BY seq DESC
                 LIMIT 1
                 "#,
             )
@@ -488,54 +951,79 @@ impl<'a> BrowserSignInService<'a> {
         Ok("The earlier work.".into())
     }
 
-    async fn pending_for_run(
-        &self,
-        ask: &SignInAsk,
-        host: &str,
-    ) -> Result<Option<Id>, SignInError> {
-        let id: Option<Id> = sqlx::query_scalar(
+    async fn pending_on_run(&self, run_id: Id) -> Result<Option<(Id, String)>, SignInError> {
+        let row = sqlx::query(
             r#"
-            SELECT id FROM browser_sign_in_requests
-            WHERE run_id = $1 AND host = $2 AND status = 'pending'
+            SELECT id, host FROM browser_sign_in_requests
+            WHERE run_id = $1 AND status = 'pending'
             LIMIT 1
             "#,
         )
-        .bind(ask.run_id)
-        .bind(host)
+        .bind(run_id)
         .fetch_optional(self.pool)
         .await?;
-        Ok(id)
+        Ok(row.map(|row| (row.get("id"), row.get("host"))))
     }
 
-    async fn highest_attempt(&self, ask: &SignInAsk, host: &str) -> Result<i32, SignInError> {
-        let max: Option<i32> = sqlx::query_scalar(
+    async fn open_in_scope(&self, ask: &SignInAsk) -> Result<i64, SignInError> {
+        let count: i64 = sqlx::query_scalar(
             r#"
-            SELECT MAX(attempt) FROM browser_sign_in_requests
-            WHERE agent_id = $1 AND host = $2
-              AND status IN ('pending', 'ready', 'resumed')
+            SELECT COUNT(*) FROM browser_sign_in_requests
+            WHERE status IN ('pending', 'ready', 'dispatching')
               AND (
-                ($3::varchar IS NOT NULL AND ticket_id = $3)
-                OR ($4::varchar IS NOT NULL AND chat_session_id = $4)
+                ($1::varchar IS NOT NULL AND ticket_id = $1)
+                OR ($2::varchar IS NOT NULL AND chat_session_id = $2)
               )
             "#,
         )
-        .bind(ask.agent_id)
-        .bind(host)
         .bind(ask.ticket_id)
         .bind(ask.chat_session_id)
         .fetch_one(self.pool)
         .await?;
-        Ok(max.unwrap_or(0))
+        Ok(count)
     }
 
-    async fn host_of_pending(&self, id: Id) -> Result<String, SignInError> {
-        let host: Option<String> = sqlx::query_scalar(
-            "SELECT host FROM browser_sign_in_requests WHERE id = $1 AND status = 'pending'",
+    /// `(attempt result, parent id)`. A follow-up run continues the chain.
+    /// Any other run starts again at 1.
+    async fn chain_for(
+        &self,
+        ask: &SignInAsk,
+        host: &str,
+    ) -> Result<(Result<i32, ()>, Option<Id>), SignInError> {
+        let row = sqlx::query(
+            r#"
+            SELECT id, attempt, follow_up_run_id, status
+            FROM browser_sign_in_requests
+            WHERE host = $1
+              AND status IN ('resumed', 'ready', 'pending', 'failed')
+              AND (
+                ($2::varchar IS NOT NULL AND ticket_id = $2)
+                OR ($3::varchar IS NOT NULL AND chat_session_id = $3)
+              )
+            ORDER BY created_at DESC
+            LIMIT 1
+            "#,
         )
-        .bind(id)
+        .bind(host)
+        .bind(ask.ticket_id)
+        .bind(ask.chat_session_id)
         .fetch_optional(self.pool)
         .await?;
-        host.ok_or(SignInError::NotFound)
+        let Some(row) = row else {
+            return Ok((Ok(1), None));
+        };
+        let follow_up: Option<Id> = row.try_get("follow_up_run_id").ok().flatten();
+        let this_is_follow_up = follow_up == Some(ask.run_id);
+        let attempt = row.get::<i32, _>("attempt");
+        let parent = if this_is_follow_up {
+            Some(row.get("id"))
+        } else {
+            None
+        };
+        match chain_attempt(Some(attempt), this_is_follow_up) {
+            Ok(next) => Ok((Ok(next), parent)),
+            Err(_) => Ok((Err(()), parent)),
+        }
     }
 
     async fn run_is_active(
@@ -565,32 +1053,6 @@ impl<'a> BrowserSignInService<'a> {
         Ok(active)
     }
 
-    async fn mark_ticket_needs_you(
-        &self,
-        ticket_id: Id,
-        host: &str,
-        summary: &str,
-    ) -> Result<(), SignInError> {
-        let ticket = TicketService::new(self.pool)
-            .get(ticket_id)
-            .await
-            .map_err(|err| SignInError::Internal(err.to_string()))?;
-        TicketService::new(self.pool)
-            .update_status(
-                ticket_id,
-                ticket.ticket.status,
-                Some(Some(Substatus::WaitingForHuman)),
-                Some(Some(json!({
-                    "kind": KIND,
-                    "reason": summary,
-                    "host": host,
-                }))),
-            )
-            .await
-            .map_err(|err| SignInError::Internal(err.to_string()))?;
-        Ok(())
-    }
-
     async fn clear_needs_you_if_idle(&self, ticket_id: Id) -> Result<bool, SignInError> {
         let pending: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM browser_sign_in_requests WHERE ticket_id = $1 AND status = 'pending'",
@@ -601,24 +1063,20 @@ impl<'a> BrowserSignInService<'a> {
         if pending > 0 {
             return Ok(false);
         }
-        let ticket = TicketService::new(self.pool)
-            .get(ticket_id)
-            .await
-            .map_err(|err| SignInError::Internal(err.to_string()))?;
-        let kind = ticket
-            .ticket
-            .substatus_metadata
-            .as_ref()
-            .and_then(|m| m.get("kind"))
-            .and_then(|v| v.as_str());
-        if kind != Some(KIND) {
-            return Ok(false);
-        }
-        TicketService::new(self.pool)
-            .update_status(ticket_id, ticket.ticket.status, Some(None), Some(None))
-            .await
-            .map_err(|err| SignInError::Internal(err.to_string()))?;
-        Ok(true)
+        let cleared = sqlx::query(
+            r#"
+            UPDATE tickets
+            SET substatus = NULL, substatus_metadata = NULL
+            WHERE id = $1
+              AND substatus = 'waiting_for_human'
+              AND substatus_metadata->>'kind' = $2
+            "#,
+        )
+        .bind(ticket_id)
+        .bind(KIND)
+        .execute(self.pool)
+        .await?;
+        Ok(cleared.rows_affected() > 0)
     }
 
     async fn set_card_status(
@@ -655,12 +1113,101 @@ impl<'a> BrowserSignInService<'a> {
         Ok(())
     }
 
+    pub async fn resume_session_for_follow_up(
+        &self,
+        follow_up_run_id: Id,
+    ) -> Result<Option<String>, SignInError> {
+        let session_id: Option<String> = sqlx::query_scalar(
+            r#"
+            SELECT prev.session_id
+            FROM browser_sign_in_requests req
+            JOIN agent_runs prev ON prev.id = req.run_id
+            WHERE req.follow_up_run_id = $1
+              AND prev.session_id IS NOT NULL
+              AND prev.session_id <> ''
+            "#,
+        )
+        .bind(follow_up_run_id)
+        .fetch_optional(self.pool)
+        .await?;
+        Ok(session_id.filter(|sid| !sid.is_empty()))
+    }
+
+    pub async fn sweep(&self) -> Result<SignInDispatch, SignInError> {
+        self.expire_due().await?;
+        sqlx::query(
+            r#"
+            UPDATE browser_sign_in_requests
+            SET status = 'ready'
+            WHERE status = 'dispatching' AND created_at < now() - interval '2 minutes'
+            "#,
+        )
+        .execute(self.pool)
+        .await?;
+        let hosts: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT host FROM browser_sign_in_requests WHERE status = 'ready'",
+        )
+        .fetch_all(self.pool)
+        .await?;
+        let mut dispatch = SignInDispatch::default();
+        for host in hosts {
+            match self.dispatch_host(&host).await {
+                Ok(part) => dispatch.ticket_ids.extend(part.ticket_ids),
+                Err(err) => tracing::warn!(host = %host, error = %err, "sign-in dispatch failed"),
+            }
+        }
+        Ok(dispatch)
+    }
+
+    pub async fn cancel_open_for_ticket(
+        &self,
+        ticket_id: Id,
+        because: &str,
+    ) -> Result<(), SignInError> {
+        let rows = sqlx::query(
+            r#"
+            UPDATE browser_sign_in_requests
+            SET status = 'cancelled', resolved_at = now()
+            WHERE ticket_id = $1 AND status IN ('pending', 'ready', 'dispatching')
+            RETURNING id, chat_message_id
+            "#,
+        )
+        .bind(ticket_id)
+        .fetch_all(self.pool)
+        .await?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let _ = CommentService::new(self.pool)
+            .create(
+                ticket_id,
+                AuthorType::System,
+                None,
+                because,
+                CommentIntent::SystemEvent,
+                &[],
+                &[],
+            )
+            .await;
+        for row in rows {
+            let id: Id = row.get("id");
+            let message_id: Option<Id> = row.try_get("chat_message_id").ok().flatten();
+            if let Some(message_id) = message_id {
+                let _ = self
+                    .set_card_status(message_id, id, "rejected", Some(because))
+                    .await;
+            }
+        }
+        let _ = self.clear_needs_you_if_idle(ticket_id).await;
+        Ok(())
+    }
+
     async fn expire_due(&self) -> Result<(), SignInError> {
         let rows = sqlx::query(
             r#"
             UPDATE browser_sign_in_requests
             SET status = 'expired', resolved_at = now()
-            WHERE status = 'pending' AND expires_at <= now()
+            WHERE status IN ('pending', 'ready', 'dispatching') AND expires_at <= now()
             RETURNING id, chat_message_id, ticket_id
             "#,
         )
@@ -686,6 +1233,40 @@ impl<'a> BrowserSignInService<'a> {
     }
 }
 
+struct ActorRequest {
+    status: String,
+    host: String,
+}
+
+fn actor_may_act(owner: Option<Id>, ticket_id: Option<Id>, user_id: Id) -> bool {
+    match owner {
+        Some(owner) => owner == user_id,
+        None => ticket_id.is_some(),
+    }
+}
+
+fn friendly_start_error(err: &SignInError) -> String {
+    match err {
+        SignInError::Validation(message) => message.clone(),
+        _ => "This could not continue.".into(),
+    }
+}
+
+pub fn spawn_sweep(state: std::sync::Arc<crate::AppState>) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            interval.tick().await;
+            let Some(pool) = state.db.as_ref() else {
+                continue;
+            };
+            if let Err(err) = BrowserSignInService::new(pool).sweep().await {
+                tracing::warn!(error = %err, "browser sign-in sweep failed");
+            }
+        }
+    });
+}
+
 fn card_from_row(row: &sqlx::postgres::PgRow) -> SignInCard {
     let host: String = row.get("host");
     SignInCard {
@@ -695,6 +1276,8 @@ fn card_from_row(row: &sqlx::postgres::PgRow) -> SignInCard {
         url: row.get("url"),
         tab_id: row.try_get("tab_id").ok().flatten(),
         reason: row.get("reason"),
+        status: row.get("status"),
+        failure_note: row.try_get("failure_note").ok().flatten(),
     }
 }
 
@@ -704,9 +1287,7 @@ mod tests {
 
     #[tokio::test]
     async fn chat_sign_in_waits_until_the_run_stops_then_continues() {
-        let Ok(pool) = crate::db::shared_test_pool().await else {
-            return;
-        };
+        let pool = crate::db::shared_test_pool().await.expect("test database");
         let _ = crate::db::truncate_test_workspace(&pool).await;
 
         let agents = crate::services::agent_service::AgentService::new(&pool);
@@ -808,7 +1389,10 @@ mod tests {
             .expect("second ask");
         assert!(matches!(again, SignInOutcome::AlreadyWaiting { .. }));
 
-        let early = svc.complete(id).await.expect("complete while running");
+        let early = svc
+            .complete(id, user_id)
+            .await
+            .expect("complete while running");
         assert!(early.ticket_ids.is_empty());
         let status: String =
             sqlx::query_scalar("SELECT status FROM browser_sign_in_requests WHERE id = $1")
@@ -848,5 +1432,873 @@ mod tests {
                 .await
                 .expect("resumed");
         assert_eq!(resumed, "resumed");
+        let role: String = sqlx::query_scalar(
+            r#"
+            SELECT role FROM chat_messages
+            WHERE session_id = $1 AND body LIKE 'Signed in to substack.com%'
+            "#,
+        )
+        .bind(session_id)
+        .fetch_one(&pool)
+        .await
+        .expect("brief");
+        assert_eq!(
+            role, "system",
+            "the follow-up is not a message from the person"
+        );
+    }
+
+    async fn user(pool: &sqlx::PgPool) -> Id {
+        let user_id = Id::new();
+        sqlx::query(
+            "INSERT INTO users (id, email, password_hash, role) VALUES ($1, $2, 'x', 'member')",
+        )
+        .bind(user_id)
+        .bind(format!("sign-{user_id}@example.com"))
+        .execute(pool)
+        .await
+        .expect("user");
+        user_id
+    }
+
+    async fn agent(pool: &sqlx::PgPool) -> Id {
+        crate::services::agent_service::AgentService::new(pool)
+            .create(
+                "Signer",
+                "Operator",
+                &[],
+                "You browse.",
+                Some("claude-code"),
+                None,
+                None,
+                None,
+                Some(true),
+            )
+            .await
+            .expect("agent")
+            .id
+    }
+
+    async fn ticket(pool: &sqlx::PgPool, agent_id: Id, status: &str) -> Id {
+        let board_id = Id::new();
+        sqlx::query("INSERT INTO boards (id, name, slug) VALUES ($1, 'Board', $2)")
+            .bind(board_id)
+            .bind(format!("board-{board_id}"))
+            .execute(pool)
+            .await
+            .expect("board");
+        let repo_id = Id::new();
+        sqlx::query(
+            r#"
+            INSERT INTO repos (id, name, local_path, default_branch, verification_status)
+            VALUES ($1, 'Report', $2, 'main', 'ready')
+            "#,
+        )
+        .bind(repo_id)
+        .bind(format!("/tmp/coppice-sign-{repo_id}"))
+        .execute(pool)
+        .await
+        .expect("repo");
+        let ticket_id = Id::new();
+        sqlx::query(
+            r#"
+            INSERT INTO tickets (
+                id, board_id, repo_id, title, description, status, created_by, assignee_agent_id
+            )
+            VALUES ($1, $2, $3, 'Weekly report', 'Pull the numbers.', $4, 'test', $5)
+            "#,
+        )
+        .bind(ticket_id)
+        .bind(board_id)
+        .bind(repo_id)
+        .bind(status)
+        .bind(agent_id)
+        .execute(pool)
+        .await
+        .expect("ticket");
+        ticket_id
+    }
+
+    async fn run(
+        pool: &sqlx::PgPool,
+        agent_id: Id,
+        ticket_id: Option<Id>,
+        session_id: Option<Id>,
+        job_type: &str,
+        status: &str,
+    ) -> Id {
+        let run_id = Id::new();
+        sqlx::query(
+            r#"
+            INSERT INTO agent_runs (
+                id, ticket_id, chat_session_id, agent_id, job_type, status,
+                sandbox_profile_id, context_profile, session_id
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, 'default', 'full', 'sess-asking')
+            "#,
+        )
+        .bind(run_id)
+        .bind(ticket_id)
+        .bind(session_id)
+        .bind(agent_id)
+        .bind(job_type)
+        .bind(status)
+        .execute(pool)
+        .await
+        .expect("run");
+        run_id
+    }
+
+    fn ask_for(agent_id: Id, run_id: Id, ticket_id: Option<Id>, url: &str) -> SignInAsk {
+        SignInAsk {
+            url: url.into(),
+            reason: "The page needs a login.".into(),
+            tab_id: Some("tab-1".into()),
+            agent_id,
+            run_id,
+            chat_session_id: None,
+            ticket_id,
+        }
+    }
+
+    #[tokio::test]
+    async fn ticket_follow_up_reuses_plan_and_mention_job_types() {
+        let pool = crate::db::shared_test_pool().await.expect("test database");
+        let _ = crate::db::truncate_test_workspace(&pool).await;
+        let user_id = user(&pool).await;
+        let agent_id = agent(&pool).await;
+        let svc = BrowserSignInService::new(&pool);
+        for job_type in ["plan", "respond_to_mention"] {
+            let ticket_id = ticket(&pool, agent_id, "in_progress").await;
+            let run_id = run(
+                &pool,
+                agent_id,
+                Some(ticket_id),
+                None,
+                job_type,
+                "succeeded",
+            )
+            .await;
+            let outcome = svc
+                .ask(ask_for(
+                    agent_id,
+                    run_id,
+                    Some(ticket_id),
+                    "https://example.com/login?token=secret#frag",
+                ))
+                .await
+                .expect("ask");
+            let SignInOutcome::Waiting { id, .. } = outcome else {
+                panic!("waiting");
+            };
+            let stored: String =
+                sqlx::query_scalar("SELECT url FROM browser_sign_in_requests WHERE id = $1")
+                    .bind(id)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("url");
+            assert_eq!(stored, "https://example.com/login");
+            svc.complete(id, user_id).await.expect("complete");
+            svc.dispatch_after_run(agent_id, Some(ticket_id), None)
+                .await
+                .expect("dispatch");
+            let stored_job: String = sqlx::query_scalar(
+                r#"
+                SELECT job_type FROM agent_runs
+                WHERE ticket_id = $1 AND id <> $2
+                "#,
+            )
+            .bind(ticket_id)
+            .bind(run_id)
+            .fetch_one(&pool)
+            .await
+            .expect("follow-up job");
+            assert_eq!(stored_job, job_type);
+            let session: Option<String> = sqlx::query_scalar(
+                r#"
+                SELECT prev.session_id
+                FROM browser_sign_in_requests req
+                JOIN agent_runs prev ON prev.id = req.run_id
+                WHERE req.follow_up_run_id IS NOT NULL AND req.id = $1
+                "#,
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .expect("session");
+            assert_eq!(session.as_deref(), Some("sess-asking"));
+            let resumed = svc
+                .resume_session_for_follow_up(
+                    sqlx::query_scalar(
+                        "SELECT follow_up_run_id FROM browser_sign_in_requests WHERE id = $1",
+                    )
+                    .bind(id)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("follow-up id"),
+                )
+                .await
+                .expect("resume lookup");
+            assert_eq!(resumed.as_deref(), Some("sess-asking"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_later_sign_in_is_not_blocked_by_an_earlier_chain() {
+        let pool = crate::db::shared_test_pool().await.expect("test database");
+        let _ = crate::db::truncate_test_workspace(&pool).await;
+        let user_id = user(&pool).await;
+        let agent_id = agent(&pool).await;
+        let ticket_id = ticket(&pool, agent_id, "in_progress").await;
+        let svc = BrowserSignInService::new(&pool);
+        let first_run = run(
+            &pool,
+            agent_id,
+            Some(ticket_id),
+            None,
+            "work_on_ticket",
+            "succeeded",
+        )
+        .await;
+        let SignInOutcome::Waiting { id, .. } = svc
+            .ask(ask_for(
+                agent_id,
+                first_run,
+                Some(ticket_id),
+                "https://example.com/a",
+            ))
+            .await
+            .expect("first")
+        else {
+            panic!("waiting");
+        };
+        svc.complete(id, user_id).await.expect("complete");
+        svc.dispatch_after_run(agent_id, Some(ticket_id), None)
+            .await
+            .expect("dispatch");
+        let follow: Id = sqlx::query_scalar(
+            "SELECT follow_up_run_id FROM browser_sign_in_requests WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .expect("follow");
+        sqlx::query("UPDATE agent_runs SET status = 'succeeded' WHERE id = $1")
+            .bind(follow)
+            .execute(&pool)
+            .await
+            .expect("finish follow");
+        let SignInOutcome::Waiting { id: second, .. } = svc
+            .ask(ask_for(
+                agent_id,
+                follow,
+                Some(ticket_id),
+                "https://example.com/b",
+            ))
+            .await
+            .expect("second")
+        else {
+            panic!("second waiting");
+        };
+        let attempt: i32 =
+            sqlx::query_scalar("SELECT attempt FROM browser_sign_in_requests WHERE id = $1")
+                .bind(second)
+                .fetch_one(&pool)
+                .await
+                .expect("attempt");
+        assert_eq!(attempt, 2);
+        svc.complete(second, user_id)
+            .await
+            .expect("complete second");
+        svc.dispatch_after_run(agent_id, Some(ticket_id), None)
+            .await
+            .expect("dispatch second");
+        let follow2: Id = sqlx::query_scalar(
+            "SELECT follow_up_run_id FROM browser_sign_in_requests WHERE id = $1",
+        )
+        .bind(second)
+        .fetch_one(&pool)
+        .await
+        .expect("follow 2");
+        sqlx::query("UPDATE agent_runs SET status = 'succeeded' WHERE id = $1")
+            .bind(follow2)
+            .execute(&pool)
+            .await
+            .expect("finish");
+        let stopped = svc
+            .ask(ask_for(
+                agent_id,
+                follow2,
+                Some(ticket_id),
+                "https://example.com/c",
+            ))
+            .await
+            .expect("third on the chain");
+        assert!(matches!(stopped, SignInOutcome::Stop { .. }));
+        let fresh = run(
+            &pool,
+            agent_id,
+            Some(ticket_id),
+            None,
+            "work_on_ticket",
+            "running",
+        )
+        .await;
+        let SignInOutcome::Waiting { id: again, .. } = svc
+            .ask(ask_for(
+                agent_id,
+                fresh,
+                Some(ticket_id),
+                "https://example.com/d",
+            ))
+            .await
+            .expect("new chain")
+        else {
+            panic!("new chain");
+        };
+        let attempt: i32 =
+            sqlx::query_scalar("SELECT attempt FROM browser_sign_in_requests WHERE id = $1")
+                .bind(again)
+                .fetch_one(&pool)
+                .await
+                .expect("reset");
+        assert_eq!(attempt, 1);
+    }
+
+    #[tokio::test]
+    async fn one_bad_ticket_does_not_strand_the_other_request() {
+        let pool = crate::db::shared_test_pool().await.expect("test database");
+        let _ = crate::db::truncate_test_workspace(&pool).await;
+        let user_id = user(&pool).await;
+        let agent_id = agent(&pool).await;
+        let bad = ticket(&pool, agent_id, "in_progress").await;
+        let good = ticket(&pool, agent_id, "in_progress").await;
+        sqlx::query("UPDATE tickets SET archived_at = now() WHERE id = $1")
+            .bind(bad)
+            .execute(&pool)
+            .await
+            .expect("archive");
+        let svc = BrowserSignInService::new(&pool);
+        let bad_run = run(
+            &pool,
+            agent_id,
+            Some(bad),
+            None,
+            "work_on_ticket",
+            "succeeded",
+        )
+        .await;
+        let good_run = run(
+            &pool,
+            agent_id,
+            Some(good),
+            None,
+            "work_on_ticket",
+            "succeeded",
+        )
+        .await;
+        let SignInOutcome::Waiting { id: bad_id, .. } = svc
+            .ask(ask_for(
+                agent_id,
+                bad_run,
+                Some(bad),
+                "https://example.com/bad",
+            ))
+            .await
+            .expect("bad ask")
+        else {
+            panic!("bad");
+        };
+        let SignInOutcome::Waiting { id: good_id, .. } = svc
+            .ask(ask_for(
+                agent_id,
+                good_run,
+                Some(good),
+                "https://example.com/good",
+            ))
+            .await
+            .expect("good ask")
+        else {
+            panic!("good");
+        };
+        sqlx::query("UPDATE browser_sign_in_requests SET status = 'ready' WHERE id IN ($1, $2)")
+            .bind(bad_id)
+            .bind(good_id)
+            .execute(&pool)
+            .await
+            .expect("ready");
+        svc.dispatch_host("example.com")
+            .await
+            .expect("dispatch both");
+        let bad_status: String =
+            sqlx::query_scalar("SELECT status FROM browser_sign_in_requests WHERE id = $1")
+                .bind(bad_id)
+                .fetch_one(&pool)
+                .await
+                .expect("bad status");
+        let good_status: String =
+            sqlx::query_scalar("SELECT status FROM browser_sign_in_requests WHERE id = $1")
+                .bind(good_id)
+                .fetch_one(&pool)
+                .await
+                .expect("good status");
+        assert_eq!(bad_status, "failed");
+        assert_eq!(good_status, "resumed");
+    }
+
+    #[tokio::test]
+    async fn pending_and_ready_expire_and_done_or_archive_cancels() {
+        let pool = crate::db::shared_test_pool().await.expect("test database");
+        let _ = crate::db::truncate_test_workspace(&pool).await;
+        let user_id = user(&pool).await;
+        let agent_id = agent(&pool).await;
+        let ticket_id = ticket(&pool, agent_id, "in_progress").await;
+        let svc = BrowserSignInService::new(&pool);
+        let run_id = run(
+            &pool,
+            agent_id,
+            Some(ticket_id),
+            None,
+            "work_on_ticket",
+            "running",
+        )
+        .await;
+        let SignInOutcome::Waiting { id, .. } = svc
+            .ask(ask_for(
+                agent_id,
+                run_id,
+                Some(ticket_id),
+                "https://example.com/old",
+            ))
+            .await
+            .expect("ask")
+        else {
+            panic!("waiting");
+        };
+        sqlx::query(
+            "UPDATE browser_sign_in_requests SET expires_at = now() - interval '1 hour' WHERE id = $1",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .expect("expire");
+        let err = svc.complete(id, user_id).await.expect_err("expired");
+        assert!(matches!(err, SignInError::Gone { state: "expired" }));
+
+        let ready_ticket = ticket(&pool, agent_id, "in_progress").await;
+        let ready_run = run(
+            &pool,
+            agent_id,
+            Some(ready_ticket),
+            None,
+            "work_on_ticket",
+            "succeeded",
+        )
+        .await;
+        let SignInOutcome::Waiting { id: ready_id, .. } = svc
+            .ask(ask_for(
+                agent_id,
+                ready_run,
+                Some(ready_ticket),
+                "https://example.com/ready",
+            ))
+            .await
+            .expect("ready ask")
+        else {
+            panic!("ready");
+        };
+        sqlx::query(
+            "UPDATE browser_sign_in_requests SET status = 'ready', expires_at = now() - interval '1 hour' WHERE id = $1",
+        )
+        .bind(ready_id)
+        .execute(&pool)
+        .await
+        .expect("mark ready");
+        svc.sweep().await.expect("sweep");
+        let status: String =
+            sqlx::query_scalar("SELECT status FROM browser_sign_in_requests WHERE id = $1")
+                .bind(ready_id)
+                .fetch_one(&pool)
+                .await
+                .expect("expired ready");
+        assert_eq!(status, "expired");
+
+        let open_ticket = ticket(&pool, agent_id, "in_progress").await;
+        let open_run = run(
+            &pool,
+            agent_id,
+            Some(open_ticket),
+            None,
+            "work_on_ticket",
+            "running",
+        )
+        .await;
+        let SignInOutcome::Waiting { id: open_id, .. } = svc
+            .ask(ask_for(
+                agent_id,
+                open_run,
+                Some(open_ticket),
+                "https://example.com/open",
+            ))
+            .await
+            .expect("open")
+        else {
+            panic!("open");
+        };
+        svc.cancel_open_for_ticket(open_ticket, "Sign-in cancelled because the ticket is done.")
+            .await
+            .expect("cancel on done");
+        let cancelled: String =
+            sqlx::query_scalar("SELECT status FROM browser_sign_in_requests WHERE id = $1")
+                .bind(open_id)
+                .fetch_one(&pool)
+                .await
+                .expect("cancelled");
+        assert_eq!(cancelled, "cancelled");
+        sqlx::query("UPDATE tickets SET status = 'done' WHERE id = $1")
+            .bind(open_ticket)
+            .execute(&pool)
+            .await
+            .expect("done");
+        let kind: Option<String> =
+            sqlx::query_scalar("SELECT substatus_metadata->>'kind' FROM tickets WHERE id = $1")
+                .bind(open_ticket)
+                .fetch_one(&pool)
+                .await
+                .expect("kind");
+        assert_ne!(kind.as_deref(), Some("browser_sign_in"));
+    }
+
+    #[tokio::test]
+    async fn cancel_leaves_a_needs_you_note_and_other_users_cannot_act() {
+        let pool = crate::db::shared_test_pool().await.expect("test database");
+        let _ = crate::db::truncate_test_workspace(&pool).await;
+        let owner = user(&pool).await;
+        let other = user(&pool).await;
+        let agent_id = agent(&pool).await;
+        let session_id = Id::new();
+        sqlx::query(
+            "INSERT INTO chat_sessions (id, owner_user_id, agent_id, status) VALUES ($1, $2, $3, 'active')",
+        )
+        .bind(session_id)
+        .bind(owner)
+        .bind(agent_id)
+        .execute(&pool)
+        .await
+        .expect("session");
+        let run_id = run(
+            &pool,
+            agent_id,
+            None,
+            Some(session_id),
+            "chat_turn",
+            "running",
+        )
+        .await;
+        let svc = BrowserSignInService::new(&pool);
+        let SignInOutcome::Waiting { id, .. } = svc
+            .ask(SignInAsk {
+                url: "https://login.example.com/sso".into(),
+                reason: "SSO.".into(),
+                tab_id: None,
+                agent_id,
+                run_id,
+                chat_session_id: Some(session_id),
+                ticket_id: None,
+            })
+            .await
+            .expect("ask")
+        else {
+            panic!("waiting");
+        };
+        let forbidden = svc.complete(id, other).await.expect_err("other user");
+        assert!(matches!(forbidden, SignInError::Forbidden));
+        let missed = svc
+            .hand_back("https://example.com/home", other)
+            .await
+            .expect("other hand back");
+        assert_eq!(missed.matched, 0);
+        let still: String =
+            sqlx::query_scalar("SELECT status FROM browser_sign_in_requests WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .expect("still pending");
+        assert_eq!(still, "pending");
+        sqlx::query("UPDATE agent_runs SET status = 'succeeded' WHERE id = $1")
+            .bind(run_id)
+            .execute(&pool)
+            .await
+            .expect("stop");
+        let matched = svc
+            .hand_back("https://example.com/after-sso", owner)
+            .await
+            .expect("owner hand back");
+        assert_eq!(matched.matched, 1);
+
+        let ticket_id = ticket(&pool, agent_id, "in_progress").await;
+        let ticket_run = run(
+            &pool,
+            agent_id,
+            Some(ticket_id),
+            None,
+            "work_on_ticket",
+            "running",
+        )
+        .await;
+        let SignInOutcome::Waiting { id: ticket_req, .. } = svc
+            .ask(ask_for(
+                agent_id,
+                ticket_run,
+                Some(ticket_id),
+                "https://news.example.net/",
+            ))
+            .await
+            .expect("ticket ask")
+        else {
+            panic!("ticket");
+        };
+        svc.cancel(ticket_req, owner).await.expect("cancel");
+        let kind: String =
+            sqlx::query_scalar("SELECT substatus_metadata->>'kind' FROM tickets WHERE id = $1")
+                .bind(ticket_id)
+                .fetch_one(&pool)
+                .await
+                .expect("cancelled kind");
+        assert_eq!(kind, "browser_sign_in_cancelled");
+        let body: String = sqlx::query_scalar(
+            "SELECT body FROM ticket_comments WHERE ticket_id = $1 AND body = 'Sign-in cancelled.'",
+        )
+        .bind(ticket_id)
+        .fetch_one(&pool)
+        .await
+        .expect("cancel comment");
+        assert_eq!(body, "Sign-in cancelled.");
+    }
+
+    #[tokio::test]
+    async fn one_pending_per_run_and_reason_is_clipped() {
+        let pool = crate::db::shared_test_pool().await.expect("test database");
+        let _ = crate::db::truncate_test_workspace(&pool).await;
+        let agent_id = agent(&pool).await;
+        let ticket_id = ticket(&pool, agent_id, "in_progress").await;
+        let run_id = run(
+            &pool,
+            agent_id,
+            Some(ticket_id),
+            None,
+            "work_on_ticket",
+            "running",
+        )
+        .await;
+        let svc = BrowserSignInService::new(&pool);
+        let long = "x".repeat(500);
+        let SignInOutcome::Waiting { id, .. } = svc
+            .ask(SignInAsk {
+                reason: long,
+                ..ask_for(agent_id, run_id, Some(ticket_id), "https://example.com/one")
+            })
+            .await
+            .expect("first")
+        else {
+            panic!("first");
+        };
+        let stored: String =
+            sqlx::query_scalar("SELECT reason FROM browser_sign_in_requests WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .expect("reason");
+        assert!(stored.chars().count() <= 200);
+        let limited = svc
+            .ask(ask_for(
+                agent_id,
+                run_id,
+                Some(ticket_id),
+                "https://other.example/two",
+            ))
+            .await
+            .expect("second host");
+        assert!(matches!(limited, SignInOutcome::Limited { .. }));
+    }
+
+    #[tokio::test]
+    async fn concurrent_done_hand_back_and_dispatch_start_one_run() {
+        let pool = crate::db::shared_test_pool().await.expect("test database");
+        let _ = crate::db::truncate_test_workspace(&pool).await;
+        let user_id = user(&pool).await;
+        let agent_id = agent(&pool).await;
+        let ticket_id = ticket(&pool, agent_id, "in_progress").await;
+        let run_id = run(
+            &pool,
+            agent_id,
+            Some(ticket_id),
+            None,
+            "work_on_ticket",
+            "succeeded",
+        )
+        .await;
+        let svc = BrowserSignInService::new(&pool);
+        let SignInOutcome::Waiting { id, .. } = svc
+            .ask(ask_for(
+                agent_id,
+                run_id,
+                Some(ticket_id),
+                "https://example.com/race",
+            ))
+            .await
+            .expect("ask")
+        else {
+            panic!("waiting");
+        };
+        let (a, b, c) = tokio::join!(
+            async { BrowserSignInService::new(&pool).complete(id, user_id).await },
+            async {
+                BrowserSignInService::new(&pool)
+                    .hand_back("https://example.com/race", user_id)
+                    .await
+            },
+            async {
+                BrowserSignInService::new(&pool)
+                    .dispatch_after_run(agent_id, Some(ticket_id), None)
+                    .await
+            },
+        );
+        a.expect("complete");
+        b.expect("hand back");
+        c.expect("dispatch");
+        let runs: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM agent_runs WHERE ticket_id = $1 AND id <> $2")
+                .bind(ticket_id)
+                .bind(run_id)
+                .fetch_one(&pool)
+                .await
+                .expect("runs");
+        assert_eq!(runs, 1);
+        let comments: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM ticket_comments WHERE ticket_id = $1 AND body LIKE 'Signed in to %'",
+        )
+        .bind(ticket_id)
+        .fetch_one(&pool)
+        .await
+        .expect("comments");
+        assert_eq!(comments, 1);
+    }
+
+    #[tokio::test]
+    async fn sweep_starts_a_ready_request_left_behind_by_a_crash() {
+        let pool = crate::db::shared_test_pool().await.expect("test database");
+        let _ = crate::db::truncate_test_workspace(&pool).await;
+        let _user = user(&pool).await;
+        let agent_id = agent(&pool).await;
+        let ticket_id = ticket(&pool, agent_id, "in_progress").await;
+        let run_id = run(
+            &pool,
+            agent_id,
+            Some(ticket_id),
+            None,
+            "work_on_ticket",
+            "succeeded",
+        )
+        .await;
+        let svc = BrowserSignInService::new(&pool);
+        let SignInOutcome::Waiting { id, .. } = svc
+            .ask(ask_for(
+                agent_id,
+                run_id,
+                Some(ticket_id),
+                "https://example.com/crash",
+            ))
+            .await
+            .expect("ask")
+        else {
+            panic!("waiting");
+        };
+        sqlx::query("UPDATE browser_sign_in_requests SET status = 'ready' WHERE id = $1")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .expect("ready");
+        svc.sweep().await.expect("sweep");
+        let status: String =
+            sqlx::query_scalar("SELECT status FROM browser_sign_in_requests WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .expect("status");
+        assert_eq!(status, "resumed");
+    }
+
+    #[tokio::test]
+    async fn auto_accept_refuses_while_a_sign_in_is_open() {
+        let pool = crate::db::shared_test_pool().await.expect("test database");
+        let _ = crate::db::truncate_test_workspace(&pool).await;
+        let user_id = user(&pool).await;
+        let agent_id = agent(&pool).await;
+        let board_id = Id::new();
+        sqlx::query("INSERT INTO boards (id, name, slug) VALUES ($1, 'Board', $2)")
+            .bind(board_id)
+            .bind(format!("board-{board_id}"))
+            .execute(&pool)
+            .await
+            .expect("board");
+        let ticket_id = Id::new();
+        sqlx::query(
+            r#"
+            INSERT INTO tickets (
+                id, board_id, title, status, created_by, assignee_agent_id,
+                skip_human_review, agent_review_passed_at
+            )
+            VALUES ($1, $2, 'Review me', 'wait_for_final_review', 'test', $3, true, now())
+            "#,
+        )
+        .bind(ticket_id)
+        .bind(board_id)
+        .bind(agent_id)
+        .execute(&pool)
+        .await
+        .expect("ticket");
+        let run_id = run(
+            &pool,
+            agent_id,
+            Some(ticket_id),
+            None,
+            "work_on_ticket",
+            "succeeded",
+        )
+        .await;
+        let svc = BrowserSignInService::new(&pool);
+        let SignInOutcome::Waiting { id, .. } = svc
+            .ask(ask_for(
+                agent_id,
+                run_id,
+                Some(ticket_id),
+                "https://example.com/review",
+            ))
+            .await
+            .expect("ask")
+        else {
+            panic!("waiting");
+        };
+        let base = crate::test_state().await;
+        let state = std::sync::Arc::new(crate::AppState {
+            db: Some(pool.clone()),
+            ..(*base).clone()
+        });
+        let accepted = crate::services::auto_accept::try_auto_accept(&state, ticket_id)
+            .await
+            .expect("auto accept");
+        assert!(!accepted);
+        let status: String = sqlx::query_scalar("SELECT status FROM tickets WHERE id = $1")
+            .bind(ticket_id)
+            .fetch_one(&pool)
+            .await
+            .expect("status");
+        assert_eq!(status, "wait_for_final_review");
+        svc.cancel(id, user_id).await.expect("cancel");
+        let accepted = crate::services::auto_accept::try_auto_accept(&state, ticket_id)
+            .await
+            .expect("auto accept after cancel");
+        assert!(accepted);
     }
 }

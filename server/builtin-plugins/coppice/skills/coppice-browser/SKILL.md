@@ -18,7 +18,7 @@ These tools exist only in the **desktop app** (Electron agent pane). They are ab
 4. One browser call at a time — a second call while another runs gets "browser busy".
 
 ### Sign-in
-When a page needs a login you do not already have, call `browser__request_sign_in` with the page URL and a short reason, then end your turn or run. Do not try to log in. Do not ask for a password, cookie, or other credential. Coppice shows the person a card and continues after they sign in. If you are asked to check and the page still needs a login, call the tool once more and stop. Do not keep asking.
+When a page needs a login you do not already have, call `browser__request_sign_in` with the page URL and a short reason, then stop. Do not try to log in. Do not ask for a password, cookie, or other credential. On a ticket, return Continued. Do not return Done or Blocked for the sign-in itself. Coppice keeps the ticket where it is and continues after the person signs in. If you are asked to check and the page still needs a login, call the tool once more and stop. Do not keep asking.
 
 ### Act tools (opt-in, chat only)
 When `browser__click` / `browser__type` / `browser__select` / `browser__press` appear in the tool list, this agent opted in and you are in a chat profile:

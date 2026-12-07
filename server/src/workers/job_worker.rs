@@ -94,6 +94,27 @@ pub fn spawn_workers(state: Arc<AppState>) {
     }
 }
 
+async fn dispatch_sign_in_follow_ups(state: &AppState, pool: &sqlx::PgPool, run: &AgentRun) {
+    match crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+        .dispatch_after_run(run.agent_id, run.ticket_id, run.chat_session_id)
+        .await
+    {
+        Ok(dispatch) => {
+            for ticket_id in dispatch.ticket_ids {
+                if let Ok(ticket) = crate::services::ticket_service::TicketService::new(pool)
+                    .get(ticket_id)
+                    .await
+                {
+                    crate::events::publish::publish_ticket_updated(&state.event_bus, &ticket);
+                }
+            }
+        }
+        Err(err) => {
+            tracing::warn!(run_id = %run.id, error = %err, "browser sign-in follow-up was not started");
+        }
+    }
+}
+
 async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<()> {
     let pool = state.db.as_ref().context("no db")?;
     let job_svc = JobService::new(pool);
@@ -174,28 +195,7 @@ async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<(
     match executed {
         Ok(()) => {
             job_svc.mark_done(job.id).await?;
-            match crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
-                .dispatch_after_run(run.agent_id, run.ticket_id, run.chat_session_id)
-                .await
-            {
-                Ok(dispatch) => {
-                    for ticket_id in dispatch.ticket_ids {
-                        if let Ok(ticket) =
-                            crate::services::ticket_service::TicketService::new(pool)
-                                .get(ticket_id)
-                                .await
-                        {
-                            crate::events::publish::publish_ticket_updated(
-                                &state.event_bus,
-                                &ticket,
-                            );
-                        }
-                    }
-                }
-                Err(err) => {
-                    tracing::warn!(run_id = %run.id, error = %err, "browser sign-in follow-up was not started");
-                }
-            }
+            dispatch_sign_in_follow_ups(state, pool, &run).await;
         }
         Err(err) if err.downcast_ref::<JobCancelled>().is_some() => {
             state.run_streams.remove(run.id);
@@ -210,6 +210,7 @@ async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<(
                     .handle_terminal_run(&cancelled_run)
                     .await;
             }
+            dispatch_sign_in_follow_ups(state, pool, &run).await;
         }
         Err(err) => {
             state.run_streams.remove(run.id);
@@ -266,6 +267,7 @@ async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<(
                             Some(message),
                         )
                         .await;
+                        dispatch_sign_in_follow_ups(state, pool, &run).await;
                     }
                     Err(finish_err) => {
                         if run_svc.is_cancelled(run.id).await.unwrap_or(false) {
@@ -794,8 +796,21 @@ async fn execute_job(
             None
         };
 
-    let provider_result = connector
-        .run(AgentRunInput {
+    let sign_in_session = crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+        .resume_session_for_follow_up(run.id)
+        .await
+        .ok()
+        .flatten();
+    let resume_session_id = if sign_in_session.is_some() {
+        sign_in_session
+    } else {
+        load_resume_session_id(pool, run, connector_name).await
+    };
+    let ticket_input = |resume: Option<String>,
+                        cancel: watch::Receiver<bool>,
+                        created: Option<watch::Sender<String>>|
+     -> AgentRunInput {
+        AgentRunInput {
             agent_id: run.agent_id.to_string(),
             agent_key: agent_key.clone(),
             agent_role: agent.role.clone(),
@@ -803,7 +818,7 @@ async fn execute_job(
             ticket_id: Some(ticket_id.to_string()),
             ticket_status: Some(ticket.ticket.status),
             context_profile: run.context_profile,
-            context_path,
+            context_path: context_path.clone(),
             run_id: Some(run.id.to_string()),
             chat_session_id: None,
             artifacts_dir: Some(state.config.storage.artifacts_dir.clone()),
@@ -811,14 +826,32 @@ async fn execute_job(
             model: agent.model.clone(),
             thinking_level: agent.thinking_level,
             stream: Some(stream.clone()),
-            cancel_rx: Some(cancel_rx),
-            session_created_tx,
-            resume_context,
-            resume_session_id: load_resume_session_id(pool, run, connector_name).await,
+            cancel_rx: Some(cancel),
+            session_created_tx: created,
+            resume_context: resume_context.clone(),
+            resume_session_id: resume,
             read_only_tools: false,
             mcp: Some(grant.access.clone()),
-        })
+        }
+    };
+    let mut provider_result = connector
+        .run(ticket_input(
+            resume_session_id.clone(),
+            cancel_rx.clone(),
+            session_created_tx,
+        ))
         .await;
+    if resume_session_id.is_some() {
+        if let Err(ref err) = provider_result {
+            if is_resume_session_invalid(err) {
+                tracing::info!(
+                    connector = connector_name,
+                    "ticket resume invalid, retrying without the session"
+                );
+                provider_result = connector.run(ticket_input(None, cancel_rx, None)).await;
+            }
+        }
+    }
     crate::services::run_service::record_reported_model(pool, run.id, &stream).await;
     if crate::services::usage_service::record_usage(pool, run.id, &stream).await {
         crate::events::publish::publish_usage_updated(&state.event_bus, ticket_id, run.id);

@@ -9,10 +9,12 @@ use crate::AppState;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
+    response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
 use serde::Deserialize;
+use serde_json::json;
 use std::sync::Arc;
 
 pub fn routes() -> Router<Arc<AppState>> {
@@ -28,41 +30,50 @@ pub fn routes() -> Router<Arc<AppState>> {
 
 async fn list_for_ticket(
     State(state): State<Arc<AppState>>,
-    AuthUser { .. }: AuthUser,
+    AuthUser { user, .. }: AuthUser,
     Path(ticket_id): Path<Id>,
-) -> Result<Json<Vec<SignInCard>>, StatusCode> {
-    let pool = pool_from_state(&state)?;
+) -> Result<Json<Vec<SignInCard>>, ApiError> {
+    let pool = pool_from_state(&state).map_err(ApiError::Status)?;
+    let _ = user;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tickets WHERE id = $1)")
+        .bind(ticket_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|_| ApiError::Status(StatusCode::INTERNAL_SERVER_ERROR))?;
+    if !exists {
+        return Err(ApiError::Status(StatusCode::NOT_FOUND));
+    }
     let cards = BrowserSignInService::new(pool)
         .list_pending_for_ticket(ticket_id)
         .await
-        .map_err(status_for)?;
+        .map_err(ApiError::from)?;
     Ok(Json(cards))
 }
 
 async fn done(
     State(state): State<Arc<AppState>>,
-    AuthUser { .. }: AuthUser,
+    AuthUser { user, .. }: AuthUser,
     Path(id): Path<Id>,
-) -> Result<StatusCode, StatusCode> {
-    let pool = pool_from_state(&state)?;
+) -> Result<StatusCode, ApiError> {
+    let pool = pool_from_state(&state).map_err(ApiError::Status)?;
     let dispatch = BrowserSignInService::new(pool)
-        .complete(id)
+        .complete(id, user.id)
         .await
-        .map_err(status_for)?;
+        .map_err(ApiError::from)?;
     publish_dispatch(&state, pool, &dispatch).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn cancel(
     State(state): State<Arc<AppState>>,
-    AuthUser { .. }: AuthUser,
+    AuthUser { user, .. }: AuthUser,
     Path(id): Path<Id>,
-) -> Result<StatusCode, StatusCode> {
-    let pool = pool_from_state(&state)?;
+) -> Result<StatusCode, ApiError> {
+    let pool = pool_from_state(&state).map_err(ApiError::Status)?;
     let dispatch = BrowserSignInService::new(pool)
-        .cancel(id)
+        .cancel(id, user.id)
         .await
-        .map_err(status_for)?;
+        .map_err(ApiError::from)?;
     publish_dispatch(&state, pool, &dispatch).await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -74,16 +85,44 @@ struct HandBackBody {
 
 async fn hand_back(
     State(state): State<Arc<AppState>>,
-    AuthUser { .. }: AuthUser,
+    AuthUser { user, .. }: AuthUser,
     Json(body): Json<HandBackBody>,
-) -> Result<StatusCode, StatusCode> {
-    let pool = pool_from_state(&state)?;
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let pool = pool_from_state(&state).map_err(ApiError::Status)?;
     let dispatch = BrowserSignInService::new(pool)
-        .hand_back(&body.url)
+        .hand_back(&body.url, user.id)
         .await
-        .map_err(status_for)?;
+        .map_err(ApiError::from)?;
     publish_dispatch(&state, pool, &dispatch).await;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(json!({ "matched": dispatch.matched })))
+}
+
+enum ApiError {
+    Status(StatusCode),
+    Gone { state: &'static str },
+}
+
+impl From<SignInError> for ApiError {
+    fn from(err: SignInError) -> Self {
+        match err {
+            SignInError::Gone { state } => Self::Gone { state },
+            SignInError::NotFound => Self::Gone { state: "handled" },
+            SignInError::Forbidden => Self::Status(StatusCode::FORBIDDEN),
+            SignInError::Validation(_) => Self::Status(StatusCode::BAD_REQUEST),
+            SignInError::Internal(_) => Self::Status(StatusCode::INTERNAL_SERVER_ERROR),
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Status(code) => code.into_response(),
+            Self::Gone { state } => {
+                (StatusCode::NOT_FOUND, Json(json!({ "state": state }))).into_response()
+            }
+        }
+    }
 }
 
 async fn publish_dispatch(state: &AppState, pool: &sqlx::PgPool, dispatch: &SignInDispatch) {
@@ -92,13 +131,5 @@ async fn publish_dispatch(state: &AppState, pool: &sqlx::PgPool, dispatch: &Sign
         if let Ok(ticket) = tickets.get(*ticket_id).await {
             publish_ticket_updated(&state.event_bus, &ticket);
         }
-    }
-}
-
-fn status_for(err: SignInError) -> StatusCode {
-    match err {
-        SignInError::NotFound => StatusCode::NOT_FOUND,
-        SignInError::Validation(_) => StatusCode::BAD_REQUEST,
-        SignInError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }

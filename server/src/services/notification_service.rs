@@ -1,6 +1,6 @@
-use crate::domain::Id;
 use crate::domain::git_state::TicketGitState;
 use crate::domain::notification::{Notification, NotificationType};
+use crate::domain::Id;
 use sqlx::PgPool;
 use sqlx::Row;
 use time::format_description::well_known::Rfc3339;
@@ -205,6 +205,29 @@ impl<'a> NotificationService<'a> {
             kind: NotificationType::GitNeedsAction,
             title: &title,
             body: Some(body),
+            ticket_id: Some(ticket_id),
+            run_id: None,
+            agent_id: None,
+            comment_id: None,
+            mention_id: None,
+            source_key: &source_key,
+        })
+        .await
+    }
+
+    /// An agent is waiting for a person to sign in. One notice per request.
+    pub async fn create_for_browser_sign_in(
+        &self,
+        ticket_id: Id,
+        request_id: Id,
+        host: &str,
+    ) -> Result<Vec<Id>, NotificationError> {
+        let title = format!("Sign in to {host}");
+        let source_key = format!("browser_sign_in:{request_id}");
+        self.fan_out(FanOutInput {
+            kind: NotificationType::BrowserSignIn,
+            title: &title,
+            body: Some("An agent is waiting for you to sign in."),
             ticket_id: Some(ticket_id),
             run_id: None,
             agent_id: None,

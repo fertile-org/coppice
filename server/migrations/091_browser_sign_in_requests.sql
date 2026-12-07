@@ -12,17 +12,38 @@ CREATE TABLE IF NOT EXISTS browser_sign_in_requests (
     chat_session_id VARCHAR(36) REFERENCES chat_sessions(id) ON DELETE CASCADE,
     ticket_id VARCHAR(36) REFERENCES tickets(id) ON DELETE CASCADE,
     chat_message_id VARCHAR(36),
-    attempt INTEGER NOT NULL CHECK (attempt >= 1),
+    source_human_message_id VARCHAR(36),
+    parent_request_id VARCHAR(36) REFERENCES browser_sign_in_requests(id) ON DELETE SET NULL,
+    follow_up_run_id VARCHAR(36) REFERENCES agent_runs(id) ON DELETE SET NULL,
+    owner_user_id VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL,
+    job_type TEXT NOT NULL,
+    context_profile TEXT NOT NULL,
+    failure_note TEXT,
+    attempt INTEGER NOT NULL CHECK (attempt >= 1 AND attempt <= 2),
     status TEXT NOT NULL CHECK (
-        status IN ('pending', 'ready', 'resumed', 'cancelled', 'expired')
+        status IN (
+            'pending',
+            'ready',
+            'dispatching',
+            'resumed',
+            'failed',
+            'cancelled',
+            'expired'
+        )
     ),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at TIMESTAMPTZ NOT NULL,
     resolved_at TIMESTAMPTZ
 );
 
-CREATE INDEX IF NOT EXISTS browser_sign_in_requests_host_status_idx
-    ON browser_sign_in_requests (host, status);
+CREATE INDEX IF NOT EXISTS browser_sign_in_requests_status_expires_idx
+    ON browser_sign_in_requests (status, expires_at);
+
+CREATE INDEX IF NOT EXISTS browser_sign_in_requests_run_host_status_idx
+    ON browser_sign_in_requests (run_id, host, status);
+
+CREATE INDEX IF NOT EXISTS browser_sign_in_requests_agent_status_idx
+    ON browser_sign_in_requests (agent_id, status);
 
 CREATE INDEX IF NOT EXISTS browser_sign_in_requests_ticket_idx
     ON browser_sign_in_requests (ticket_id, status)
@@ -31,3 +52,15 @@ CREATE INDEX IF NOT EXISTS browser_sign_in_requests_ticket_idx
 CREATE INDEX IF NOT EXISTS browser_sign_in_requests_chat_idx
     ON browser_sign_in_requests (chat_session_id, status)
     WHERE chat_session_id IS NOT NULL;
+
+ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_type_check;
+ALTER TABLE notifications
+    ADD CONSTRAINT notifications_type_check CHECK (
+        type IN (
+            'agent_run_finished',
+            'agent_mentioned',
+            'knowledge_compaction_failed',
+            'git_needs_action',
+            'browser_sign_in'
+        )
+    );

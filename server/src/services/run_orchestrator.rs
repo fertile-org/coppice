@@ -181,7 +181,14 @@ impl<'a> RunOrchestrator<'a> {
             && ctx.run_outcome == RunOutcome::Succeeded;
         let consultation_run =
             run.job_type == "respond_to_mention" && run.context_profile == ContextProfile::Full;
-        let mut action = if skip_workflow || consultation_run {
+        // A sign-in request holds the ticket where it is. Done must not walk
+        // into review, and Blocked must not replace Needs you.
+        let sign_in_waiting =
+            crate::services::browser_sign_in_service::BrowserSignInService::new(self.pool)
+                .run_is_waiting(run.id)
+                .await
+                .unwrap_or(false);
+        let mut action = if skip_workflow || consultation_run || sign_in_waiting {
             TransitionAction::default()
         } else {
             WorkflowService::resolve_transition(ctx).map_err(RunError::Validation)?
@@ -222,7 +229,7 @@ impl<'a> RunOrchestrator<'a> {
             .constrain_finished_run(ticket_id, current_status, &mut action)
             .await?;
 
-        let (substatus, substatus_metadata) = if consultation_run {
+        let (substatus, substatus_metadata) = if consultation_run || sign_in_waiting {
             (None, None)
         } else {
             merge_substatus(&action, &apply)
@@ -536,6 +543,13 @@ impl<'a> RunOrchestrator<'a> {
                 || matches!(action.new_assignee_id, Some(Some(id)) if id != run.agent_id);
             if follow_up {
                 tracing::info!(%ticket_id, "follow-up work queued; skipping auto-accept");
+            } else if sign_in_waiting
+                || crate::services::browser_sign_in_service::BrowserSignInService::new(self.pool)
+                    .ticket_is_waiting(ticket_id)
+                    .await
+                    .unwrap_or(false)
+            {
+                tracing::info!(%ticket_id, "sign-in still open; skipping auto-accept");
             } else {
                 self.try_auto_accept(ticket_id).await;
             }
@@ -1346,6 +1360,129 @@ mod tests {
             advanced: None,
             actions: None,
         }
+    }
+
+    #[tokio::test]
+    async fn sign_in_keeps_status_assignee_and_substatus_on_done_and_blocked() {
+        let pool = crate::db::shared_test_pool().await.expect("test database");
+        let _ = crate::db::truncate_test_workspace(&pool).await;
+        let waiting = insert_fixture(&pool).await;
+        let control = insert_fixture(&pool).await;
+        for ticket_id in [waiting.ticket_id, control.ticket_id] {
+            sqlx::query(
+                "UPDATE tickets SET status = 'in_progress', assignee_agent_id = $2 WHERE id = $1",
+            )
+            .bind(ticket_id)
+            .bind(waiting.engineer_agent_id)
+            .execute(&pool)
+            .await
+            .expect("in progress");
+        }
+        sqlx::query(
+            "UPDATE agent_runs SET context_profile = 'full', job_type = 'work_on_ticket' WHERE id = $1",
+        )
+        .bind(waiting.run_id)
+        .execute(&pool)
+        .await
+        .expect("profile");
+        let asked = crate::services::browser_sign_in_service::BrowserSignInService::new(&pool)
+            .ask(crate::services::browser_sign_in_service::SignInAsk {
+                url: "https://example.com/login".into(),
+                reason: "The report is behind a login.".into(),
+                tab_id: None,
+                agent_id: waiting.engineer_agent_id,
+                run_id: waiting.run_id,
+                chat_session_id: None,
+                ticket_id: Some(waiting.ticket_id),
+            })
+            .await
+            .expect("ask");
+        assert!(matches!(
+            asked,
+            crate::services::browser_sign_in_service::SignInOutcome::Waiting { .. }
+        ));
+
+        let workflow = WorkflowConfig {
+            auto_start_runs: false,
+            ..WorkflowConfig::default()
+        };
+        let orch = RunOrchestrator::new(&pool, &workflow);
+        let mut held = test_run(waiting.engineer_agent_id, "work_on_ticket");
+        held.id = waiting.run_id;
+        held.ticket_id = Some(waiting.ticket_id);
+        orch.finish_run(
+            &held,
+            &done_with_mentions(&[]),
+            succeeded_apply("Done while waiting", &[]),
+            None,
+            None,
+        )
+        .await
+        .expect("done while waiting");
+        let (status, assignee, kind): (String, Id, Option<String>) = sqlx::query_as(
+            r#"
+            SELECT status, assignee_agent_id, substatus_metadata->>'kind'
+            FROM tickets WHERE id = $1
+            "#,
+        )
+        .bind(waiting.ticket_id)
+        .fetch_one(&pool)
+        .await
+        .expect("held ticket");
+        assert_eq!(status, "in_progress");
+        assert_eq!(assignee, waiting.engineer_agent_id);
+        assert_eq!(kind.as_deref(), Some("browser_sign_in"));
+
+        sqlx::query("UPDATE agent_runs SET status = 'running' WHERE id = $1")
+            .bind(waiting.run_id)
+            .execute(&pool)
+            .await
+            .expect("rerun");
+        orch.finish_run(
+            &held,
+            &blocked_with_mentions(&[]),
+            succeeded_apply("Blocked while waiting", &[]),
+            None,
+            None,
+        )
+        .await
+        .expect("blocked while waiting");
+        let (status, kind): (String, Option<String>) =
+            sqlx::query_as("SELECT status, substatus_metadata->>'kind' FROM tickets WHERE id = $1")
+                .bind(waiting.ticket_id)
+                .fetch_one(&pool)
+                .await
+                .expect("still held");
+        assert_eq!(status, "in_progress");
+        assert_eq!(kind.as_deref(), Some("browser_sign_in"));
+
+        let mut free = test_run(control.engineer_agent_id, "work_on_ticket");
+        free.id = control.run_id;
+        free.ticket_id = Some(control.ticket_id);
+        sqlx::query("UPDATE agent_runs SET agent_id = $2 WHERE id = $1")
+            .bind(control.run_id)
+            .bind(control.engineer_agent_id)
+            .execute(&pool)
+            .await
+            .expect("control run agent");
+        orch.finish_run(
+            &free,
+            &done_with_mentions(&[]),
+            succeeded_apply("Done with no sign-in", &[]),
+            None,
+            None,
+        )
+        .await
+        .expect("done without a sign-in");
+        let moved: String = sqlx::query_scalar("SELECT status FROM tickets WHERE id = $1")
+            .bind(control.ticket_id)
+            .fetch_one(&pool)
+            .await
+            .expect("control status");
+        assert_ne!(
+            moved, "in_progress",
+            "without a sign-in, Done must be allowed to move the ticket"
+        );
     }
 
     fn blocked_with_mentions(keys: &[&str]) -> AgentRunResult {

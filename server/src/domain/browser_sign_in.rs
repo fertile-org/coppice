@@ -1,7 +1,7 @@
 //! Agent-requested browser sign-in. Coppice does not decide that a page is a
 //! login wall. The agent asks, the person signs in, and a later run continues.
 
-use crate::domain::browser_host::{http_url_hostname, normalize_hostname};
+use crate::domain::browser_host::{hosts_related, http_url_hostname, normalize_hostname};
 use coppice_connectors::get as connector;
 
 /// How long a request stays open before it expires without a follow-up.
@@ -11,6 +11,7 @@ pub const SIGN_IN_TTL_HOURS: i64 = 24;
 pub const MAX_SIGN_IN_ATTEMPTS: i32 = 2;
 
 pub const KIND: &str = "browser_sign_in";
+pub const CANCELLED_KIND: &str = "browser_sign_in_cancelled";
 
 /// Board label while a ticket is waiting for this sign-in.
 pub const NEEDS_YOU_LABEL: &str = "Needs you";
@@ -21,22 +22,78 @@ pub struct SignInTarget {
     pub url: String,
 }
 
-/// Host and a URL with any userinfo removed. `None` when it is not an http(s) site.
+pub const MAX_REASON_CHARS: usize = 200;
+/// Open requests (pending, ready, or being dispatched) allowed on one chat or ticket.
+pub const MAX_OPEN_PER_SCOPE: i64 = 3;
+
+/// Host and `scheme://host/path` only. Query, fragment, and userinfo are dropped.
+/// `None` when it is not an http(s) site or the host has illegal characters.
 pub fn parse_sign_in_target(raw: &str) -> Option<SignInTarget> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.contains("://") {
-        let host = http_url_hostname(trimmed)?;
-        let url = strip_userinfo(trimmed)?;
-        return Some(SignInTarget { host, url });
+    let (scheme, rest) = if let Some((scheme, rest)) = trimmed.split_once("://") {
+        let scheme = scheme.to_ascii_lowercase();
+        if scheme != "http" && scheme != "https" {
+            return None;
+        }
+        (scheme, rest)
+    } else {
+        ("https".to_string(), trimmed)
+    };
+    let without_query = rest.split(['?', '#']).next().unwrap_or("");
+    let (authority, path) = match without_query.split_once('/') {
+        Some((authority, path)) => (authority, format!("/{path}")),
+        None => (without_query, "/".to_string()),
+    };
+    if authority.is_empty() {
+        return None;
     }
-    let host = normalize_hostname(trimmed)?;
+    let host_port = authority
+        .rsplit_once('@')
+        .map(|(_, host)| host)
+        .unwrap_or(authority);
+    let rebuilt = format!("{scheme}://{host_port}{path}");
+    let host = http_url_hostname(&rebuilt).or_else(|| normalize_hostname(host_port))?;
+    normalize_hostname(&host)?;
+    let path = if path.is_empty() {
+        "/".to_string()
+    } else {
+        path
+    };
     Some(SignInTarget {
-        url: format!("https://{host}/"),
+        url: format!("{scheme}://{host}{path}"),
         host,
     })
+}
+
+pub fn clip_reason(reason: &str) -> String {
+    let trimmed = reason.trim();
+    let mut out = String::new();
+    for (index, ch) in trimmed.chars().enumerate() {
+        if index >= MAX_REASON_CHARS {
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Next attempt on one resume chain. A run that is not the follow-up of `head`
+/// starts a new chain at 1, so a later genuine sign-in is not refused forever.
+pub fn chain_attempt(
+    head_attempt: Option<i32>,
+    this_run_is_follow_up: bool,
+) -> Result<i32, &'static str> {
+    if !this_run_is_follow_up {
+        return Ok(1);
+    }
+    next_attempt(head_attempt.unwrap_or(0))
+}
+
+pub fn hand_back_matches(request_host: &str, live_host: &str) -> bool {
+    hosts_related(request_host, live_host)
 }
 
 /// Next attempt after the highest one already stored for this site and conversation.
@@ -90,39 +147,32 @@ pub fn follow_up_brief(
     )
 }
 
-fn strip_userinfo(url: &str) -> Option<String> {
-    let (scheme, rest) = url.split_once("://")?;
-    let scheme = scheme.to_ascii_lowercase();
-    if scheme != "http" && scheme != "https" {
-        return None;
-    }
-    let (authority, path) = match rest.split_once(['/', '?', '#']) {
-        Some((authority, _)) => {
-            let path = &rest[authority.len()..];
-            (authority, path)
-        }
-        None => (rest, ""),
-    };
-    let host = authority
-        .rsplit_once('@')
-        .map(|(_, host)| host)
-        .unwrap_or(authority);
-    if host.is_empty() {
-        return None;
-    }
-    Some(format!("{scheme}://{}{path}", host.to_ascii_lowercase()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn parses_a_url_and_drops_userinfo() {
-        let target = parse_sign_in_target("https://user:secret@Substack.com/inbox").unwrap();
+    fn parses_a_url_and_drops_userinfo_query_and_fragment() {
+        let target =
+            parse_sign_in_target("HTTPS://user:secret@Substack.com/inbox?x=1#top").unwrap();
         assert_eq!(target.host, "substack.com");
         assert_eq!(target.url, "https://substack.com/inbox");
         assert!(!target.url.contains("secret"));
+        assert!(!target.url.contains('?'));
+    }
+
+    #[test]
+    fn a_new_run_resets_the_attempt_chain() {
+        assert_eq!(chain_attempt(Some(2), false).unwrap(), 1);
+        assert!(chain_attempt(Some(2), true).is_err());
+        assert_eq!(chain_attempt(Some(1), true).unwrap(), 2);
+    }
+
+    #[test]
+    fn hand_back_matches_a_subdomain_either_way() {
+        assert!(hand_back_matches("example.com", "login.example.com"));
+        assert!(hand_back_matches("login.example.com", "example.com"));
+        assert!(!hand_back_matches("example.com", "example.org"));
     }
 
     #[test]

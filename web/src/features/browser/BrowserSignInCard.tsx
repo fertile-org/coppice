@@ -3,23 +3,40 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 import { Button } from '../../components/ui/button';
-import { apiFetch } from '../../lib/api';
+import { ApiError, apiFetch } from '../../lib/api';
 import { isDesktopShell } from '../../lib/desktop';
 import { chatMessagesQueryKey } from '../chat/useChat';
 
-export async function notifyBrowserHandBack(url: string | null | undefined) {
-  if (!url || url === 'about:blank') return;
-  await apiFetch('/api/browser-sign-ins/hand-back', {
+const TAKEOVER_KEY = 'coppice.browserSignInTakeover';
+
+export async function notifyBrowserHandBack(url: string | null | undefined): Promise<number> {
+  if (!url || url === 'about:blank') return 0;
+  const response = await apiFetch('/api/browser-sign-ins/hand-back', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url }),
   });
+  const body = z.object({ matched: z.number() }).parse(await response.json());
+  return body.matched;
+}
+
+export function rememberSignInTakeover(requestId: string) {
+  sessionStorage.setItem(TAKEOVER_KEY, requestId);
+}
+
+export function signInTakeoverOwnedBy(requestId: string): boolean {
+  return sessionStorage.getItem(TAKEOVER_KEY) === requestId;
+}
+
+export function clearSignInTakeover(requestId: string) {
+  if (signInTakeoverOwnedBy(requestId)) sessionStorage.removeItem(TAKEOVER_KEY);
 }
 
 export function BrowserSignInCard({
   id,
   summary,
   reason,
+  url,
   tabId,
   status,
   sessionId,
@@ -28,8 +45,9 @@ export function BrowserSignInCard({
   id: string;
   summary: string;
   reason?: string;
+  url?: string | null;
   tabId?: string | null;
-  status: 'pending' | 'executed' | 'rejected';
+  status: 'pending' | 'running' | 'executed' | 'rejected';
   sessionId?: string;
   ticketId?: string;
 }) {
@@ -37,11 +55,26 @@ export function BrowserSignInCard({
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [closed, setClosed] = useState<string | null>(null);
 
+  if (closed) {
+    return (
+      <p className="mt-2 font-body text-sm text-text-secondary" data-testid="browser-sign-in-closed">
+        {closed}
+      </p>
+    );
+  }
   if (status === 'executed') {
     return (
       <p className="mt-2 font-body text-sm text-text-secondary" data-testid="browser-sign-in-done">
         Signed in. Continuing.
+      </p>
+    );
+  }
+  if (status === 'running') {
+    return (
+      <p className="mt-2 font-body text-sm text-text-secondary" data-testid="browser-sign-in-waiting">
+        Signed in. Waiting for the current run to finish.
       </p>
     );
   }
@@ -59,6 +92,11 @@ export function BrowserSignInCard({
     try {
       if (path === 'done' && isDesktopShell() && window.coppiceDesktop?.agentBrowser) {
         await window.coppiceDesktop.agentBrowser.handBack();
+        clearSignInTakeover(id);
+      }
+      if (path === 'cancel' && signInTakeoverOwnedBy(id) && window.coppiceDesktop?.agentBrowser) {
+        await window.coppiceDesktop.agentBrowser.handBack();
+        clearSignInTakeover(id);
       }
       await apiFetch(`/api/browser-sign-ins/${id}/${path}`, { method: 'POST' });
       if (sessionId) {
@@ -68,7 +106,23 @@ export function BrowserSignInCard({
         await queryClient.invalidateQueries({ queryKey: ['browser-sign-ins', ticketId] });
       }
       await queryClient.invalidateQueries({ queryKey: ['tickets'] });
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        let state = 'handled';
+        try {
+          state = String(JSON.parse(err.body).state ?? 'handled');
+        } catch {
+          state = 'handled';
+        }
+        setClosed(state === 'expired' ? 'Expired.' : 'Already handled.');
+        if (sessionId) {
+          await queryClient.invalidateQueries({ queryKey: chatMessagesQueryKey(sessionId) });
+        }
+        if (ticketId) {
+          await queryClient.invalidateQueries({ queryKey: ['browser-sign-ins', ticketId] });
+        }
+        return;
+      }
       setError(path === 'done' ? 'Could not continue. Try again.' : 'Could not cancel. Try again.');
     } finally {
       setBusy(false);
@@ -87,10 +141,13 @@ export function BrowserSignInCard({
         <Button
           type="button"
           variant="secondary"
-          disabled={busy || !tabId}
+          disabled={busy || (!tabId && !url)}
           onClick={() => {
-            if (!tabId) return;
-            navigate(`/browser?tab=${encodeURIComponent(tabId)}`);
+            const params = new URLSearchParams();
+            if (tabId) params.set('tab', tabId);
+            if (url) params.set('url', url);
+            rememberSignInTakeover(id);
+            navigate(`/browser?${params.toString()}`);
           }}
         >
           Open Browser
@@ -119,7 +176,15 @@ const ticketSignInSchema = z.object({
   tabId: z.string().nullish(),
   reason: z.string(),
   summary: z.string(),
+  status: z.string(),
+  failureNote: z.string().nullish(),
 });
+
+function ticketCardStatus(status: string): 'pending' | 'running' | 'rejected' {
+  if (status === 'ready' || status === 'dispatching') return 'running';
+  if (status === 'failed' || status === 'cancelled' || status === 'expired') return 'rejected';
+  return 'pending';
+}
 
 export function TicketBrowserSignIns({ ticketId }: { ticketId: string }) {
   const query = useQuery({
@@ -137,10 +202,11 @@ export function TicketBrowserSignIns({ ticketId }: { ticketId: string }) {
         <BrowserSignInCard
           key={card.id}
           id={card.id}
-          summary={card.summary}
+          summary={card.failureNote || card.summary}
           reason={card.reason}
+          url={card.url}
           tabId={card.tabId}
-          status="pending"
+          status={ticketCardStatus(card.status)}
           ticketId={ticketId}
         />
       ))}

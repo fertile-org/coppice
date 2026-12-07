@@ -106,12 +106,20 @@ pub fn http_url_hostname(url: &str) -> Option<String> {
     }
 }
 
-fn host_matches(host: &str, allowed: &str) -> bool {
+/// `allowed` covers itself and any host under it (`example.com` covers `www.example.com`).
+pub fn host_matches(host: &str, allowed: &str) -> bool {
     if host == allowed {
         return true;
     }
     host.strip_suffix(allowed)
         .is_some_and(|prefix| prefix.ends_with('.'))
+}
+
+/// True when either host is the other, or one is under the other.
+pub fn hosts_related(left: &str, right: &str) -> bool {
+    let left = left.trim().to_ascii_lowercase();
+    let right = right.trim().to_ascii_lowercase();
+    host_matches(&left, &right) || host_matches(&right, &left)
 }
 
 #[cfg(test)]

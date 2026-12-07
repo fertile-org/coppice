@@ -742,9 +742,12 @@ function ChatProposalCard({
         id={proposal.id}
         summary={proposal.summary ?? 'Waiting for you to sign in'}
         reason={proposal.reason}
+        url={proposal.url}
         tabId={proposal.tabId}
         status={
-          proposal.status === 'executed' || proposal.status === 'rejected'
+          proposal.status === 'executed' ||
+          proposal.status === 'rejected' ||
+          proposal.status === 'running'
             ? proposal.status
             : 'pending'
         }

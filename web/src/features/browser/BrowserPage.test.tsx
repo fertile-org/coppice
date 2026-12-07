@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ToastProvider } from '../../components/ToastProvider';
 import type { AgentBrowserBridge, AgentBrowserState } from '../../lib/desktop';
 import { BrowserPage } from './BrowserPage';
 
@@ -87,14 +88,16 @@ function mockBridge(initial: AgentBrowserState = emptyState()) {
   } };
 }
 
-function renderBrowser() {
+function renderBrowser(path = '/browser') {
   return render(
-    <MemoryRouter initialEntries={['/browser']}>
-      <Routes>
-        <Route path="/browser" element={<BrowserPage />} />
-        <Route path="/boards" element={<div>Boards home</div>} />
-      </Routes>
-    </MemoryRouter>,
+    <ToastProvider>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/browser" element={<BrowserPage />} />
+          <Route path="/boards" element={<div>Boards home</div>} />
+        </Routes>
+      </MemoryRouter>
+    </ToastProvider>,
   );
 }
 
@@ -299,5 +302,60 @@ describe('BrowserPage', () => {
       paused: false,
     });
     expect(await screen.findByRole('button', { name: 'Take over' })).toBeInTheDocument();
+  });
+
+  it('opens the sign-in address when the waiting tab is gone', async () => {
+    const { bridge } = mockBridge();
+    bridge.selectTab = vi.fn(async () => null);
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: bridge,
+    };
+    renderBrowser('/browser?tab=missing&url=https%3A%2F%2Fexample.com%2Flogin');
+    await waitFor(() =>
+      expect(bridge.createTab).toHaveBeenCalledWith('https://example.com/login'),
+    );
+    await waitFor(() => expect(bridge.takeOver).toHaveBeenCalled());
+  });
+
+  it('says when handing back did not match a sign-in', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ matched: 0 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    const { bridge } = mockBridge({
+      activeTabId: 'tab-1',
+      tabs: [
+        {
+          id: 'tab-1',
+          title: 'Example',
+          url: 'https://example.com/home',
+          loading: false,
+          error: null,
+          canGoBack: false,
+          canGoForward: false,
+        },
+      ],
+      holder: {
+        agentName: 'Researcher',
+        contextLabel: 'chat',
+        mode: 'read only',
+      },
+      paused: true,
+    });
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: bridge,
+    };
+    renderBrowser();
+    fireEvent.click(await screen.findByRole('button', { name: 'Hand back' }));
+    expect(
+      await screen.findByText('No sign-in was waiting for that site.'),
+    ).toBeInTheDocument();
   });
 });
