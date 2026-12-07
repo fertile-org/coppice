@@ -76,6 +76,7 @@ export function BrowserPage() {
     if (openedTab.current === key) return;
     openedTab.current = key;
     void (async () => {
+      const before = await bridge.getState();
       let opened = false;
       if (requestedTab) {
         const tab = await bridge.selectTab(requestedTab);
@@ -87,7 +88,8 @@ export function BrowserPage() {
       }
       if (!opened) return;
       await bridge.takeOver();
-      if (signInRequest) rememberSignInTakeover(signInRequest);
+      // A take-over that was already in progress belongs to someone else.
+      if (signInRequest && !before.paused) rememberSignInTakeover(signInRequest);
     })();
   }, [bridge, requestedTab, requestedUrl, signInRequest]);
 

@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS browser_sign_in_requests (
     source_human_message_id VARCHAR(36),
     parent_request_id VARCHAR(36) REFERENCES browser_sign_in_requests(id) ON DELETE SET NULL,
     follow_up_run_id VARCHAR(36) REFERENCES agent_runs(id) ON DELETE SET NULL,
+    brief_comment_id VARCHAR(36),
     owner_user_id VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL,
     job_type TEXT NOT NULL,
     context_profile TEXT NOT NULL,

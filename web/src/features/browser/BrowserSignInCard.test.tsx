@@ -78,7 +78,8 @@ describe('BrowserSignInCard', () => {
   });
 
   it('dismisses a failed sign-in card', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
@@ -92,6 +93,12 @@ describe('BrowserSignInCard', () => {
       </QueryClientProvider>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/browser-sign-ins/req-9/dismiss',
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    );
     await waitFor(() =>
       expect(screen.queryByTestId('browser-sign-in-closed')).not.toBeInTheDocument(),
     );

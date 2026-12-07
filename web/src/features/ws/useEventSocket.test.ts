@@ -40,6 +40,9 @@ describe('useEventSocket dispatch', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ['ticket-git-info', 'ticket-123'],
     });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ['browser-sign-ins', 'ticket-123'],
+    });
   });
 
   it('invalidates agent runs on agent_run.started', async () => {

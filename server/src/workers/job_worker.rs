@@ -777,20 +777,11 @@ async fn execute_job(
 
     let session_created_tx =
         if crate::providers::descriptor(connector_name).is_some_and(|d| d.caps.session_events) {
-            let (tx, mut rx) = watch::channel(String::new());
+            let (tx, rx) = watch::channel(String::new());
             let pool = pool.clone();
             let run_id = run.id;
             let connector = connector_name.to_string();
-            tokio::spawn(async move {
-                if rx.changed().await.is_ok() {
-                    let sid = rx.borrow().clone();
-                    if !sid.is_empty() {
-                        let _ = RunService::new(&pool)
-                            .set_session_id(run_id, &sid, &connector)
-                            .await;
-                    }
-                }
-            });
+            tokio::spawn(persist_session_updates(rx, pool, run_id, connector));
             Some(tx)
         } else {
             None
@@ -1902,6 +1893,27 @@ fn should_capture_criteria_results(
     true
 }
 
+/// Keep the latest non-empty session id, including one emitted by a resume retry.
+async fn persist_session_updates(
+    mut rx: watch::Receiver<String>,
+    pool: sqlx::PgPool,
+    run_id: Id,
+    connector: String,
+) {
+    loop {
+        if rx.changed().await.is_err() {
+            break;
+        }
+        let sid = rx.borrow().clone();
+        if sid.is_empty() {
+            continue;
+        }
+        let _ = RunService::new(&pool)
+            .set_session_id(run_id, &sid, &connector)
+            .await;
+    }
+}
+
 fn should_finalize_run_git(
     run: &crate::domain::run::AgentRun,
     agent: &crate::domain::agent::Agent,
@@ -2023,6 +2035,90 @@ fn append_index(markdown: &mut String, index: Result<Option<String>, sqlx::Error
 mod tests {
     use super::*;
     use crate::domain::agent::Agent;
+    #[tokio::test]
+    async fn a_resume_retry_records_the_new_session_id() {
+        let pool = crate::db::shared_test_pool().await.expect("test database");
+        let agent = AgentService::new(&pool)
+            .create(
+                "Resume",
+                "Operator",
+                &[],
+                "You work.",
+                Some("claude-code"),
+                None,
+                None,
+                None,
+                Some(true),
+            )
+            .await
+            .expect("agent");
+        let board_id = Id::new();
+        sqlx::query("INSERT INTO boards (id, name, slug) VALUES ($1, 'Board', $2)")
+            .bind(board_id)
+            .bind(format!("board-{board_id}"))
+            .execute(&pool)
+            .await
+            .expect("board");
+        let ticket_id = Id::new();
+        sqlx::query(
+            "INSERT INTO tickets (id, board_id, title, status, created_by) VALUES ($1, $2, 'Work', 'in_progress', 'test')",
+        )
+        .bind(ticket_id)
+        .bind(board_id)
+        .execute(&pool)
+        .await
+        .expect("ticket");
+        let run_id = Id::new();
+        sqlx::query(
+            r#"
+            INSERT INTO agent_runs (
+                id, ticket_id, agent_id, job_type, status, sandbox_profile_id, context_profile
+            )
+            VALUES ($1, $2, $3, 'work_on_ticket', 'running', 'default', 'full')
+            "#,
+        )
+        .bind(run_id)
+        .bind(ticket_id)
+        .bind(agent.id)
+        .execute(&pool)
+        .await
+        .expect("run");
+        let (tx, rx) = watch::channel(String::new());
+        let handle = tokio::spawn(persist_session_updates(
+            rx,
+            pool.clone(),
+            run_id,
+            "claude-code".into(),
+        ));
+        tx.send("stale-session".into()).expect("stale");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let sid: Option<String> =
+                sqlx::query_scalar("SELECT session_id FROM agent_runs WHERE id = $1")
+                    .bind(run_id)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("session");
+            if sid.as_deref() == Some("stale-session") {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "stale session was not stored"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tx.send("fresh-session".into()).expect("fresh");
+        drop(tx);
+        handle.await.expect("recorder");
+        let sid: String = sqlx::query_scalar("SELECT session_id FROM agent_runs WHERE id = $1")
+            .bind(run_id)
+            .fetch_one(&pool)
+            .await
+            .expect("final session");
+        assert_eq!(sid, "fresh-session");
+    }
+
     #[test]
     fn index_query_failure_does_not_fail_the_run() {
         let mut markdown = "# Agent\n".to_string();

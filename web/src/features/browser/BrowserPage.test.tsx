@@ -104,6 +104,7 @@ function renderBrowser(path = '/browser') {
 describe('BrowserPage', () => {
   afterEach(() => {
     delete window.coppiceDesktop;
+    sessionStorage.clear();
   });
 
   it('redirects away when the desktop bridge is missing', async () => {
@@ -409,5 +410,35 @@ describe('BrowserPage', () => {
     );
     await waitFor(() => expect(bridge.takeOver).toHaveBeenCalled());
     expect(sessionStorage.getItem('coppice.browserSignInTakeover')).toBe('req-9');
+  });
+
+  it('does not claim a take over that was already in progress', async () => {
+    const { bridge } = mockBridge({
+      activeTabId: 'tab-1',
+      tabs: [
+        {
+          id: 'tab-1',
+          title: 'Example',
+          url: 'https://example.com/login',
+          loading: false,
+          error: null,
+          canGoBack: false,
+          canGoForward: false,
+        },
+      ],
+      holder: {
+        agentName: 'Researcher',
+        contextLabel: 'chat',
+        mode: 'read only',
+      },
+      paused: true,
+    });
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: bridge,
+    };
+    renderBrowser('/browser?tab=tab-1&signIn=req-9');
+    await waitFor(() => expect(bridge.takeOver).toHaveBeenCalled());
+    expect(sessionStorage.getItem('coppice.browserSignInTakeover')).toBeNull();
   });
 });
