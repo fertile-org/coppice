@@ -895,6 +895,11 @@ impl<'a> TicketService<'a> {
         }
 
         let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT id FROM tickets WHERE id = $1 FOR UPDATE")
+            .bind(ticket_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(TicketError::TicketNotFound)?;
         let comment_id = Id::new();
         sqlx::query(
             r#"
@@ -916,7 +921,7 @@ impl<'a> TicketService<'a> {
             r#"
             UPDATE tickets
             SET status = $2, substatus = NULL, substatus_metadata = NULL, updated_at = now()
-            WHERE id = $1
+            WHERE id = $1 AND status = $3
             RETURNING
                 id, board_id, repo_id, title, description,
                 status, substatus, substatus_metadata, priority,
@@ -930,9 +935,13 @@ impl<'a> TicketService<'a> {
         )
         .bind(ticket_id)
         .bind(status_to_str(TicketStatus::Done))
+        .bind(status_to_str(TicketStatus::WaitForFinalReview))
         .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(TicketError::TicketNotFound)?;
+        .await?;
+        let Some(row) = row else {
+            tx.rollback().await?;
+            return Err(TicketError::Validation("already accepted".into()));
+        };
         tx.commit().await?;
 
         ReviewCapacityService::new(self.pool)
@@ -1725,7 +1734,64 @@ fn row_to_ticket(row: &sqlx::postgres::PgRow) -> Ticket {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::comment::AuthorType;
     use crate::services::comment_service::CommentService;
+
+    #[tokio::test]
+    async fn two_accepts_at_once_leave_one_comment() {
+        let pool = crate::db::shared_test_pool().await.expect("pool");
+        let board_id = Id::new();
+        sqlx::query("INSERT INTO boards (id, name, slug) VALUES ($1, 'Board', $2)")
+            .bind(board_id)
+            .bind(format!("board-{board_id}"))
+            .execute(&pool)
+            .await
+            .expect("board");
+        let ticket_id = Id::new();
+        sqlx::query(
+            "INSERT INTO tickets (id, board_id, title, status, created_by) VALUES ($1, $2, 'Accept me', 'wait_for_final_review', 'test')",
+        )
+        .bind(ticket_id)
+        .bind(board_id)
+        .execute(&pool)
+        .await
+        .expect("ticket");
+        let body = "Accepted by Coppice (human review skipped): ticket moved to **Done**.";
+        let (left, right) = tokio::join!(
+            async {
+                TicketService::new(&pool)
+                    .accept_to_done_with_comment(ticket_id, AuthorType::System, None, body)
+                    .await
+            },
+            async {
+                TicketService::new(&pool)
+                    .accept_to_done_with_comment(ticket_id, AuthorType::System, None, body)
+                    .await
+            },
+        );
+        let wins = usize::from(left.is_ok()) + usize::from(right.is_ok());
+        assert_eq!(wins, 1);
+        let err = left.err().or_else(|| right.err()).expect("one refusal");
+        assert!(
+            err.to_string().contains("already accepted"),
+            "{err}"
+        );
+        let comments: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM ticket_comments WHERE ticket_id = $1 AND body = $2",
+        )
+        .bind(ticket_id)
+        .bind(body)
+        .fetch_one(&pool)
+        .await
+        .expect("comments");
+        assert_eq!(comments, 1);
+        let status: String = sqlx::query_scalar("SELECT status FROM tickets WHERE id = $1")
+            .bind(ticket_id)
+            .fetch_one(&pool)
+            .await
+            .expect("status");
+        assert_eq!(status, "done");
+    }
 
     #[tokio::test]
     async fn description_attachment_ids_round_trip_and_are_readable() {
