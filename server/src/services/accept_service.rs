@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use crate::domain::git_state::TicketGitState;
 use crate::services::comment_service::CommentError;
-use crate::services::git_flow::{create_git_action_comment, Actor};
+use crate::events::bus::AppEvent;
+use crate::services::git_flow::Actor;
 use crate::services::human_review_service::{HumanReviewError, HumanReviewService};
 use crate::services::notification_service::NotificationService;
 use crate::services::repo_service::RepoService;
@@ -72,23 +73,18 @@ impl<'a> AcceptService<'a> {
                 "Accepted by Coppice (human review skipped): ticket moved to **Done**."
             }
         };
-        // `accept_to_done` commits on its own. Write the comment first so a
-        // reader who sees Done already sees this comment. The auto-accept
-        // test also waits until this comment exists, so a status commit that
-        // lands first cannot make the count come back as 0.
-        let comment =
-            create_git_action_comment(self.state, self.pool, ticket_id, actor, body).await?;
-        let updated = match ticket_svc.accept_to_done(ticket_id).await {
-            Ok(updated) => updated,
-            Err(err) => {
-                let _ = sqlx::query("DELETE FROM ticket_comments WHERE id = $1")
-                    .bind(comment.id)
-                    .execute(self.pool)
-                    .await;
-                return Err(err.into());
-            }
-        };
-
+        let (author_type, author_id, author_label) = actor.author();
+        // The comment and Done commit together. Events go out only after that
+        // commit, so a crash cannot leave an "Accepted" comment on a ticket
+        // that is not Done, and a listener cannot see one without the other.
+        let (updated, comment_id) = ticket_svc
+            .accept_to_done_with_comment(ticket_id, author_type, author_id, body)
+            .await?;
+        self.state.event_bus.publish(AppEvent::CommentCreated {
+            comment_id,
+            ticket_id,
+            author_type: author_label.into(),
+        });
         crate::events::publish_ticket_updated(&self.state.event_bus, &updated);
         if matches!(actor, Actor::Coppice) {
             self.notify_if_not_merging(&updated).await;

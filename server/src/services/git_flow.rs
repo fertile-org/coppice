@@ -16,7 +16,7 @@ pub enum Actor {
 }
 
 impl Actor {
-    fn author(self) -> (AuthorType, Option<Id>, &'static str) {
+    pub(crate) fn author(self) -> (AuthorType, Option<Id>, &'static str) {
         match self {
             Actor::User(id) => (AuthorType::Human, Some(id), "human"),
             Actor::Coppice => (AuthorType::System, None, "system"),

@@ -870,6 +870,83 @@ impl<'a> TicketService<'a> {
         .await
     }
 
+    /// Write the acceptance comment and Done in one transaction. Callers
+    /// publish events only after this returns, so neither is visible alone.
+    pub async fn accept_to_done_with_comment(
+        &self,
+        ticket_id: Id,
+        author_type: crate::domain::comment::AuthorType,
+        author_id: Option<Id>,
+        body: &str,
+    ) -> Result<(TicketWithDisplay, Id), TicketError> {
+        use crate::domain::comment::{author_type_to_str, intent_to_str, CommentIntent};
+
+        let current = self.get(ticket_id).await?;
+        Self::ensure_not_archived(&current.ticket)?;
+        let approved = WorkflowService::final_approve(current.ticket.status)
+            .map_err(|msg| TicketError::Validation(msg.to_string()))?;
+        if approved != TicketStatus::Done {
+            return Err(TicketError::Validation(
+                "final approve requires wait_for_final_review".into(),
+            ));
+        }
+        if let Some(msg) = validate_status_substatus_combo(TicketStatus::Done, None, &None) {
+            return Err(TicketError::Validation(msg.to_string()));
+        }
+
+        let mut tx = self.pool.begin().await?;
+        let comment_id = Id::new();
+        sqlx::query(
+            r#"
+            INSERT INTO ticket_comments (
+                id, ticket_id, author_type, author_id, body, intent, mentions, attachment_ids
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, '[]', '{}')
+            "#,
+        )
+        .bind(comment_id)
+        .bind(ticket_id)
+        .bind(author_type_to_str(author_type))
+        .bind(author_id)
+        .bind(body)
+        .bind(intent_to_str(CommentIntent::SystemEvent))
+        .execute(&mut *tx)
+        .await?;
+        let row = sqlx::query(
+            r#"
+            UPDATE tickets
+            SET status = $2, substatus = NULL, substatus_metadata = NULL, updated_at = now()
+            WHERE id = $1
+            RETURNING
+                id, board_id, repo_id, title, description,
+                status, substatus, substatus_metadata, priority,
+                assignee_agent_id, owner_user_id, branch_name,
+                pending_assign_recommendation, parent_ticket_id,
+                pending_split_recommendation, clarification_round,
+                skip_planning, skip_human_review, content_version,
+                approved_plan_id, approved_plan_content_version,
+                created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
+            "#,
+        )
+        .bind(ticket_id)
+        .bind(status_to_str(TicketStatus::Done))
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(TicketError::TicketNotFound)?;
+        tx.commit().await?;
+
+        ReviewCapacityService::new(self.pool)
+            .after_status_write(
+                current.ticket.board_id,
+                ticket_id,
+                current.ticket.status,
+                TicketStatus::Done,
+            )
+            .await?;
+        let ticket = self.enrich_row(&row).await?;
+        Ok((ticket, comment_id))
+    }
+
     async fn write_status(
         &self,
         ticket_id: Id,
