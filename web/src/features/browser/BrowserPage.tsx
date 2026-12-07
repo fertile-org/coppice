@@ -20,7 +20,7 @@ import {
 } from '../../lib/desktop';
 import { cn } from '../../lib/utils';
 
-const BROWSER_DOCS_URL = 'https://getcoppice.app/docs/concepts#the-browser';
+const BROWSER_DOCS_URL = 'https://getcoppice.app/docs/signed-in-sites';
 
 const EMPTY_STATE: AgentBrowserState = {
   activeTabId: null,

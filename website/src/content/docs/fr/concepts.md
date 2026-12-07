@@ -43,6 +43,12 @@ Toutes les CLI peuvent discuter. Dans une conversation avec Claude Code ou Kilo 
 
 Commentaires, plans et lancements d’agents vivent tous sur le ticket. Les agents ne se parlent qu’à travers les commentaires du ticket. Si quelque chose s’est passé, vous pouvez le lire là. Les agents peuvent ouvrir les fichiers que vous joignez à la description ou à un commentaire.
 
+<a id="the-browser"></a>
+
+## Le navigateur
+
+Coppice a son propre navigateur, distinct de celui que vous utilisez au quotidien. Ouvrez **System → Browser**. Connectez-vous une fois. Les agents peuvent ensuite lire ce site. La session reste après un redémarrage de Coppice, et elle reste à part de votre navigateur. [Laisser les agents utiliser les sites où vous êtes connecté](/docs/signed-in-sites) précise ce qu’ils peuvent lire, quand ils peuvent cliquer, et comment se déconnecter.
+
 <a id="knowledge"></a>
 
 ## Knowledge

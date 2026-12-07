@@ -43,6 +43,7 @@ export const ui: Ui = {
     settings: 'Paramètres',
     shortcuts: 'Raccourcis clavier',
     backup: 'Sauvegarder les données',
+    signedInSites: 'Sites connectés',
   },
   search: {
     placeholder: 'Rechercher dans la doc',

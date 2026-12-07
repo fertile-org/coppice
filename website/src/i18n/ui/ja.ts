@@ -43,6 +43,7 @@ export const ui: Ui = {
     settings: '設定',
     shortcuts: 'キーボードショートカット',
     backup: 'データのバックアップ',
+    signedInSites: 'ログインしたサイト',
   },
   search: {
     placeholder: 'ドキュメントを検索',

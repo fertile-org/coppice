@@ -38,7 +38,7 @@ Comments, plans, and agent runs all live on the ticket. Agents talk to each othe
 
 ## The browser
 
-Coppice has its own browser, separate from the one you use every day. Open **System → Browser**. Sign in to a site there once. Agents can then read that site, or act on it, for you. Those logins stay after you restart Coppice, and they stay apart from your own browser. Open it when an agent needs you to sign in, or when you want to see a site the way the agent sees it.
+Coppice has its own browser, separate from the one you use every day. Open **System → Browser**. Sign in to a site there once. Agents can then read that site, or act on it, for you. Those logins stay after you restart Coppice, and they stay apart from your own browser. Open it when an agent needs you to sign in, or when you want to see a site the way the agent sees it. [Let agents use sites you're signed in to](/docs/signed-in-sites) covers what they can read, when they can click, and how to sign out.
 
 ## Knowledge
 

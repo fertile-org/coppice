@@ -24,5 +24,6 @@ Coppice gom cả một đội coding agent lên cùng một bảng: chia việc 
 - [Thiết lập](/docs/settings): Mọi trường trong config.toml
 - [Phím tắt](/docs/shortcuts): Phím mặc định cho bảng, ticket và review
 - [Sao lưu dữ liệu](/docs/backup): Sao lưu, chuyển sang máy khác và đổi khóa
+- [Để agent dùng các trang bạn đã đăng nhập](/docs/signed-in-sites): Đọc trang đã đăng nhập, và chỉ bấm khi bạn cho phép
 
 Muốn đóng góp hoặc sửa mã nguồn? Xem [tài liệu trong repo](https://github.com/fertile-org/coppice/tree/main/docs) trên GitHub.

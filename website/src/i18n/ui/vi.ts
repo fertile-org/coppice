@@ -43,6 +43,7 @@ export const ui: Ui = {
     settings: 'Thiết lập',
     shortcuts: 'Phím tắt',
     backup: 'Sao lưu dữ liệu',
+    signedInSites: 'Trang đã đăng nhập',
   },
   search: {
     placeholder: 'Tìm trong tài liệu',

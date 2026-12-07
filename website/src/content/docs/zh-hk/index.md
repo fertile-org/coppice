@@ -24,5 +24,6 @@ Coppice 把一組程式設計代理放到同一塊看板上：把工作排成工
 - [設定](/docs/settings)：config.toml 中的每個欄位
 - [鍵盤快捷鍵](/docs/shortcuts)：看板、工單和審查的預設按鍵
 - [備份資料](/docs/backup)：備份、遷移和更換金鑰
+- [讓代理使用你已登入的網站](/docs/signed-in-sites)：閱讀已登入的頁面，只有你允許時才能點擊
 
 想參與貢獻或改程式碼？請看 GitHub 上的[倉庫文件](https://github.com/fertile-org/coppice/tree/main/docs)。

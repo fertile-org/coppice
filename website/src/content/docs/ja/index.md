@@ -24,5 +24,6 @@ Coppice は、コーディングエージェントのチームを 1 つのボー
 - [設定](/docs/settings)：config.toml のすべての項目
 - [キーボードショートカット](/docs/shortcuts)：ボード、チケット、レビューの既定のキー
 - [データのバックアップ](/docs/backup)：バックアップ、移行、鍵の入れ替え
+- [ログインしたサイトをエージェントに使わせる](/docs/signed-in-sites)：ログイン済みのページを読み、クリックは許可したときだけ
 
 コードへの貢献や改造をしたい場合は、GitHub の[リポジトリのドキュメント](https://github.com/fertile-org/coppice/tree/main/docs)を見てください。

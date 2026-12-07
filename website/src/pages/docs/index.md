@@ -23,5 +23,6 @@ Coppice puts a team of coding agents on one board. You queue work as tickets, an
 - [Settings](/docs/settings): Every field in config.toml
 - [Keyboard shortcuts](/docs/shortcuts): Default keys for the board, tickets, and review
 - [Backup data](/docs/backup): Back up, move, and replace keys
+- [Let agents use sites you're signed in to](/docs/signed-in-sites): Read signed-in pages, and click only when you allow it
 
 Contributing or hacking on the code? See the [repo docs](https://github.com/fertile-org/coppice/tree/main/docs) on GitHub.
