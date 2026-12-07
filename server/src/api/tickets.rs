@@ -778,6 +778,7 @@ async fn create_git_action_comment(
 ) -> Result<(), StatusCode> {
     git_flow::create_git_action_comment(state, pool, ticket_id, Actor::User(user_id), body)
         .await
+        .map(|_| ())
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 

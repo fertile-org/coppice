@@ -1,11 +1,11 @@
 //! Shared pieces of the ticket git flow (accept, merge, push).
 use crate::domain::Id;
 
-use sqlx::PgPool;
-use crate::domain::comment::{AuthorType, CommentIntent};
+use crate::domain::comment::{AuthorType, Comment, CommentIntent};
 use crate::events::bus::AppEvent;
 use crate::services::comment_service::{CommentError, CommentService};
 use crate::AppState;
+use sqlx::PgPool;
 
 /// Who triggered a git-flow step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,7 +38,7 @@ pub async fn create_git_action_comment(
     ticket_id: Id,
     actor: Actor,
     body: &str,
-) -> Result<(), CommentError> {
+) -> Result<Comment, CommentError> {
     let (author_type, author_id, author_label) = actor.author();
     let comment = CommentService::new(pool)
         .create(
@@ -56,5 +56,5 @@ pub async fn create_git_action_comment(
         ticket_id,
         author_type: author_label.into(),
     });
-    Ok(())
+    Ok(comment)
 }

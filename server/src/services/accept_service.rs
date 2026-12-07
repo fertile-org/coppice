@@ -3,7 +3,6 @@ use crate::domain::Id;
 
 use std::sync::Arc;
 
-use sqlx::PgPool;
 use crate::domain::git_state::TicketGitState;
 use crate::services::comment_service::CommentError;
 use crate::services::git_flow::{create_git_action_comment, Actor};
@@ -14,6 +13,7 @@ use crate::services::ticket_git_service::{TicketGitError, TicketGitService};
 use crate::services::ticket_service::{TicketError, TicketService, TicketWithDisplay};
 use crate::services::workflow_service::WorkflowService;
 use crate::AppState;
+use sqlx::PgPool;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AcceptError {
@@ -66,15 +66,28 @@ impl<'a> AcceptService<'a> {
 
         // Staged attachment copies stay until a successful merge or ticket
         // delete. A failed merge leaves the ticket in Done.
-        let updated = ticket_svc.accept_to_done(ticket_id).await?;
-
         let body = match actor {
             Actor::User(_) => "Accepted: ticket moved to **Done**.",
             Actor::Coppice => {
                 "Accepted by Coppice (human review skipped): ticket moved to **Done**."
             }
         };
-        create_git_action_comment(self.state, self.pool, ticket_id, actor, body).await?;
+        // `accept_to_done` commits on its own. Write the comment first so a
+        // reader who sees Done already sees this comment. The auto-accept
+        // test polls until the status is Done and then reads the comment; a
+        // status commit that lands first makes that count come back as 0.
+        let comment =
+            create_git_action_comment(self.state, self.pool, ticket_id, actor, body).await?;
+        let updated = match ticket_svc.accept_to_done(ticket_id).await {
+            Ok(updated) => updated,
+            Err(err) => {
+                let _ = sqlx::query("DELETE FROM ticket_comments WHERE id = $1")
+                    .bind(comment.id)
+                    .execute(self.pool)
+                    .await;
+                return Err(err.into());
+            }
+        };
 
         crate::events::publish_ticket_updated(&self.state.event_bus, &updated);
         if matches!(actor, Actor::Coppice) {
