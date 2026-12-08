@@ -188,11 +188,20 @@ impl<'a> RunOrchestrator<'a> {
         // The asking run is held, and so is any run on a ticket that already
         // has a sign-in open. A refused extra request (the cap) has no row of
         // its own, but the ticket is still waiting.
-        let sign_in_waiting = sign_in_svc.run_is_waiting(run.id).await.unwrap_or(false)
-            || sign_in_svc
-                .ticket_is_waiting(ticket_id)
-                .await
-                .unwrap_or(false);
+        let sign_in_waiting = match (
+            sign_in_svc.run_is_waiting(run.id).await,
+            sign_in_svc.ticket_is_waiting(ticket_id).await,
+        ) {
+            (Ok(run_waiting), Ok(ticket_waiting)) => run_waiting || ticket_waiting,
+            (Err(err), _) | (_, Err(err)) => {
+                tracing::warn!(
+                    %ticket_id,
+                    error = %err,
+                    "sign-in check failed; holding the ticket"
+                );
+                true
+            }
+        };
         let mut action = if skip_workflow || consultation_run || sign_in_waiting {
             TransitionAction::default()
         } else {
@@ -557,15 +566,25 @@ impl<'a> RunOrchestrator<'a> {
                 || matches!(action.new_assignee_id, Some(Some(id)) if id != run.agent_id);
             if follow_up {
                 tracing::info!(%ticket_id, "follow-up work queued; skipping auto-accept");
-            } else if sign_in_waiting
-                || crate::services::browser_sign_in_service::BrowserSignInService::new(self.pool)
-                    .ticket_is_waiting(ticket_id)
-                    .await
-                    .unwrap_or(false)
-            {
+            } else if sign_in_waiting {
                 tracing::info!(%ticket_id, "sign-in still open; skipping auto-accept");
             } else {
-                self.try_auto_accept(ticket_id).await;
+                match crate::services::browser_sign_in_service::BrowserSignInService::new(self.pool)
+                    .ticket_is_waiting(ticket_id)
+                    .await
+                {
+                    Ok(false) => self.try_auto_accept(ticket_id).await,
+                    Ok(true) => {
+                        tracing::info!(%ticket_id, "sign-in still open; skipping auto-accept");
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            %ticket_id,
+                            error = %err,
+                            "sign-in check failed; skipping auto-accept"
+                        );
+                    }
+                }
             }
         }
 

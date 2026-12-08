@@ -67,15 +67,54 @@ pub fn parse_sign_in_target(raw: &str) -> Option<SignInTarget> {
     if !host.contains('.') {
         return None;
     }
-    let path = if path.is_empty() {
-        "/".to_string()
-    } else {
-        path
-    };
+    let path = redact_path(if path.is_empty() { "/" } else { &path });
     Some(SignInTarget {
         url: format!("{scheme}://{host}{path}"),
         host,
     })
+}
+
+/// Drop tokens, UUIDs, and other long opaque segments. Short paths such as `/login` stay.
+fn redact_path(path: &str) -> String {
+    if path == "/" || path.is_empty() {
+        return "/".to_string();
+    }
+    let mut out = String::new();
+    for segment in path.split('/') {
+        if segment.is_empty() {
+            continue;
+        }
+        out.push('/');
+        if opaque_segment(segment) {
+            out.push_str("redacted");
+        } else {
+            out.push_str(segment);
+        }
+    }
+    if out.is_empty() {
+        "/".to_string()
+    } else {
+        out
+    }
+}
+
+fn opaque_segment(segment: &str) -> bool {
+    let bytes = segment.as_bytes();
+    let uuid = bytes.len() == 36
+        && bytes.get(8) == Some(&b'-')
+        && bytes.get(13) == Some(&b'-')
+        && bytes.get(18) == Some(&b'-')
+        && bytes.get(23) == Some(&b'-')
+        && segment
+            .chars()
+            .all(|ch| ch.is_ascii_hexdigit() || ch == '-');
+    if uuid {
+        return true;
+    }
+    segment.len() >= 24
+        && segment
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
 }
 
 pub fn clip_reason(reason: &str) -> String {
@@ -134,6 +173,17 @@ pub fn card_summary(host: &str) -> String {
     format!("Waiting for you to sign in to {host}")
 }
 
+/// What a person sees when the follow-up starts. The longer brief is run input only.
+pub fn continued_notice(host: &str) -> String {
+    format!("Signed in to {host}. The agent is continuing.")
+}
+
+/// Ticket comment when a sign-in expires or the follow-up cannot start.
+/// The board pill keeps the short title.
+pub fn ended_comment(title: &str) -> String {
+    format!("{title}. Ask the agent in a comment to request the sign-in again.")
+}
+
 /// What the follow-up run is told. The person already said sign-in is done.
 /// The run checks the page. A first follow-up may ask once more. A second may not.
 pub fn follow_up_brief(
@@ -167,6 +217,11 @@ mod tests {
             parse_sign_in_target("HTTPS://user:secret@Substack.com/inbox?x=1#top").unwrap();
         assert_eq!(target.host, "substack.com");
         assert_eq!(target.url, "https://substack.com/inbox");
+        let token = parse_sign_in_target(
+            "https://example.com/login/aaaaaaaaaaaaaaaaaaaaaaaa/550e8400-e29b-41d4-a716-446655440000",
+        )
+        .unwrap();
+        assert_eq!(token.url, "https://example.com/login/redacted/redacted");
         assert!(!target.url.contains("secret"));
         assert!(!target.url.contains('?'));
     }

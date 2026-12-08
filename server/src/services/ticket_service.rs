@@ -110,8 +110,7 @@ pub enum TicketError {
     Database(#[from] sqlx::Error),
 }
 
-/// The approved plan is the newest ticket_plans row, written for the ticket's
-/// current content. Same rule as [`TicketService::approved_plan_is_current`].
+/// A sign-in note that already ended. A later status change can clear it.
 fn terminal_sign_in_note(metadata: &Option<serde_json::Value>) -> bool {
     matches!(
         metadata
@@ -126,6 +125,8 @@ fn terminal_sign_in_note(metadata: &Option<serde_json::Value>) -> bool {
     )
 }
 
+/// The approved plan is the newest ticket_plans row, written for the ticket's
+/// current content. Same rule as [`TicketService::approved_plan_is_current`].
 fn plan_is_current(
     ticket: &Ticket,
     latest_plan_id: Option<Id>,
@@ -1334,12 +1335,16 @@ impl<'a> TicketService<'a> {
         if current.ticket.archived_at.is_some() {
             return Ok(current);
         }
-        let _ = crate::services::browser_sign_in_service::BrowserSignInService::new(self.pool)
-            .cancel_open_for_ticket(
-                ticket_id,
-                "Sign-in cancelled because the ticket was archived.",
-            )
-            .await;
+        if let Err(err) =
+            crate::services::browser_sign_in_service::BrowserSignInService::new(self.pool)
+                .cancel_open_for_ticket(
+                    ticket_id,
+                    "Sign-in cancelled because the ticket was archived.",
+                )
+                .await
+        {
+            tracing::warn!(%ticket_id, error = %err, "could not cancel an open sign-in");
+        }
 
         let row = sqlx::query(
             r#"

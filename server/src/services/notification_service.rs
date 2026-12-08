@@ -247,9 +247,9 @@ impl<'a> NotificationService<'a> {
     ) -> Result<Vec<Id>, NotificationError> {
         let source_key = format!("browser_sign_in_note:{request_id}");
         self.fan_out(FanOutInput {
-            kind: NotificationType::BrowserSignIn,
+            kind: NotificationType::BrowserSignInEnded,
             title,
-            body: Some("The sign-in did not continue. The ticket says what happened."),
+            body: Some("The agent could not continue after the sign-in. Open the ticket to see what happened, then ask the agent to request the sign-in again."),
             ticket_id: Some(ticket_id),
             run_id: None,
             agent_id: None,

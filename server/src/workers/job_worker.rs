@@ -542,7 +542,7 @@ async fn execute_job(
     let thread_excerpt_ref = thread_excerpt_owned.as_deref();
 
     let trigger_posted_at: Option<String>;
-    let trigger_body: Option<String>;
+    let mut trigger_body: Option<String>;
     if let Some(comment_id) = run.trigger_comment_id {
         let trigger = CommentService::new(pool)
             .get(comment_id)
@@ -553,6 +553,13 @@ async fn execute_job(
     } else {
         trigger_posted_at = None;
         trigger_body = None;
+    }
+    if let Ok(Some(brief)) =
+        crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+            .follow_up_prompt(run.id, run.trigger_comment_id)
+            .await
+    {
+        trigger_body = Some(brief);
     }
 
     let human_request = match (
@@ -1374,13 +1381,20 @@ async fn execute_chat_turn(
         "chat turn started"
     );
 
-    let (human_body, human_has_attachments) = if let Some(mid) = run.chat_message_id {
+    let (loaded_body, human_has_attachments) = if let Some(mid) = run.chat_message_id {
         ChatService::new(pool)
             .render_message(mid)
             .await
             .context("load triggering human message")?
     } else {
         (String::new(), false)
+    };
+    let human_body = match crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+        .follow_up_prompt(run.id, None)
+        .await
+    {
+        Ok(Some(brief)) => brief,
+        _ => loaded_body,
     };
 
     ChatService::new(pool)

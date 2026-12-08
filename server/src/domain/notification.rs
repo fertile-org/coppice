@@ -7,6 +7,8 @@ pub enum NotificationType {
     KnowledgeCompactionFailed,
     GitNeedsAction,
     BrowserSignIn,
+    /// Expiry or failure. Not a needs-action item.
+    BrowserSignInEnded,
 }
 
 impl NotificationType {
@@ -17,6 +19,7 @@ impl NotificationType {
             NotificationType::KnowledgeCompactionFailed => "knowledge_compaction_failed",
             NotificationType::GitNeedsAction => "git_needs_action",
             NotificationType::BrowserSignIn => "browser_sign_in",
+            NotificationType::BrowserSignInEnded => "browser_sign_in_ended",
         }
     }
 
@@ -27,6 +30,7 @@ impl NotificationType {
             "knowledge_compaction_failed" => Some(NotificationType::KnowledgeCompactionFailed),
             "git_needs_action" => Some(NotificationType::GitNeedsAction),
             "browser_sign_in" => Some(NotificationType::BrowserSignIn),
+            "browser_sign_in_ended" => Some(NotificationType::BrowserSignInEnded),
             _ => None,
         }
     }

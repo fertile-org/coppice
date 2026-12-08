@@ -44,7 +44,7 @@ describe('BrowserSignInCard', () => {
 
   it('opens the browser on the waiting tab', () => {
     renderCard();
-    fireEvent.click(screen.getByRole('button', { name: 'Open Browser' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open browser' }));
     expect(screen.getByText('Opened tab-1')).toBeInTheDocument();
     expect(sessionStorage.getItem('coppice.browserSignInTakeover')).toBeNull();
   });
@@ -74,7 +74,11 @@ describe('BrowserSignInCard', () => {
     );
     renderCard();
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    expect(await screen.findByText('Expired.')).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        'Sign-in expired. Ask the agent in a comment to request the sign-in again.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('dismisses a failed sign-in card', async () => {
@@ -126,7 +130,7 @@ describe('BrowserSignInCard', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Open Browser' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open browser' }));
     expect(screen.getByText('Opened https://example.com/login')).toBeInTheDocument();
   });
 

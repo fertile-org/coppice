@@ -314,7 +314,9 @@ export function BrowserPage() {
                   pending: 0,
                 }));
                 if (result.matched === 0 && result.pending > 0) {
-                  toast.info('No sign-in was waiting for that site.');
+                  toast.info(
+                    'No sign-in was waiting for this site. If you signed in, use Done on the sign-in card.',
+                  );
                 }
               });
             }}

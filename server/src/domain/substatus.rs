@@ -156,11 +156,17 @@ pub fn build_substatus_display(
             .and_then(|m| m.get("capability"))
             .and_then(|v| v.as_str())
             .map(String::from),
-        Substatus::WaitingForHuman | Substatus::WaitingForOwner => metadata
-            .as_ref()
-            .and_then(|m| m.get("reason"))
-            .and_then(|v| v.as_str())
-            .map(String::from),
+        Substatus::WaitingForHuman | Substatus::WaitingForOwner => {
+            if ended {
+                None
+            } else {
+                metadata
+                    .as_ref()
+                    .and_then(|m| m.get("reason"))
+                    .and_then(|v| v.as_str())
+                    .map(String::from)
+            }
+        }
         _ => None,
     };
     Some(SubstatusDisplay { label, detail })
@@ -233,5 +239,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(display.label, "Sign-in expired");
+        assert!(display.detail.is_none());
     }
 }

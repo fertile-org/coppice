@@ -88,7 +88,6 @@ impl<'a> AcceptService<'a> {
                 "Accepted by Coppice (human review skipped): ticket moved to **Done**."
             }
         };
-<<<<<<< HEAD
         let (author_type, author_id, author_label) = actor.author();
         // The comment and Done commit together. Events go out only after that
         // commit, so a crash cannot leave an "Accepted" comment on a ticket

@@ -86,7 +86,7 @@ export function BrowserSignInCard({
   if (status === 'rejected') {
     return (
       <div className="mt-2" data-testid="browser-sign-in-closed">
-        <p className="font-body text-sm text-text-secondary">{summary || 'Cancelled.'}</p>
+        <p className="font-body text-sm text-text-secondary">{summary || 'Sign-in cancelled.'}</p>
         <Button
           type="button"
           variant="secondary"
@@ -147,7 +147,11 @@ export function BrowserSignInCard({
         } catch {
           state = 'handled';
         }
-        setClosed(state === 'expired' ? 'Expired.' : 'Already handled.');
+        setClosed(
+          state === 'expired'
+            ? 'Sign-in expired. Ask the agent in a comment to request the sign-in again.'
+            : 'This sign-in was already handled.',
+        );
         if (sessionId) {
           await queryClient.invalidateQueries({ queryKey: chatMessagesQueryKey(sessionId) });
         }
@@ -183,7 +187,7 @@ export function BrowserSignInCard({
             navigate(`/browser?${params.toString()}`);
           }}
         >
-          Open Browser
+          Open browser
         </Button>
         <Button type="button" disabled={busy} onClick={() => void settle('done')}>
           Done

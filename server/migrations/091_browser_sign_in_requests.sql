@@ -16,11 +16,14 @@ CREATE TABLE IF NOT EXISTS browser_sign_in_requests (
     parent_request_id VARCHAR(36) REFERENCES browser_sign_in_requests(id) ON DELETE SET NULL,
     follow_up_run_id VARCHAR(36) REFERENCES agent_runs(id) ON DELETE SET NULL,
     brief_comment_id VARCHAR(36),
+    -- Agent instructions for the follow-up run. People see a short notice, not this text.
+    follow_up_brief TEXT,
     owner_user_id VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL,
     job_type TEXT NOT NULL,
     context_profile TEXT NOT NULL,
     failure_note TEXT,
-    attempt INTEGER NOT NULL CHECK (attempt >= 1 AND attempt <= 2),
+    -- The attempt cap is enforced in code. A later genuine sign-in starts a new chain.
+    attempt INTEGER NOT NULL CHECK (attempt >= 1),
     status TEXT NOT NULL CHECK (
         status IN (
             'pending',
@@ -35,7 +38,9 @@ CREATE TABLE IF NOT EXISTS browser_sign_in_requests (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     claimed_at TIMESTAMPTZ,
     expires_at TIMESTAMPTZ NOT NULL,
-    resolved_at TIMESTAMPTZ
+    resolved_at TIMESTAMPTZ,
+    -- Set when someone dismisses a finished card. Status stays failed, expired, or cancelled.
+    dismissed_at TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS browser_sign_in_requests_status_expires_idx
@@ -55,6 +60,15 @@ CREATE INDEX IF NOT EXISTS browser_sign_in_requests_chat_idx
     ON browser_sign_in_requests (chat_session_id, status)
     WHERE chat_session_id IS NOT NULL;
 
+-- One open request per run. A second ask for that run is already waiting.
+CREATE UNIQUE INDEX IF NOT EXISTS browser_sign_in_one_open_run_idx
+    ON browser_sign_in_requests (run_id)
+    WHERE status IN ('pending', 'ready', 'dispatching') AND run_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS browser_sign_in_follow_up_run_idx
+    ON browser_sign_in_requests (follow_up_run_id)
+    WHERE follow_up_run_id IS NOT NULL;
+
 ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_type_check;
 ALTER TABLE notifications
     ADD CONSTRAINT notifications_type_check CHECK (
@@ -63,6 +77,7 @@ ALTER TABLE notifications
             'agent_mentioned',
             'knowledge_compaction_failed',
             'git_needs_action',
-            'browser_sign_in'
+            'browser_sign_in',
+            'browser_sign_in_ended'
         )
     );

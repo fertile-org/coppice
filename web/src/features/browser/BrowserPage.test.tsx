@@ -356,7 +356,7 @@ describe('BrowserPage', () => {
     renderBrowser();
     fireEvent.click(await screen.findByRole('button', { name: 'Hand back' }));
     await waitFor(() => expect(bridge.handBack).toHaveBeenCalled());
-    expect(screen.queryByText('No sign-in was waiting for that site.')).not.toBeInTheDocument();
+    expect(screen.queryByText('No sign-in was waiting for this site. If you signed in, use Done on the sign-in card.')).not.toBeInTheDocument();
   });
 
   it('says when a sign-in is still waiting for a different site', async () => {
@@ -395,7 +395,7 @@ describe('BrowserPage', () => {
     };
     renderBrowser();
     fireEvent.click(await screen.findByRole('button', { name: 'Hand back' }));
-    expect(await screen.findByText('No sign-in was waiting for that site.')).toBeInTheDocument();
+    expect(await screen.findByText('No sign-in was waiting for this site. If you signed in, use Done on the sign-in card.')).toBeInTheDocument();
   });
 
   it('records the take over only after the browser opens', async () => {

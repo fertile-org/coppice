@@ -134,13 +134,19 @@ pub async fn try_auto_accept(state: &Arc<AppState>, ticket_id: Id) -> Result<boo
     if ticket.ticket.status != TicketStatus::WaitForFinalReview {
         return Ok(false);
     }
-    if crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+    match crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
         .ticket_is_waiting(ticket_id)
         .await
-        .unwrap_or(false)
     {
-        tracing::info!(%ticket_id, "sign-in still open; not auto-accepting");
-        return Ok(false);
+        Ok(true) => {
+            tracing::info!(%ticket_id, "sign-in still open; not auto-accepting");
+            return Ok(false);
+        }
+        Ok(false) => {}
+        Err(err) => {
+            tracing::warn!(%ticket_id, error = %err, "sign-in check failed; not auto-accepting");
+            return Ok(false);
+        }
     }
     let facts = load_facts(state, pool, &ticket)
         .await
