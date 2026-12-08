@@ -265,7 +265,7 @@ describe('BrowserSignInCard', () => {
     );
     expect(
       screen.getByText(
-        'The link was shortened for privacy. Find the page again after signing in.',
+        'Coppice removed part of this link for privacy. After you sign in, you may need to find the page again.',
       ),
     ).toBeInTheDocument();
   });

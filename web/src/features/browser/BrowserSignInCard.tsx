@@ -209,7 +209,7 @@ export function BrowserSignInCard({
       {reason ? <p className="mt-1 font-body text-sm text-text-secondary">{reason}</p> : null}
       {signInUrlWasRedacted(url) ? (
         <p className="mt-1 font-body text-sm text-text-secondary">
-          The link was shortened for privacy. Find the page again after signing in.
+          Coppice removed part of this link for privacy. After you sign in, you may need to find the page again.
         </p>
       ) : null}
       {confirmLogin ? (
