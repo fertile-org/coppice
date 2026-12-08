@@ -32,6 +32,7 @@ pub const MAX_REASON_CHARS: usize = 200;
 pub const MAX_OPEN_PER_SCOPE: i64 = 3;
 
 /// Host and `scheme://host/path` only. Query, fragment, and userinfo are dropped.
+/// A non-default port stays, and it is part of the host that hand-back compares.
 /// `None` when it is not an http(s) site or the host has illegal characters.
 pub fn parse_sign_in_target(raw: &str) -> Option<SignInTarget> {
     let trimmed = raw.trim();
@@ -59,19 +60,69 @@ pub fn parse_sign_in_target(raw: &str) -> Option<SignInTarget> {
         .rsplit_once('@')
         .map(|(_, host)| host)
         .unwrap_or(authority);
-    let rebuilt = format!("{scheme}://{host_port}{path}");
-    let host = http_url_hostname(&rebuilt).or_else(|| normalize_hostname(host_port))?;
+    let (hostname, port) = split_host_port(host_port)?;
+    let rebuilt = format!("{scheme}://{hostname}/");
+    let host = http_url_hostname(&rebuilt).or_else(|| normalize_hostname(&hostname))?;
     normalize_hostname(&host)?;
     // A single label such as "com" is not a site. It would also match every
     // subdomain of that label on hand-back.
     if !host.contains('.') {
         return None;
     }
+    let port = port.filter(|value| *value != default_port(&scheme));
+    let origin = match port {
+        Some(port) => format!("{host}:{port}"),
+        None => host.clone(),
+    };
     let path = redact_path(if path.is_empty() { "/" } else { &path });
     Some(SignInTarget {
-        url: format!("{scheme}://{host}{path}"),
-        host,
+        url: format!("{scheme}://{origin}{path}"),
+        host: origin,
     })
+}
+
+fn default_port(scheme: &str) -> u16 {
+    if scheme == "http" {
+        80
+    } else {
+        443
+    }
+}
+
+/// Hostname plus an explicit port. A missing or empty port is `None`.
+fn split_host_port(host_port: &str) -> Option<(String, Option<u16>)> {
+    if host_port.is_empty() {
+        return None;
+    }
+    if let Some(rest) = host_port.strip_prefix('[') {
+        let end = rest.find(']')?;
+        let host = rest[..end].to_string();
+        let after = &rest[end + 1..];
+        let port = if after.is_empty() {
+            None
+        } else {
+            Some(parse_port(after.strip_prefix(':')?)?)
+        };
+        return Some((host, port));
+    }
+    if let Some((host, port)) = host_port.rsplit_once(':') {
+        if !port.is_empty() && port.chars().all(|ch| ch.is_ascii_digit()) {
+            return Some((host.to_string(), Some(parse_port(port)?)));
+        }
+    }
+    Some((host_port.to_string(), None))
+}
+
+fn parse_port(raw: &str) -> Option<u16> {
+    if raw.is_empty() {
+        return None;
+    }
+    raw.parse().ok()
+}
+
+/// Host and optional non-default port, as stored on a sign-in request.
+fn origin_parts(stored: &str) -> (String, Option<u16>) {
+    split_host_port(stored).unwrap_or_else(|| (stored.to_string(), None))
 }
 
 /// Drop tokens, UUIDs, and other long opaque segments. Short paths such as `/login` stay.
@@ -142,7 +193,9 @@ pub fn chain_attempt(
 }
 
 pub fn hand_back_matches(request_host: &str, live_host: &str) -> bool {
-    hosts_related(request_host, live_host)
+    let (left_host, left_port) = origin_parts(request_host);
+    let (right_host, right_port) = origin_parts(live_host);
+    left_port == right_port && hosts_related(&left_host, &right_host)
 }
 
 /// Next attempt after the highest one already stored for this site and conversation.
@@ -238,6 +291,24 @@ mod tests {
         assert!(hand_back_matches("example.com", "login.example.com"));
         assert!(hand_back_matches("login.example.com", "example.com"));
         assert!(!hand_back_matches("example.com", "example.org"));
+    }
+
+    #[test]
+    fn a_non_default_port_stays_on_the_origin() {
+        let target = parse_sign_in_target("http://leaflet.test:8099/dashboard").unwrap();
+        assert_eq!(target.host, "leaflet.test:8099");
+        assert_eq!(target.url, "http://leaflet.test:8099/dashboard");
+        let https_default = parse_sign_in_target("https://leaflet.test:443/dashboard").unwrap();
+        assert_eq!(https_default.host, "leaflet.test");
+        assert_eq!(https_default.url, "https://leaflet.test/dashboard");
+        let http_default = parse_sign_in_target("http://leaflet.test:80/dashboard").unwrap();
+        assert_eq!(http_default.url, "http://leaflet.test/dashboard");
+        assert!(hand_back_matches(
+            "leaflet.test:8099",
+            "login.leaflet.test:8099"
+        ));
+        assert!(!hand_back_matches("leaflet.test:8099", "leaflet.test"));
+        assert!(!hand_back_matches("leaflet.test:8099", "leaflet.test:8100"));
     }
 
     #[test]

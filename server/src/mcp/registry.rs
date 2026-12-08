@@ -1,5 +1,5 @@
-use crate::domain::Id;
 use crate::domain::context_profile::ContextProfile;
+use crate::domain::Id;
 use crate::mcp::protocol::{ToolContent, ToolDefinition, ToolResult};
 use crate::mcp::source::{
     CoreToolSource, SkillToolSource, SourceKind, SourcedTool, ToolSource, UnlistedClaim,
@@ -38,9 +38,7 @@ pub enum ApprovedCallError {
 impl ApprovedCallError {
     pub fn message(&self) -> String {
         match self {
-            Self::NotAvailable => {
-                "tool is not available or not granted to this agent".into()
-            }
+            Self::NotAvailable => "tool is not available or not granted to this agent".into(),
             Self::Timeout => "timeout".into(),
             Self::Tool(msg) | Self::Internal(msg) => msg.clone(),
         }
@@ -140,7 +138,9 @@ impl ToolRegistry {
         let scope = approved_call_scope(plugin_ids);
         let mut out = Vec::new();
         for (_index, tool) in self.resolve_unfiltered(&scope).await {
-            if tool.source != SourceKind::Plugin || tool.def.read_only || is_design_tool(&tool.def.name)
+            if tool.source != SourceKind::Plugin
+                || tool.def.read_only
+                || is_design_tool(&tool.def.name)
             {
                 continue;
             }
@@ -243,21 +243,20 @@ impl ToolRegistry {
     ) -> Result<ToolResult, ApprovedCallError> {
         let scope = approved_call_scope(plugin_ids);
         let exposed = crate::mcp::proxy::naming::exposed_name(plugin, tool);
-        let Some((source_index, sourced)) = self
-            .resolve_unfiltered(&scope)
-            .await
-            .into_iter()
-            .find(|(_, t)| {
-                t.source == SourceKind::Plugin
-                    && !t.def.read_only
-                    && !is_design_tool(&t.def.name)
-                    && t.def.name == exposed
-                    && t.plugin_id
-                        .is_some_and(|id| plugin_ids.contains(&id))
-                    && plugin_names.iter().any(|(id, name)| {
-                        t.plugin_id == Some(*id) && name == plugin
-                    })
-            })
+        let Some((source_index, sourced)) =
+            self.resolve_unfiltered(&scope)
+                .await
+                .into_iter()
+                .find(|(_, t)| {
+                    t.source == SourceKind::Plugin
+                        && !t.def.read_only
+                        && !is_design_tool(&t.def.name)
+                        && t.def.name == exposed
+                        && t.plugin_id.is_some_and(|id| plugin_ids.contains(&id))
+                        && plugin_names
+                            .iter()
+                            .any(|(id, name)| t.plugin_id == Some(*id) && name == plugin)
+                })
         else {
             let _ = plugin_names;
             return Err(ApprovedCallError::NotAvailable);
@@ -271,8 +270,11 @@ impl ToolRegistry {
             scope: &scope,
         };
         let timeout = Duration::from_secs(state.config.mcp.call_timeout_secs);
-        match tokio::time::timeout(timeout, self.sources[source_index].call(&ctx, &sourced, args))
-            .await
+        match tokio::time::timeout(
+            timeout,
+            self.sources[source_index].call(&ctx, &sourced, args),
+        )
+        .await
         {
             Err(_) => Err(ApprovedCallError::Timeout),
             Ok(Ok(result)) => Ok(result),
@@ -497,6 +499,12 @@ fn is_browser_act_tool(name: &str) -> bool {
     crate::mcp::browser_source::is_browser_act_tool(name)
 }
 
+/// Creates a sign-in request. It does not click or type, so it belongs with
+/// the browser read tools, including chat and plan/verify runs.
+fn is_browser_sign_in_tool(name: &str) -> bool {
+    name == "browser__request_sign_in"
+}
+
 fn allowed_for(profile: ContextProfile, job_type: &str, def: &ToolDefinition) -> bool {
     // Plugin builder plan/build: result_submit only (no ticket/knowledge/design/skills/proxy).
     if crate::domain::plugin_build::is_plugin_build_job(job_type) {
@@ -504,7 +512,11 @@ fn allowed_for(profile: ContextProfile, job_type: &str, def: &ToolDefinition) ->
     }
     if crate::domain::workflow::is_read_only_job(job_type) {
         // Act tools stay chat-only; do not exempt them on plan/verify jobs.
-        return def.read_only || def.name == REPLY_TOOL || is_design_tool(&def.name);
+        // Sign-in only creates a request, so it stays with the read tools.
+        return def.read_only
+            || def.name == REPLY_TOOL
+            || is_design_tool(&def.name)
+            || is_browser_sign_in_tool(&def.name);
     }
     match profile {
         ContextProfile::HumanChat | ContextProfile::Conversation => {
@@ -512,6 +524,7 @@ fn allowed_for(profile: ContextProfile, job_type: &str, def: &ToolDefinition) ->
                 || def.name == REPLY_TOOL
                 || is_design_tool(&def.name)
                 || is_browser_act_tool(&def.name)
+                || is_browser_sign_in_tool(&def.name)
         }
         ContextProfile::Full | ContextProfile::HumanAgent | ContextProfile::KnowledgeCompaction => {
             // Act tools are chat-only; Full/ticket profiles never list them (source filters),
@@ -631,6 +644,7 @@ fn truncate_output(text: String, max_bytes: usize) -> String {
 mod tests {
     use super::*;
     use crate::domain::context_profile::ContextProfile;
+    use crate::domain::Id;
     use crate::mcp::protocol::{ToolContent, ToolDefinition, ToolResult};
     use crate::mcp::source::{SourceKind, SourcedTool, ToolSource, UnlistedClaim};
     use crate::mcp::token::RunToolScope;
@@ -638,7 +652,6 @@ mod tests {
     use async_trait::async_trait;
     use serde_json::{json, Value};
     use std::sync::Arc;
-    use crate::domain::Id;
 
     struct FakeSource {
         kind: SourceKind,
@@ -918,11 +931,7 @@ mod tests {
             !allowed_for(ContextProfile::Full, "plan_ticket", &click),
             "read-only jobs must not exempt browser act tools"
         );
-        assert!(!allowed_for(
-            ContextProfile::Full,
-            "verify_parent",
-            &click
-        ));
+        assert!(!allowed_for(ContextProfile::Full, "verify_parent", &click));
         assert!(!allowed_for(
             ContextProfile::Full,
             "work_on_ticket",
@@ -932,6 +941,72 @@ mod tests {
                 input_schema: serde_json::json!({"type":"object"}),
                 read_only: false,
             }
+        ));
+    }
+
+    #[test]
+    fn sign_in_follows_the_browser_read_tools() {
+        let sign_in = ToolDefinition {
+            name: "browser__request_sign_in".into(),
+            description: String::new(),
+            input_schema: serde_json::json!({"type":"object"}),
+            read_only: false,
+        };
+        let read = ToolDefinition {
+            name: "browser__navigate".into(),
+            description: String::new(),
+            input_schema: serde_json::json!({"type":"object"}),
+            read_only: true,
+        };
+        let click = ToolDefinition {
+            name: "browser__click".into(),
+            description: String::new(),
+            input_schema: serde_json::json!({"type":"object"}),
+            read_only: false,
+        };
+        let contexts = [
+            (ContextProfile::HumanChat, "chat_turn"),
+            (ContextProfile::Conversation, "chat_turn"),
+            (ContextProfile::Full, "work_on_ticket"),
+            (ContextProfile::HumanAgent, "work_on_ticket"),
+            (ContextProfile::Full, "plan_ticket"),
+            (ContextProfile::Full, "verify_parent"),
+            (ContextProfile::KnowledgeCompaction, "knowledge_compaction"),
+        ];
+        for (profile, job) in contexts {
+            assert!(
+                allowed_for(profile, job, &read),
+                "browser read tools are listed for {job}"
+            );
+            assert!(
+                allowed_for(profile, job, &sign_in),
+                "sign-in stays with the read tools for {job}"
+            );
+        }
+        assert!(
+            !allowed_for(ContextProfile::Full, "plan_ticket", &click),
+            "plan runs still do not get click or type"
+        );
+        assert!(!allowed_for(
+            ContextProfile::Conversation,
+            "plan_ticket",
+            &click
+        ));
+        assert!(!allowed_for(
+            ContextProfile::Full,
+            "plan_plugin_build",
+            &sign_in
+        ));
+        assert!(!allowed_for(ContextProfile::Full, "build_plugin", &sign_in));
+        assert!(!allowed_for(
+            ContextProfile::ConnectorCheck,
+            "connector_check",
+            &sign_in
+        ));
+        assert!(!allowed_for(
+            ContextProfile::ConnectorCheck,
+            "connector_check",
+            &read
         ));
     }
 

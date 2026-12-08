@@ -1,11 +1,10 @@
 //! Pending browser sign-in requests, the card that asks the person, and the
 //! follow-up run after they hand the browser back.
 
-use crate::domain::browser_host::hosts_related;
 use crate::domain::browser_sign_in::{
     card_summary, chain_attempt, clip_reason, continued_notice, ended_comment, follow_up_brief,
-    parse_sign_in_target, CANCELLED_KIND, EXPIRED_KIND, FAILED_KIND, KIND, MAX_OPEN_PER_SCOPE,
-    SIGN_IN_EXPIRED, SIGN_IN_FAILED, SIGN_IN_TTL_HOURS,
+    hand_back_matches, parse_sign_in_target, CANCELLED_KIND, EXPIRED_KIND, FAILED_KIND, KIND,
+    MAX_OPEN_PER_SCOPE, SIGN_IN_EXPIRED, SIGN_IN_FAILED, SIGN_IN_TTL_HOURS,
 };
 use crate::domain::comment::{AuthorType, CommentIntent};
 use crate::domain::context_profile::ContextProfile;
@@ -364,7 +363,7 @@ impl<'a> BrowserSignInService<'a> {
         let mut matched = 0usize;
         for row in rows {
             let host: String = row.get("host");
-            if !hosts_related(&host, &target.host) {
+            if !hand_back_matches(&host, &target.host) {
                 continue;
             }
             let owner: Option<Id> = row.try_get("owner_user_id").ok().flatten();

@@ -1381,6 +1381,153 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn registry_lists_sign_in_for_every_browser_read_context() {
+        use crate::mcp::registry::ToolRegistry;
+        let browser = test_source("http://127.0.0.1:9", "tok", None);
+        let registry = ToolRegistry::new(vec![browser]);
+        let cases = [
+            (ContextProfile::Conversation, "chat_turn"),
+            (ContextProfile::HumanChat, "chat_turn"),
+            (ContextProfile::Full, "work_on_ticket"),
+            (ContextProfile::HumanAgent, "work_on_ticket"),
+            (ContextProfile::Full, "plan_ticket"),
+            (ContextProfile::Full, "verify_parent"),
+            (ContextProfile::KnowledgeCompaction, "knowledge_compaction"),
+        ];
+        for (profile, job) in cases {
+            let mut run_scope = scope();
+            run_scope.profile = profile;
+            run_scope.job_type = job.into();
+            let listed = registry.tools_for(&run_scope).await;
+            assert!(
+                listed
+                    .iter()
+                    .any(|tool| tool.def.name == "browser__navigate"),
+                "{job} lost the browser read tools"
+            );
+            assert!(
+                listed
+                    .iter()
+                    .any(|tool| tool.def.name == "browser__request_sign_in"),
+                "{job} dropped browser__request_sign_in"
+            );
+        }
+        let mut plan = scope();
+        plan.job_type = "plan_plugin_build".into();
+        let listed = registry.tools_for(&plan).await;
+        assert!(listed
+            .iter()
+            .all(|tool| tool.def.name != "browser__request_sign_in"));
+    }
+
+    #[tokio::test]
+    async fn a_chat_run_can_request_sign_in_and_gets_a_card() {
+        use crate::mcp::protocol::ToolContent;
+        use crate::mcp::registry::ToolRegistry;
+        use crate::mcp::source::{CoreToolSource, SkillToolSource};
+        let pool = crate::db::shared_test_pool().await.expect("test database");
+        let _ = crate::db::truncate_test_workspace(&pool).await;
+        let agent = crate::services::agent_service::AgentService::new(&pool)
+            .create(
+                "Chat signer",
+                "Operator",
+                &[],
+                "Browse.",
+                Some("opencode"),
+                None,
+                None,
+                None,
+                Some(true),
+            )
+            .await
+            .expect("agent");
+        let user_id = Id::new();
+        sqlx::query(
+            "INSERT INTO users (id, email, password_hash, role) VALUES ($1, $2, 'x', 'member')",
+        )
+        .bind(user_id)
+        .bind(format!("chat-sign-{user_id}@example.com"))
+        .execute(&pool)
+        .await
+        .expect("user");
+        let session_id = Id::new();
+        sqlx::query(
+            "INSERT INTO chat_sessions (id, owner_user_id, agent_id, status) VALUES ($1, $2, $3, 'active')",
+        )
+        .bind(session_id)
+        .bind(user_id)
+        .bind(agent.id)
+        .execute(&pool)
+        .await
+        .expect("session");
+        let run_id = Id::new();
+        sqlx::query(
+            "INSERT INTO agent_runs (id, chat_session_id, agent_id, job_type, status, sandbox_profile_id, context_profile) VALUES ($1, $2, $3, 'chat_turn', 'running', 'default', 'conversation')",
+        )
+        .bind(run_id)
+        .bind(session_id)
+        .bind(agent.id)
+        .execute(&pool)
+        .await
+        .expect("run");
+        let mut run_scope = conversation_scope();
+        run_scope.agent_id = agent.id;
+        run_scope.run_id = run_id;
+        run_scope.chat_session_id = Some(session_id);
+        let base = crate::test_state().await;
+        let state = std::sync::Arc::new(crate::AppState {
+            db: Some(pool.clone()),
+            ..(*base).clone()
+        });
+        let registry = ToolRegistry::new(vec![
+            std::sync::Arc::new(CoreToolSource),
+            std::sync::Arc::new(SkillToolSource),
+            test_source("http://127.0.0.1:9", "tok", Some(pool.clone())),
+        ]);
+        let result = registry
+            .call(
+                &state,
+                &run_scope,
+                "browser__request_sign_in",
+                json!({
+                    "url": "http://leaflet.test:8099/dashboard",
+                    "reason": "The dashboard is behind a login."
+                }),
+            )
+            .await;
+        assert!(!result.is_error, "{result:?}");
+        let ToolContent::Text(text) = &result.content[0] else {
+            panic!("expected text");
+        };
+        assert!(text.contains("leaflet.test:8099"));
+        let (status, url): (String, String) =
+            sqlx::query_as("SELECT status, url FROM browser_sign_in_requests WHERE run_id = $1")
+                .bind(run_id)
+                .fetch_one(&pool)
+                .await
+                .expect("request");
+        assert_eq!(status, "pending");
+        assert_eq!(url, "http://leaflet.test:8099/dashboard");
+        let row = sqlx::query(
+            "SELECT body, action_metadata FROM chat_messages WHERE session_id = $1 AND role = 'agent'",
+        )
+        .bind(session_id)
+        .fetch_one(&pool)
+        .await
+        .expect("card");
+        let body: String = row.get("body");
+        assert!(body.is_empty());
+        let meta: serde_json::Value = row.get("action_metadata");
+        assert_eq!(meta["proposals"][0]["type"], "browser_sign_in");
+        assert_eq!(meta["proposals"][0]["status"], "pending");
+        assert_eq!(meta["proposals"][0]["host"], "leaflet.test:8099");
+        assert_eq!(
+            meta["proposals"][0]["url"],
+            "http://leaflet.test:8099/dashboard"
+        );
+    }
+
+    #[tokio::test]
     async fn refused_not_opted_in_writes_audit_row() {
         let pool = match crate::db::shared_test_pool().await {
             Ok(pool) => pool,
