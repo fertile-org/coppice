@@ -43,6 +43,7 @@ export const ui: Ui = {
     settings: '設定',
     shortcuts: '鍵盤快捷鍵',
     backup: '備份資料',
+    signedInSites: '已登入的網站',
   },
   search: {
     placeholder: '搜尋文件',

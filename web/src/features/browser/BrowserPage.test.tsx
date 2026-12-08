@@ -130,7 +130,7 @@ describe('BrowserPage', () => {
     expect(screen.getByRole('dialog', { name: 'About this browser' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Read more' })).toHaveAttribute(
       'href',
-      'https://getcoppice.app/docs/concepts#the-browser',
+      'https://getcoppice.app/docs/signed-in-sites',
     );
     expect(
       screen.getByText('Sign in once, and agents can read these sites.'),

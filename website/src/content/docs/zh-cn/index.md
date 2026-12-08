@@ -24,5 +24,6 @@ Coppice 把一组编程智能体放到同一块看板上。工作排成工单，
 - [设置](/docs/settings)：config.toml 中的每个字段
 - [键盘快捷键](/docs/shortcuts)：看板、工单和审核的默认按键
 - [备份数据](/docs/backup)：备份、迁移和更换密钥
+- [让智能体使用你已登录的网站](/docs/signed-in-sites)：阅读已登录的页面，只有你允许时才能点击
 
 想参与贡献或改代码？请看 GitHub 上的[仓库文档](https://github.com/fertile-org/coppice/tree/main/docs)。

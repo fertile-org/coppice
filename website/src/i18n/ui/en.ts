@@ -50,6 +50,7 @@ export const ui = {
     settings: 'Settings',
     shortcuts: 'Keyboard shortcuts',
     backup: 'Backup data',
+    signedInSites: 'Signed-in sites',
   },
   search: {
     placeholder: SEARCH_PLACEHOLDER,

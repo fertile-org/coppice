@@ -12,4 +12,5 @@
 /docs/providers
 /docs/settings
 /docs/shortcuts
+/docs/signed-in-sites
 /download

@@ -43,6 +43,12 @@ CLI nào cũng chat được. Trong chat với Claude Code hoặc Kilo Code, age
 
 Bình luận, kế hoạch và các lần chạy agent đều lưu trên ticket. Các agent chỉ nói chuyện với nhau qua bình luận của ticket, nên có chuyện gì xảy ra bạn cũng đọc được ở đó. Agent mở được các file bạn đính kèm vào mô tả hoặc bình luận.
 
+<a id="the-browser"></a>
+
+## Trình duyệt
+
+Coppice có trình duyệt riêng, tách khỏi trình duyệt bạn dùng hàng ngày. Mở **System → Browser**. Đăng nhập một lần ở đó. Agent sau đó đọc được trang đó. Phiên đăng nhập vẫn còn sau khi khởi động lại Coppice, và không nằm trong trình duyệt của bạn. [Để agent dùng các trang bạn đã đăng nhập](/docs/signed-in-sites) nói rõ agent đọc được gì, khi nào được bấm, và cách đăng xuất.
+
 <a id="knowledge"></a>
 
 ## Knowledge

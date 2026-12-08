@@ -43,6 +43,7 @@ export const ui: Ui = {
     settings: '设置',
     shortcuts: '键盘快捷键',
     backup: '备份数据',
+    signedInSites: '已登录的网站',
   },
   search: {
     placeholder: '搜索文档',

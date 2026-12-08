@@ -24,5 +24,6 @@ Coppice réunit une équipe d’agents de code sur un seul tableau. Mettez le tr
 - [Paramètres](/docs/settings) : chaque champ de config.toml
 - [Raccourcis clavier](/docs/shortcuts) : les touches par défaut pour le tableau, les tickets et la revue
 - [Sauvegarder les données](/docs/backup) : sauvegarder, déménager et remplacer les clés
+- [Laisser les agents utiliser les sites où vous êtes connecté](/docs/signed-in-sites) : lire les pages connectées, et cliquer seulement si vous l’autorisez
 
 Pour contribuer ou modifier le code, voyez la [documentation du dépôt](https://github.com/fertile-org/coppice/tree/main/docs) sur GitHub.
