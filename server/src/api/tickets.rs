@@ -577,7 +577,8 @@ pub(crate) fn map_error(err: TicketError) -> StatusCode {
         | TicketError::Validation(_) => StatusCode::BAD_REQUEST,
         TicketError::ActiveRunExists
         | TicketError::Archived
-        | TicketError::BranchNameLocked => StatusCode::CONFLICT,
+        | TicketError::BranchNameLocked
+        | TicketError::AlreadyAccepted => StatusCode::CONFLICT,
         TicketError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
@@ -778,6 +779,7 @@ async fn create_git_action_comment(
 ) -> Result<(), StatusCode> {
     git_flow::create_git_action_comment(state, pool, ticket_id, Actor::User(user_id), body)
         .await
+        .map(|_| ())
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
@@ -1736,7 +1738,8 @@ fn map_restart_error(err: RestartError) -> RestartApiError {
         RestartError::Run(RunError::ActiveRunExists)
         | RestartError::Ticket(TicketError::ActiveRunExists)
         | RestartError::Ticket(TicketError::Archived)
-        | RestartError::Ticket(TicketError::BranchNameLocked) => {
+        | RestartError::Ticket(TicketError::BranchNameLocked)
+        | RestartError::Ticket(TicketError::AlreadyAccepted) => {
             RestartApiError::Status(StatusCode::CONFLICT)
         }
         RestartError::Run(RunError::NotFound)
@@ -1876,9 +1879,7 @@ async fn final_approve(
         .await
         .map_err(|err| match err {
             AcceptError::Ticket(err) => FinalApproveError::Status(map_error(err)),
-            AcceptError::NotWaitingForFinalReview => {
-                FinalApproveError::Status(StatusCode::BAD_REQUEST)
-            }
+            AcceptError::Conflict => FinalApproveError::Status(StatusCode::CONFLICT),
             AcceptError::Git(err) => map_ticket_git_error_response(err).into(),
             AcceptError::Review(_) | AcceptError::Comment(_) => {
                 FinalApproveError::Status(StatusCode::INTERNAL_SERVER_ERROR)

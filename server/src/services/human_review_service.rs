@@ -83,6 +83,18 @@ impl<'a> HumanReviewService<'a> {
             .collect())
     }
 
+    /// Read the evidence an acceptance will store. Call this before the
+    /// accept transaction so the write itself does not look the lists up again.
+    pub async fn acceptance_evidence(
+        &self,
+        ticket_id: Id,
+    ) -> Result<(Vec<Id>, Vec<Id>), HumanReviewError> {
+        Ok((
+            self.evidence_comment_ids(ticket_id).await?,
+            self.evidence_run_ids(ticket_id).await?,
+        ))
+    }
+
     /// Record acceptance of `head_sha`, replacing any earlier acceptance.
     pub async fn record_acceptance(
         &self,
@@ -90,45 +102,16 @@ impl<'a> HumanReviewService<'a> {
         accepted_by: Option<Id>,
         head_sha: &str,
     ) -> Result<HumanReview, HumanReviewError> {
-        let head_sha = normalize_sha(head_sha);
-        let comment_ids = self.evidence_comment_ids(ticket_id).await?;
-        let run_ids = self.evidence_run_ids(ticket_id).await?;
-
-        let row = sqlx::query(
-            r#"
-            INSERT INTO ticket_human_reviews (
-                ticket_id, head_sha, comment_ids, run_ids, stale, accepted_by, accepted_at, invalidated_at,
-                accepted_by_coppice
-            )
-            VALUES ($1, $2, $3, $4, false, $5, now(), NULL, $6)
-            ON CONFLICT (ticket_id) DO UPDATE SET
-                head_sha = EXCLUDED.head_sha,
-                comment_ids = EXCLUDED.comment_ids,
-                run_ids = EXCLUDED.run_ids,
-                stale = false,
-                accepted_by = EXCLUDED.accepted_by,
-                accepted_at = now(),
-                invalidated_at = NULL,
-                accepted_by_coppice = EXCLUDED.accepted_by_coppice,
-                merged_sha = NULL,
-                merged_at = NULL,
-                merged_base_branch = NULL,
-                git_outcome = NULL,
-                git_outcome_reason = NULL,
-                git_outcome_at = NULL
-            RETURNING ticket_id, head_sha, comment_ids, run_ids, stale, accepted_by, accepted_at, merged_at,
-                   accepted_by_coppice, merged_base_branch, merged_sha, git_outcome, git_outcome_reason
-            "#,
+        let (comment_ids, run_ids) = self.acceptance_evidence(ticket_id).await?;
+        let row = upsert_acceptance(
+            self.pool,
+            ticket_id,
+            accepted_by,
+            head_sha,
+            &comment_ids,
+            &run_ids,
         )
-        .bind(ticket_id)
-        .bind(&head_sha)
-        .bind(&comment_ids)
-        .bind(&run_ids)
-        .bind(accepted_by)
-        .bind(accepted_by.is_none())
-        .fetch_one(self.pool)
         .await?;
-
         Ok(row_to_review(&row))
     }
 
@@ -471,6 +454,55 @@ pub fn short_commit_sha(sha: &str) -> &str {
     } else {
         sha
     }
+}
+
+pub async fn upsert_acceptance<'e, E>(
+    executor: E,
+    ticket_id: Id,
+    accepted_by: Option<Id>,
+    head_sha: &str,
+    comment_ids: &[Id],
+    run_ids: &[Id],
+) -> Result<sqlx::postgres::PgRow, HumanReviewError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let head_sha = normalize_sha(head_sha);
+    let row = sqlx::query(
+        r#"
+        INSERT INTO ticket_human_reviews (
+            ticket_id, head_sha, comment_ids, run_ids, stale, accepted_by, accepted_at, invalidated_at,
+            accepted_by_coppice
+        )
+        VALUES ($1, $2, $3, $4, false, $5, now(), NULL, $6)
+        ON CONFLICT (ticket_id) DO UPDATE SET
+            head_sha = EXCLUDED.head_sha,
+            comment_ids = EXCLUDED.comment_ids,
+            run_ids = EXCLUDED.run_ids,
+            stale = false,
+            accepted_by = EXCLUDED.accepted_by,
+            accepted_at = now(),
+            invalidated_at = NULL,
+            accepted_by_coppice = EXCLUDED.accepted_by_coppice,
+            merged_sha = NULL,
+            merged_at = NULL,
+            merged_base_branch = NULL,
+            git_outcome = NULL,
+            git_outcome_reason = NULL,
+            git_outcome_at = NULL
+        RETURNING ticket_id, head_sha, comment_ids, run_ids, stale, accepted_by, accepted_at, merged_at,
+               accepted_by_coppice, merged_base_branch, merged_sha, git_outcome, git_outcome_reason
+        "#,
+    )
+    .bind(ticket_id)
+    .bind(&head_sha)
+    .bind(comment_ids)
+    .bind(run_ids)
+    .bind(accepted_by)
+    .bind(accepted_by.is_none())
+    .fetch_one(executor)
+    .await?;
+    Ok(row)
 }
 
 fn row_to_review(row: &sqlx::postgres::PgRow) -> HumanReview {

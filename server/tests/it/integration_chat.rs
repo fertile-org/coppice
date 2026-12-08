@@ -3818,15 +3818,29 @@ async fn chat_browser_read_then_checkpoint_does_not_claim_success() {
         "fixture must not invent a call_tool proposal"
     );
 
-    let run = chat_json(
-        &app,
-        "GET",
-        &format!("/api/agent-runs/{run_id}"),
-        serde_json::Value::Null,
-        &cookie,
-        &csrf,
-    )
-    .await;
+    // The reply can be stored a moment before the run is marked succeeded.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let mut run = serde_json::Value::Null;
+    loop {
+        run = chat_json(
+            &app,
+            "GET",
+            &format!("/api/agent-runs/{run_id}"),
+            serde_json::Value::Null,
+            &cookie,
+            &csrf,
+        )
+        .await;
+        if run["run"]["status"] == "succeeded" {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "run stayed {}",
+            run["run"]["status"]
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert_eq!(run["run"]["status"], "succeeded");
     let worktree = run["run"]["worktreePath"].as_str().unwrap();
     assert!(std::path::Path::new(worktree).starts_with(env.worktrees.path()));

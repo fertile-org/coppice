@@ -20,9 +20,16 @@ pub struct TicketService<'a> {
     pool: &'a PgPool,
 }
 
+/// Reviewed SHA and evidence captured before the accept transaction begins.
+pub struct PendingAcceptance {
+    pub accepted_by: Option<Id>,
+    pub head_sha: String,
+    pub comment_ids: Vec<Id>,
+    pub run_ids: Vec<Id>,
+}
+
 enum StatusWrite {
     Direct,
-    Accept,
     /// Clear the blocked substatus after a crash so a run can start again.
     /// Requires an open restart decision; skips the plan gate.
     RestartResume,
@@ -96,6 +103,9 @@ pub enum TicketError {
     BranchNameLocked,
     #[error("validation error: {0}")]
     Validation(String),
+    /// The ticket was not waiting for final review, or another accept won.
+    #[error("already accepted")]
+    AlreadyAccepted,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
@@ -858,16 +868,107 @@ impl<'a> TicketService<'a> {
         .await
     }
 
-    /// Accept is the only status write that may enter Done.
-    pub async fn accept_to_done(&self, ticket_id: Id) -> Result<TicketWithDisplay, TicketError> {
-        self.write_status(
+    /// Write the acceptance comment, the acceptance row, and Done in one
+    /// transaction. Callers publish events only after this returns.
+    /// `acceptance` is the reviewed SHA and the evidence read before BEGIN.
+    pub async fn accept_to_done_with_comment(
+        &self,
+        ticket_id: Id,
+        author_type: crate::domain::comment::AuthorType,
+        author_id: Option<Id>,
+        body: &str,
+        acceptance: Option<PendingAcceptance>,
+    ) -> Result<(TicketWithDisplay, Id), TicketError> {
+        use crate::domain::comment::CommentIntent;
+
+        let current = self.get(ticket_id).await?;
+        Self::ensure_not_archived(&current.ticket)?;
+        if WorkflowService::final_approve(current.ticket.status).is_err() {
+            return Err(TicketError::AlreadyAccepted);
+        }
+        if let Some(msg) = validate_status_substatus_combo(TicketStatus::Done, None, &None) {
+            return Err(TicketError::Validation(msg.to_string()));
+        }
+
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT id FROM tickets WHERE id = $1 FOR UPDATE")
+            .bind(ticket_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(TicketError::TicketNotFound)?;
+        let row = sqlx::query(
+            r#"
+            UPDATE tickets
+            SET status = $2, substatus = NULL, substatus_metadata = NULL, updated_at = now()
+            WHERE id = $1 AND status = $3
+            RETURNING
+                id, board_id, repo_id, title, description,
+                status, substatus, substatus_metadata, priority,
+                assignee_agent_id, owner_user_id, branch_name,
+                pending_assign_recommendation, parent_ticket_id,
+                pending_split_recommendation, clarification_round,
+                skip_planning, skip_human_review, content_version,
+                approved_plan_id, approved_plan_content_version,
+                created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
+            "#,
+        )
+        .bind(ticket_id)
+        .bind(status_to_str(TicketStatus::Done))
+        .bind(status_to_str(TicketStatus::WaitForFinalReview))
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else {
+            tx.rollback().await?;
+            return Err(TicketError::AlreadyAccepted);
+        };
+        let comment = crate::services::comment_service::insert_comment(
+            &mut *tx,
             ticket_id,
-            TicketStatus::Done,
-            Some(None),
-            Some(None),
-            StatusWrite::Accept,
+            author_type,
+            author_id,
+            body,
+            CommentIntent::SystemEvent,
+            &[],
+            &[],
         )
         .await
+        .map_err(|err| match err {
+            crate::services::comment_service::CommentError::Database(err) => {
+                TicketError::Database(err)
+            }
+            other => TicketError::Validation(other.to_string()),
+        })?;
+        if let Some(acceptance) = acceptance {
+            crate::services::human_review_service::upsert_acceptance(
+                &mut *tx,
+                ticket_id,
+                acceptance.accepted_by,
+                &acceptance.head_sha,
+                &acceptance.comment_ids,
+                &acceptance.run_ids,
+            )
+            .await
+            .map_err(|err| match err {
+                crate::services::human_review_service::HumanReviewError::Database(err) => {
+                    TicketError::Database(err)
+                }
+            })?;
+        }
+        tx.commit().await?;
+
+        if let Err(err) = ReviewCapacityService::new(self.pool)
+            .after_status_write(
+                current.ticket.board_id,
+                ticket_id,
+                current.ticket.status,
+                TicketStatus::Done,
+            )
+            .await
+        {
+            tracing::warn!(%ticket_id, error = %err, "review release after accept failed");
+        }
+        let ticket = self.enrich_row(&row).await?;
+        Ok((ticket, comment.id))
     }
 
     async fn write_status(
@@ -881,15 +982,6 @@ impl<'a> TicketService<'a> {
         let current = self.get(ticket_id).await?;
         Self::ensure_not_archived(&current.ticket)?;
         match write {
-            StatusWrite::Accept => {
-                let approved = WorkflowService::final_approve(current.ticket.status)
-                    .map_err(|msg| TicketError::Validation(msg.to_string()))?;
-                if status != approved {
-                    return Err(TicketError::Validation(
-                        "final approve requires wait_for_final_review".into(),
-                    ));
-                }
-            }
             StatusWrite::Direct => {
                 let plan = self.plan_entry(&current.ticket).await?;
                 if let Some(msg) =
@@ -1648,7 +1740,136 @@ fn row_to_ticket(row: &sqlx::postgres::PgRow) -> Ticket {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::comment::AuthorType;
     use crate::services::comment_service::CommentService;
+
+    #[tokio::test]
+    async fn two_accepts_at_once_keep_the_winners_review_row() {
+        let pool = crate::db::shared_test_pool().await.expect("pool");
+        let dir = tempfile::tempdir().expect("repo");
+        let path = dir.path();
+        std::process::Command::new("git")
+            .args(["init", "-b", "main"])
+            .current_dir(path)
+            .output()
+            .expect("git init");
+        std::fs::write(path.join("README.md"), "hi\n").expect("readme");
+        std::process::Command::new("git")
+            .args(["add", "README.md"])
+            .current_dir(path)
+            .output()
+            .expect("git add");
+        std::process::Command::new("git")
+            .args(["commit", "-m", "init"])
+            .env("GIT_AUTHOR_NAME", "test")
+            .env("GIT_AUTHOR_EMAIL", "test@localhost")
+            .env("GIT_COMMITTER_NAME", "test")
+            .env("GIT_COMMITTER_EMAIL", "test@localhost")
+            .current_dir(path)
+            .output()
+            .expect("git commit");
+        let head = String::from_utf8(
+            std::process::Command::new("git")
+                .args(["rev-parse", "HEAD"])
+                .current_dir(path)
+                .output()
+                .expect("rev-parse")
+                .stdout,
+        )
+        .expect("sha")
+        .trim()
+        .to_string();
+
+        let user_id = Id::new();
+        sqlx::query(
+            "INSERT INTO users (id, email, password_hash, role) VALUES ($1, $2, 'x', 'member')",
+        )
+        .bind(user_id)
+        .bind(format!("accept-{user_id}@example.com"))
+        .execute(&pool)
+        .await
+        .expect("user");
+        let board_id = Id::new();
+        sqlx::query("INSERT INTO boards (id, name, slug) VALUES ($1, 'Board', $2)")
+            .bind(board_id)
+            .bind(format!("board-{board_id}"))
+            .execute(&pool)
+            .await
+            .expect("board");
+        let repo_id = Id::new();
+        sqlx::query(
+            "INSERT INTO repos (id, name, local_path, default_branch, verification_status) VALUES ($1, 'Repo', $2, 'main', 'ready')",
+        )
+        .bind(repo_id)
+        .bind(path.to_string_lossy().as_ref())
+        .execute(&pool)
+        .await
+        .expect("repo");
+        let ticket_id = Id::new();
+        sqlx::query(
+            "INSERT INTO tickets (id, board_id, repo_id, title, status, created_by, branch_name) VALUES ($1, $2, $3, 'Accept me', 'wait_for_final_review', 'test', 'main')",
+        )
+        .bind(ticket_id)
+        .bind(board_id)
+        .bind(repo_id)
+        .execute(&pool)
+        .await
+        .expect("ticket");
+
+        let base = crate::test_state().await;
+        let state = std::sync::Arc::new(crate::AppState {
+            db: Some(pool.clone()),
+            ..(*base).clone()
+        });
+        let person = crate::services::git_flow::Actor::User(user_id);
+        let coppice = crate::services::git_flow::Actor::Coppice;
+        let (left, right) = tokio::join!(
+            async {
+                crate::services::accept_service::AcceptService::new(&state, &pool)
+                    .accept(ticket_id, person)
+                    .await
+            },
+            async {
+                crate::services::accept_service::AcceptService::new(&state, &pool)
+                    .accept(ticket_id, coppice)
+                    .await
+            },
+        );
+        let wins = usize::from(left.is_ok()) + usize::from(right.is_ok());
+        assert_eq!(wins, 1);
+        let err = left.as_ref().err().or(right.as_ref().err()).expect("one refusal");
+        assert!(
+            matches!(
+                err,
+                crate::services::accept_service::AcceptError::Conflict
+            ),
+            "{err:?}"
+        );
+        let person_won = left.is_ok();
+        let (accepted_by, by_coppice, stored_sha): (Option<Id>, bool, String) = sqlx::query_as(
+            "SELECT accepted_by, accepted_by_coppice, head_sha FROM ticket_human_reviews WHERE ticket_id = $1",
+        )
+        .bind(ticket_id)
+        .fetch_one(&pool)
+        .await
+        .expect("review");
+        if person_won {
+            assert_eq!(accepted_by, Some(user_id));
+            assert!(!by_coppice);
+        } else {
+            assert_eq!(accepted_by, None);
+            assert!(by_coppice);
+        }
+        assert_eq!(stored_sha, head.trim().to_ascii_lowercase());
+        let comments: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM ticket_comments WHERE ticket_id = $1 AND body LIKE 'Accepted%'",
+        )
+        .bind(ticket_id)
+        .fetch_one(&pool)
+        .await
+        .expect("comments");
+        assert_eq!(comments, 1);
+    }
 
     #[tokio::test]
     async fn description_attachment_ids_round_trip_and_are_readable() {

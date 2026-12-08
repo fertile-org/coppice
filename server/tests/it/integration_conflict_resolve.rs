@@ -737,7 +737,7 @@ async fn merge_conflict_on_done_stays_done_until_asked() {
         ))
         .await
         .unwrap();
-    assert_eq!(early_accept.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(early_accept.status(), StatusCode::CONFLICT);
 
     let review = fx
         .app

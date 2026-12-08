@@ -140,11 +140,18 @@ pub async fn try_auto_accept(state: &Arc<AppState>, ticket_id: Id) -> Result<boo
     match skip_review_eligibility(&facts) {
         Ok(()) => {
             // AcceptService also starts the merge and push chain.
-            AcceptService::new(state, pool)
+            match AcceptService::new(state, pool)
                 .accept(ticket_id, Actor::Coppice)
-                .await?;
-            tracing::info!(%ticket_id, "accepted by Coppice (human review skipped)");
-            Ok(true)
+                .await
+            {
+                Ok(_) => {
+                    tracing::info!(%ticket_id, "accepted by Coppice (human review skipped)");
+                    Ok(true)
+                }
+                // A person accepted in the same moment. Their record stands.
+                Err(crate::services::accept_service::AcceptError::Conflict) => Ok(false),
+                Err(err) => Err(err),
+            }
         }
         Err(block) => {
             if let Some(notice) = block.notice() {

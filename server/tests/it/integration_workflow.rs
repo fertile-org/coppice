@@ -108,7 +108,7 @@ async fn final_approve_requires_wait_for_final_review() {
         ))
         .await
         .unwrap();
-    assert_eq!(reject.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(reject.status(), StatusCode::CONFLICT);
 
     let patch = app
         .clone()
