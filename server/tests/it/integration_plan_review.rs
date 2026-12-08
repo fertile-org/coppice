@@ -68,6 +68,30 @@ fn plan_runs(runs: &[serde_json::Value]) -> Vec<&serde_json::Value> {
         .collect()
 }
 
+/// The plan row is stored before the planning run is marked succeeded.
+/// Wait for that status instead of reading it in the gap.
+async fn succeeded_plan_runs(
+    app: &axum::Router,
+    ticket_id: &str,
+    cookie: &str,
+    csrf: &str,
+    expected: usize,
+) -> Vec<serde_json::Value> {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let listed = runs(app, ticket_id, cookie, csrf).await;
+        let plan: Vec<serde_json::Value> = plan_runs(&listed).into_iter().cloned().collect();
+        if plan.len() == expected && plan.iter().all(|run| run["status"] == "succeeded") {
+            return plan;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "plan runs stayed {plan:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 #[tokio::test]
 async fn drag_and_api_refuse_in_progress_without_an_approved_plan() {
     let _guard = common::DB_TEST_LOCK.lock().await;
@@ -1148,13 +1172,7 @@ async fn questions_wait_in_plan_review_and_answers_start_the_plan() {
     assert!(body.contains("Which database should the store use?"));
     assert!(body.contains("Postgres"));
     assert!(body.contains("No answer."));
-    let listed = runs(&app, &ticket_id, &cookie, &csrf).await;
-    let plan = plan_runs(&listed);
-    assert_eq!(plan.len(), 2);
-    assert!(
-        plan.iter().all(|run| run["status"] == "succeeded"),
-        "{plan:?}"
-    );
+    succeeded_plan_runs(&app, &ticket_id, &cookie, &csrf, 2).await;
     wait_for_scratch_removal(&git).await;
     snapshot_ticket_git(&git);
 }
@@ -1244,10 +1262,8 @@ async fn a_second_question_set_runs_before_the_plan() {
             .count(),
         2
     );
-    let listed = runs(&app, &ticket_id, &cookie, &csrf).await;
-    let plan = plan_runs(&listed);
-    assert_eq!(plan.len(), 3, "{plan:?}");
-    assert!(plan.iter().all(|run| run["status"] == "succeeded"));
+    let plan = succeeded_plan_runs(&app, &ticket_id, &cookie, &csrf, 3).await;
+    assert_eq!(plan.len(), 3);
     wait_for_scratch_removal(&git).await;
     snapshot_ticket_git(&git);
 }
