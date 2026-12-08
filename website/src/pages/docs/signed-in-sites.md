@@ -21,7 +21,7 @@ The agent continues from there. It can open the site, read the page, and take a 
 
 A sign-in expires after 24 hours if you have not finished it. Ask the agent to request the sign-in again.
 
-You can also sign in ahead of time. Open **System**, then **Browser**, sign in, and leave the page. The next time an agent opens that site, it is already signed in. If the agent still needs you, use the card.
+You can also sign in ahead of time. Open **System → Browser**, sign in, and leave the page. The next time an agent opens that site, it is already signed in. If the agent still needs you, use the card.
 
 ## Clicking and typing
 

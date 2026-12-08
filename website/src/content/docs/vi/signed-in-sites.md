@@ -20,7 +20,7 @@ Agent làm tiếp từ đó. Agent mở được trang, đọc nội dung và ch
 
 Nếu bạn chưa xong, lần đăng nhập hết hạn sau 24 giờ. Nhờ agent yêu cầu đăng nhập lại.
 
-Bạn cũng có thể đăng nhập trước. Mở **System**, rồi **Browser**, đăng nhập, rồi rời trang. Lần sau agent mở site đó, phiên đăng nhập đã sẵn. Nếu agent vẫn cần bạn, dùng thẻ đăng nhập.
+Bạn cũng có thể đăng nhập trước. Mở **System → Browser**, đăng nhập, rồi rời trang. Lần sau agent mở site đó, phiên đăng nhập đã sẵn. Nếu agent vẫn cần bạn, dùng thẻ đăng nhập.
 
 ## Bấm và gõ
 

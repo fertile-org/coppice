@@ -20,7 +20,7 @@ L’agent continue à partir de là. Il peut ouvrir le site, lire la page et fai
 
 Une connexion expire au bout de 24 heures si vous ne l’avez pas terminée. Demandez à l’agent de redemander la connexion.
 
-Vous pouvez aussi vous connecter à l’avance. Ouvrez **System**, puis **Browser**, connectez-vous et quittez la page. La prochaine fois qu’un agent ouvre ce site, la connexion est déjà là. Si l’agent a encore besoin de vous, utilisez la carte.
+Vous pouvez aussi vous connecter à l’avance. Ouvrez **System → Browser**, connectez-vous et quittez la page. La prochaine fois qu’un agent ouvre ce site, la connexion est déjà là. Si l’agent a encore besoin de vous, utilisez la carte.
 
 ## Cliquer et saisir
 
