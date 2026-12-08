@@ -1,14 +1,12 @@
-use crate::common;
 use coppice_server::domain::Id;
+use crate::common;
 
 use axum::http::StatusCode;
 use coppice_server::copy::plan::{
     NO_PM, NO_TECH_LEAD, PLAN_ALREADY_RUNNING, PLAN_APPROVED_NOTE, PLAN_CHANGES_DISCARDED,
     PLAN_REQUIRED, PLAN_STALE, READY_REQUIRES_PLAN,
 };
-use coppice_server::services::design_service::{
-    CreateScope, DesignKind, DesignOption, DesignService,
-};
+use coppice_server::services::design_service::{CreateScope, DesignKind, DesignOption, DesignService};
 use coppice_server::services::planning_service::PlanningService;
 use coppice_server::services::worktree_service::build_ticket_branch;
 use std::path::{Path, PathBuf};
@@ -86,7 +84,10 @@ async fn succeeded_plan_runs(
         if plan.len() == expected && plan.iter().all(|run| run["status"] == "succeeded") {
             return plan;
         }
-        assert!(Instant::now() < deadline, "plan runs stayed {plan:?}");
+        assert!(
+            Instant::now() < deadline,
+            "plan runs stayed {plan:?}"
+        );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
@@ -613,7 +614,8 @@ async fn open_planned_repo(
     common::set_ticket_repo(app, &ticket_id, &repo_id, cookie, csrf).await;
     common::assign_agent_to_ticket(app, &ticket_id, &agent_id, cookie, csrf).await;
     let worktrees = PathBuf::from(&state.config.agent.worktrees_path);
-    let worktree = common::setup_persisted_worktree(
+    let worktree =
+        common::setup_persisted_worktree(
         state.db.as_ref().expect("db"),
         &local_path,
         &worktrees,
@@ -1191,9 +1193,7 @@ async fn a_second_question_set_runs_before_the_plan() {
         &csrf,
         "first question set",
         Duration::from_secs(20),
-        |ticket| {
-            ticket["planQuestions"]["round"] == 1 && ticket["planQuestions"]["waiting"] == true
-        },
+        |ticket| ticket["planQuestions"]["round"] == 1 && ticket["planQuestions"]["waiting"] == true,
     )
     .await;
 
@@ -1214,9 +1214,7 @@ async fn a_second_question_set_runs_before_the_plan() {
         &csrf,
         "second question set",
         Duration::from_secs(20),
-        |ticket| {
-            ticket["planQuestions"]["round"] == 2 && ticket["planQuestions"]["waiting"] == true
-        },
+        |ticket| ticket["planQuestions"]["round"] == 2 && ticket["planQuestions"]["waiting"] == true,
     )
     .await;
     assert_eq!(ticket["hasPlan"], false);
@@ -1273,8 +1271,8 @@ async fn a_second_question_set_runs_before_the_plan() {
 #[tokio::test]
 async fn question_rounds_stop_at_three_and_need_a_recommended_answer() {
     use coppice_server::copy::plan::{
-        PLAN_QUESTIONS_ALREADY_ASKED, PLAN_QUESTIONS_NEED_RECOMMENDED,
-        PLAN_QUESTIONS_STILL_WAITING, PLAN_QUESTIONS_TOO_MANY,
+        PLAN_QUESTIONS_ALREADY_ASKED, PLAN_QUESTIONS_NEED_RECOMMENDED, PLAN_QUESTIONS_STILL_WAITING,
+        PLAN_QUESTIONS_TOO_MANY,
     };
     use coppice_server::providers::PlanQuestion;
     let _guard = common::DB_TEST_LOCK.lock().await;
@@ -1959,7 +1957,7 @@ async fn inserted_plan_records_the_selected_design() {
             id: id.into(),
             title: id.to_uppercase(),
             entry: format!("{id}/index.html"),
-            ..Default::default()
+        ..Default::default()
         })
         .to_vec();
     svc.publish(created.id, run_id, options, "b", None)
@@ -1974,9 +1972,7 @@ async fn inserted_plan_records_the_selected_design() {
     assert_eq!(plan.design_set_id, Some(created.id));
     assert_eq!(plan.design_option_id.as_deref(), Some("b"));
     assert_eq!(
-        plan.design_picks
-            .get(&created.id.to_string())
-            .and_then(|v| v.as_str()),
+        plan.design_picks.get(&created.id.to_string()).and_then(|v| v.as_str()),
         Some("b")
     );
 }
@@ -2028,7 +2024,7 @@ async fn plan_revision_without_no_visible_change_keeps_the_design_link() {
             id: id.into(),
             title: id.to_uppercase(),
             entry: format!("{id}/index.html"),
-            ..Default::default()
+        ..Default::default()
         })
         .to_vec();
     svc.publish(created.id, run_id, options, "b", None)
