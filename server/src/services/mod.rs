@@ -9,6 +9,7 @@ pub mod auth_service;
 pub mod auto_accept;
 pub mod backup_service;
 pub mod board_service;
+pub mod browser_sign_in_service;
 pub mod chat_cwd;
 pub mod chat_repos;
 pub mod chat_service;

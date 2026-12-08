@@ -3,6 +3,7 @@ mod agents;
 mod attachments;
 pub mod auth;
 mod boards;
+mod browser_sign_in;
 mod chat;
 mod code_reviews;
 mod comments;
@@ -45,6 +46,7 @@ pub fn router(state: Arc<AppState>) -> Router {
 
     let protected = auth::protected_routes()
         .merge(boards::routes())
+        .merge(browser_sign_in::routes())
         .merge(repos::routes())
         .merge(code_reviews::routes())
         .merge(tickets::routes())

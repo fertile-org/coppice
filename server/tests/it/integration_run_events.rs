@@ -13,10 +13,7 @@ use coppice_server::services::run_service::RunService;
 use std::time::Duration;
 use tokio::sync::broadcast::Receiver;
 /// The first `agent_run.started` for `ticket_id`, skipping other events.
-async fn next_run_started(
-    events: &mut Receiver<AppEvent>,
-    ticket_id: Id,
-) -> (Id, Id, String) {
+async fn next_run_started(events: &mut Receiver<AppEvent>, ticket_id: Id) -> (Id, Id, String) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     loop {
         let event = tokio::time::timeout_at(deadline, events.recv())
@@ -25,9 +22,10 @@ async fn next_run_started(
             .expect("event bus closed");
         if let AppEvent::AgentRunStarted {
             run_id,
-            ticket_id: event_ticket_id,
+            ticket_id: Some(event_ticket_id),
             agent_id,
             status,
+            ..
         } = event
         {
             if event_ticket_id == ticket_id {

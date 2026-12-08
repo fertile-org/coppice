@@ -22,7 +22,10 @@ interface NotificationBellProps {
 
 
 function isUnreadNeedsAction(item: NotificationItem): boolean {
-  return item.type === 'git_needs_action' && item.readAt === null;
+  return (
+    (item.type === 'git_needs_action' || item.type === 'browser_sign_in') &&
+    item.readAt === null
+  );
 }
 
 /** Unread needs-action items first, then newest first. */
@@ -46,7 +49,8 @@ function NotificationRow({
 }) {
   const unread = notification.readAt === null;
   const formattedDateTime = formatNotificationDateTime(notification.createdAt);
-  const needsAction = notification.type === 'git_needs_action';
+  const needsAction =
+    notification.type === 'git_needs_action' || notification.type === 'browser_sign_in';
 
   return (
     <li>

@@ -1,7 +1,9 @@
 import '@testing-library/jest-dom/vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ToastProvider } from '../../components/ToastProvider';
 import type { AgentBrowserBridge, AgentBrowserState } from '../../lib/desktop';
 import { BrowserPage } from './BrowserPage';
 
@@ -87,20 +89,26 @@ function mockBridge(initial: AgentBrowserState = emptyState()) {
   } };
 }
 
-function renderBrowser() {
+function renderBrowser(path = '/browser') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <MemoryRouter initialEntries={['/browser']}>
-      <Routes>
-        <Route path="/browser" element={<BrowserPage />} />
-        <Route path="/boards" element={<div>Boards home</div>} />
-      </Routes>
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/browser" element={<BrowserPage />} />
+            <Route path="/boards" element={<div>Boards home</div>} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    </QueryClientProvider>,
   );
 }
 
 describe('BrowserPage', () => {
   afterEach(() => {
     delete window.coppiceDesktop;
+    sessionStorage.clear();
   });
 
   it('redirects away when the desktop bridge is missing', async () => {
@@ -299,5 +307,184 @@ describe('BrowserPage', () => {
       paused: false,
     });
     expect(await screen.findByRole('button', { name: 'Take over' })).toBeInTheDocument();
+  });
+
+  it('opens the sign-in address when the waiting tab is gone', async () => {
+    const { bridge } = mockBridge();
+    bridge.selectTab = vi.fn(async () => null);
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: bridge,
+    };
+    renderBrowser('/browser?tab=missing&url=https%3A%2F%2Fexample.com%2Flogin');
+    await waitFor(() =>
+      expect(bridge.createTab).toHaveBeenCalledWith('https://example.com/login'),
+    );
+    await waitFor(() => expect(bridge.takeOver).toHaveBeenCalled());
+  });
+
+  it('opens the site origin when the stored path was redacted', async () => {
+    const { bridge } = mockBridge();
+    bridge.selectTab = vi.fn(async () => null);
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: bridge,
+    };
+    renderBrowser(
+      '/browser?tab=missing&url=https%3A%2F%2Fexample.com%2Flogin%2Fredacted',
+    );
+    await waitFor(() =>
+      expect(bridge.createTab).toHaveBeenCalledWith('https://example.com/'),
+    );
+  });
+
+  it('navigates a tab that is on a different host', async () => {
+    const { bridge } = mockBridge({
+      activeTabId: 'tab-1',
+      tabs: [
+        {
+          id: 'tab-1',
+          title: 'Other',
+          url: 'https://other.test/home',
+          loading: false,
+          error: null,
+          canGoBack: false,
+          canGoForward: false,
+        },
+      ],
+      holder: null,
+      paused: false,
+    });
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: bridge,
+    };
+    renderBrowser('/browser?tab=tab-1&url=https%3A%2F%2Fexample.com%2Flogin');
+    await waitFor(() =>
+      expect(bridge.navigate).toHaveBeenCalledWith('tab-1', 'https://example.com/login'),
+    );
+  });
+
+  it('stays quiet when handing back with nothing waiting', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ matched: 0, pending: 0 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    const { bridge } = mockBridge({
+      activeTabId: 'tab-1',
+      tabs: [
+        {
+          id: 'tab-1',
+          title: 'Example',
+          url: 'https://example.com/home',
+          loading: false,
+          error: null,
+          canGoBack: false,
+          canGoForward: false,
+        },
+      ],
+      holder: {
+        agentName: 'Researcher',
+        contextLabel: 'chat',
+        mode: 'read only',
+      },
+      paused: true,
+    });
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: bridge,
+    };
+    renderBrowser();
+    fireEvent.click(await screen.findByRole('button', { name: 'Hand back' }));
+    await waitFor(() => expect(bridge.handBack).toHaveBeenCalled());
+    expect(screen.queryByText('No sign-in was waiting for this site. If you signed in, use Done on the sign-in card.')).not.toBeInTheDocument();
+  });
+
+  it('says when a sign-in is still waiting for a different site', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ matched: 0, pending: 1 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    const { bridge } = mockBridge({
+      activeTabId: 'tab-1',
+      tabs: [
+        {
+          id: 'tab-1',
+          title: 'Example',
+          url: 'https://example.com/home',
+          loading: false,
+          error: null,
+          canGoBack: false,
+          canGoForward: false,
+        },
+      ],
+      holder: {
+        agentName: 'Researcher',
+        contextLabel: 'chat',
+        mode: 'read only',
+      },
+      paused: true,
+    });
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: bridge,
+    };
+    renderBrowser();
+    fireEvent.click(await screen.findByRole('button', { name: 'Hand back' }));
+    expect(await screen.findByText('No sign-in was waiting for this site. If you signed in, use Done on the sign-in card.')).toBeInTheDocument();
+  });
+
+  it('records the take over only after the browser opens', async () => {
+    const { bridge } = mockBridge();
+    bridge.selectTab = vi.fn(async () => null);
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: bridge,
+    };
+    renderBrowser(
+      '/browser?tab=missing&url=https%3A%2F%2Fexample.com%2Flogin&signIn=req-9',
+    );
+    await waitFor(() => expect(bridge.takeOver).toHaveBeenCalled());
+    expect(sessionStorage.getItem('coppice.browserSignInTakeover')).toBe('req-9');
+  });
+
+  it('does not claim a take over that was already in progress', async () => {
+    const { bridge } = mockBridge({
+      activeTabId: 'tab-1',
+      tabs: [
+        {
+          id: 'tab-1',
+          title: 'Example',
+          url: 'https://example.com/login',
+          loading: false,
+          error: null,
+          canGoBack: false,
+          canGoForward: false,
+        },
+      ],
+      holder: {
+        agentName: 'Researcher',
+        contextLabel: 'chat',
+        mode: 'read only',
+      },
+      paused: true,
+    });
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: bridge,
+    };
+    renderBrowser('/browser?tab=tab-1&signIn=req-9');
+    await waitFor(() => expect(bridge.takeOver).toHaveBeenCalled());
+    expect(sessionStorage.getItem('coppice.browserSignInTakeover')).toBeNull();
   });
 });

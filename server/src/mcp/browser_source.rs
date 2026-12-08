@@ -182,6 +182,30 @@ impl BrowserToolSource {
         Ok(value)
     }
 
+    async fn get_json(&self, path: &str) -> Result<Value, ToolError> {
+        let url = format!("{}{path}", self.base_url);
+        let resp = self
+            .client
+            .get(&url)
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .map_err(|e| ToolError::Internal(e.into()))?;
+        let status = resp.status();
+        let value: Value = resp
+            .json()
+            .await
+            .map_err(|e| ToolError::Internal(e.into()))?;
+        if !status.is_success() {
+            let msg = value
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("bridge request failed");
+            return Err(Self::map_bridge_error(msg));
+        }
+        Ok(value)
+    }
+
     /// Best-effort cookie hosts from the agent partition. Empty on failure/timeout.
     pub async fn logged_in_hosts(&self) -> Vec<String> {
         const HOSTS_TIMEOUT: Duration = Duration::from_secs(2);
@@ -765,6 +789,96 @@ impl BrowserToolSource {
     }
 }
 
+impl BrowserToolSource {
+    async fn request_sign_in(
+        &self,
+        ctx: &ToolCtx<'_>,
+        args: &Value,
+    ) -> Result<ToolResult, ToolError> {
+        let pool = self.pool.as_ref().ok_or_else(|| {
+            ToolError::Internal(anyhow::anyhow!("browser sign-in has no database"))
+        })?;
+        let url = args
+            .get("url")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| ToolError::InvalidArgs("url is required".into()))?;
+        let reason = args
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let mut tab_id = args
+            .get("tabId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if tab_id.is_none() {
+            if let Ok(state) = self.get_json("/tabs?peek=1").await {
+                tab_id = state
+                    .get("activeTabId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+            }
+        }
+        let outcome = crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+            .ask(crate::services::browser_sign_in_service::SignInAsk {
+                url: url.to_string(),
+                reason,
+                tab_id,
+                agent_id: ctx.scope.agent_id,
+                run_id: ctx.scope.run_id,
+                chat_session_id: ctx.scope.chat_session_id,
+                ticket_id: ctx.scope.ticket_id,
+            })
+            .await
+            .map_err(|err| match err {
+                crate::services::browser_sign_in_service::SignInError::Validation(msg) => {
+                    ToolError::InvalidArgs(msg)
+                }
+                other => ToolError::Internal(anyhow::anyhow!(other.to_string())),
+            })?;
+        if let Some(ticket_id) = ctx.scope.ticket_id {
+            if let Ok(ticket) = crate::services::ticket_service::TicketService::new(pool)
+                .get(ticket_id)
+                .await
+            {
+                crate::events::publish::publish_ticket_updated(&ctx.state.event_bus, &ticket);
+            }
+            if matches!(
+                outcome,
+                crate::services::browser_sign_in_service::SignInOutcome::Waiting { .. }
+            ) {
+                ctx.state
+                    .event_bus
+                    .publish(crate::events::bus::AppEvent::NotificationChanged {
+                        recipient_user_id: None,
+                    });
+            }
+        }
+        let text = sign_in_agent_text(&outcome);
+        Ok(ToolResult::text(text, false))
+    }
+}
+
+fn sign_in_agent_text(outcome: &crate::services::browser_sign_in_service::SignInOutcome) -> String {
+    use crate::services::browser_sign_in_service::SignInOutcome;
+    match outcome {
+        SignInOutcome::Waiting { host, .. } | SignInOutcome::AlreadyWaiting { host, .. } => {
+            format!(
+                "Sign-in requested for {host}. A card is waiting for the person. End your turn now. Do not ask for credentials and do not try to log in."
+            )
+        }
+        SignInOutcome::Limited { .. } => {
+            "No sign-in card was created because too many are open. Stop and tell the person."
+                .to_string()
+        }
+        SignInOutcome::Stop { host } => format!(
+            "Sign-in was already requested again for {host} and the page is still not signed in. Stop and tell the person. Do not call this tool again."
+        ),
+    }
+}
+
 #[async_trait]
 impl ToolSource for BrowserToolSource {
     fn kind(&self) -> SourceKind {
@@ -780,6 +894,7 @@ impl ToolSource for BrowserToolSource {
         if self.act_tools_enabled(scope).await {
             tools.extend(ACT_TOOLS.iter().map(|name| sourced_tool(name, false)));
         }
+        tools.push(sourced_tool("browser__request_sign_in", false));
         tools
     }
 
@@ -789,6 +904,10 @@ impl ToolSource for BrowserToolSource {
         tool: &SourcedTool,
         args: Value,
     ) -> Result<ToolResult, ToolError> {
+        // Sign-in must not take the browser lock or wait out a Take over.
+        if tool.key == "browser__request_sign_in" {
+            return self.request_sign_in(ctx, &args).await;
+        }
         self.with_lock(|| async {
             let read_only_holder = self.holder_payload(ctx, "read only").await;
             match tool.key.as_str() {
@@ -869,6 +988,9 @@ impl ToolSource for BrowserToolSource {
                     let value = self.post_json("/tabs", body).await?;
                     Ok(json_text(value))
                 }
+                "browser__request_sign_in" => Err(ToolError::Internal(anyhow::anyhow!(
+                    "sign-in is handled outside the lock"
+                ))),
                 "browser__click" | "browser__type" | "browser__select" | "browser__press" => {
                     self.call_act_tool(ctx, tool.key.as_str(), &args).await
                 }
@@ -912,6 +1034,9 @@ fn description(name: &str) -> &'static str {
             "Capture a PNG screenshot of the active (or specified) agent browser tab."
         }
         "browser__list_tabs" => "List open agent browser tabs and the active tab id.",
+        "browser__request_sign_in" => {
+            "Ask the person to sign in to a site in Coppice's browser. Use this when a page needs a login you do not have. Pass the page URL and a short reason, then end your turn. Do not type a password, do not ask for credentials, and do not try to log in."
+        }
         "browser__click" => {
             "Click a snapshot ref in the agent browser. Requires admin opt-in and site allowlist. Commit-like clicks (or checkpoint: true) post a chat approval card and are not performed until the human approves."
         }
@@ -976,12 +1101,33 @@ fn input_schema(name: &str) -> Value {
             }),
             &["ref", "key"],
         ),
+        "browser__request_sign_in" => object(
+            json!({
+                "url": { "type": "string", "description": "Site or http(s) URL that needs a sign-in." },
+                "reason": { "type": "string", "description": "Short note of what you were doing and why a sign-in is needed." },
+                "tabId": { "type": "string", "description": "Optional agent tab id." },
+            }),
+            &["url", "reason"],
+        ),
         _ => object(json!({}), &[]),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::sign_in_agent_text;
+    use crate::services::browser_sign_in_service::SignInOutcome;
+
+    #[test]
+    fn a_full_sign_in_cap_does_not_claim_a_card_was_created() {
+        let text = sign_in_agent_text(&SignInOutcome::Limited {
+            host: "example.com".into(),
+        });
+        assert!(text.contains("No sign-in card was created"));
+        assert!(text.contains("Stop and tell the person"));
+        assert!(!text.contains("A card is waiting"));
+    }
+
     use super::*;
     use crate::mcp::token::RunToolScope;
     use std::time::Instant;
@@ -1046,15 +1192,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lists_four_read_only_tools_when_constructed() {
+    async fn lists_read_tools_and_sign_in_when_constructed() {
         let source = test_source("http://127.0.0.1:9", "tok", None);
         let tools = source.list(&scope()).await;
-        assert_eq!(tools.len(), 4);
+        assert_eq!(tools.len(), 5);
         for t in &tools {
             assert!(t.def.name.starts_with("browser__"));
-            assert!(t.def.read_only);
             assert_eq!(t.source, SourceKind::Core);
             assert!(t.plugin_id.is_none());
+            let read = t.def.name != "browser__request_sign_in";
+            assert_eq!(t.def.read_only, read, "{}", t.def.name);
         }
         let names: Vec<_> = tools.iter().map(|t| t.def.name.as_str()).collect();
         assert_eq!(
@@ -1063,7 +1210,8 @@ mod tests {
                 "browser__navigate",
                 "browser__snapshot",
                 "browser__screenshot",
-                "browser__list_tabs"
+                "browser__list_tabs",
+                "browser__request_sign_in"
             ]
         );
     }
@@ -1072,7 +1220,7 @@ mod tests {
     async fn is_browser_act_list_empty_without_opt_in_pool_none() {
         let source = test_source("http://127.0.0.1:9", "tok", None);
         let tools = source.list(&conversation_scope()).await;
-        assert_eq!(tools.len(), 4);
+        assert_eq!(tools.len(), 5);
         assert!(browser_act_names(&tools).is_empty());
     }
 
@@ -1108,6 +1256,116 @@ mod tests {
             listed.iter().all(|t| !t.def.name.starts_with("browser__")),
             "browser tools must be absent, not stubs"
         );
+        assert!(
+            listed
+                .iter()
+                .all(|t| t.def.name != "browser__request_sign_in"),
+            "sign-in is a browser tool and stays out of Compose"
+        );
+    }
+
+    #[tokio::test]
+    async fn sign_in_reads_the_active_tab_without_waiting_out_take_over() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    if req.contains("GET /tabs?peek=1") {
+                        let body = r#"{"activeTabId":"tab-9","tabs":[]}"#;
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                    } else {
+                        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    }
+                });
+            }
+        });
+        let pool = crate::db::shared_test_pool().await.expect("test database");
+        let source = test_source(&format!("http://{addr}"), "tok", Some(pool.clone()));
+        let state = crate::test_state().await;
+        let mut scope = scope();
+        let agent = crate::services::agent_service::AgentService::new(&pool)
+            .create(
+                "Peek",
+                "Operator",
+                &[],
+                "Browse.",
+                Some("claude-code"),
+                None,
+                None,
+                None,
+                Some(true),
+            )
+            .await
+            .expect("agent");
+        let user_id = Id::new();
+        sqlx::query(
+            "INSERT INTO users (id, email, password_hash, role) VALUES ($1, $2, 'x', 'member')",
+        )
+        .bind(user_id)
+        .bind(format!("peek-{user_id}@example.com"))
+        .execute(&pool)
+        .await
+        .expect("user");
+        let session_id = Id::new();
+        sqlx::query("INSERT INTO chat_sessions (id, owner_user_id, agent_id, status) VALUES ($1, $2, $3, 'active')")
+            .bind(session_id)
+            .bind(user_id)
+            .bind(agent.id)
+            .execute(&pool)
+            .await
+            .expect("session");
+        let run_id = Id::new();
+        sqlx::query(
+            "INSERT INTO agent_runs (id, chat_session_id, agent_id, job_type, status, sandbox_profile_id, context_profile) VALUES ($1, $2, $3, 'chat_turn', 'running', 'default', 'conversation')",
+        )
+        .bind(run_id)
+        .bind(session_id)
+        .bind(agent.id)
+        .execute(&pool)
+        .await
+        .expect("run");
+        scope.agent_id = agent.id;
+        scope.run_id = run_id;
+        scope.chat_session_id = Some(session_id);
+        scope.profile = ContextProfile::Conversation;
+        let ctx = crate::mcp::tools::ToolCtx {
+            state: &state,
+            pool: &pool,
+            scope: &scope,
+        };
+        let started = std::time::Instant::now();
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            source.request_sign_in(
+                &ctx,
+                &serde_json::json!({
+                    "url": "https://example.com/login",
+                    "reason": "Need the account."
+                }),
+            ),
+        )
+        .await;
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "sign-in must not wait out Take over"
+        );
+        let text = result.expect("returned").expect("tool result");
+        let rendered = format!("{text:?}");
+        assert!(rendered.contains("example.com"));
     }
 
     #[tokio::test]
@@ -1125,10 +1383,158 @@ mod tests {
             .iter()
             .filter(|t| t.def.name.starts_with("browser__"))
             .collect();
-        assert_eq!(browser_tools.len(), 4);
+        assert_eq!(browser_tools.len(), 5);
         for t in &browser_tools {
-            assert!(t.def.read_only, "{} must be read_only", t.def.name);
+            let read = t.def.name != "browser__request_sign_in";
+            assert_eq!(t.def.read_only, read, "{}", t.def.name);
         }
+    }
+
+    #[tokio::test]
+    async fn registry_lists_sign_in_for_every_browser_read_context() {
+        use crate::mcp::registry::ToolRegistry;
+        let browser = test_source("http://127.0.0.1:9", "tok", None);
+        let registry = ToolRegistry::new(vec![browser]);
+        let cases = [
+            (ContextProfile::Conversation, "chat_turn"),
+            (ContextProfile::HumanChat, "chat_turn"),
+            (ContextProfile::Full, "work_on_ticket"),
+            (ContextProfile::HumanAgent, "work_on_ticket"),
+            (ContextProfile::Full, "plan_ticket"),
+            (ContextProfile::Full, "verify_parent"),
+            (ContextProfile::KnowledgeCompaction, "knowledge_compaction"),
+        ];
+        for (profile, job) in cases {
+            let mut run_scope = scope();
+            run_scope.profile = profile;
+            run_scope.job_type = job.into();
+            let listed = registry.tools_for(&run_scope).await;
+            assert!(
+                listed
+                    .iter()
+                    .any(|tool| tool.def.name == "browser__navigate"),
+                "{job} lost the browser read tools"
+            );
+            assert!(
+                listed
+                    .iter()
+                    .any(|tool| tool.def.name == "browser__request_sign_in"),
+                "{job} dropped browser__request_sign_in"
+            );
+        }
+        let mut plan = scope();
+        plan.job_type = "plan_plugin_build".into();
+        let listed = registry.tools_for(&plan).await;
+        assert!(listed
+            .iter()
+            .all(|tool| tool.def.name != "browser__request_sign_in"));
+    }
+
+    #[tokio::test]
+    async fn a_chat_run_can_request_sign_in_and_gets_a_card() {
+        use crate::mcp::protocol::ToolContent;
+        use crate::mcp::registry::ToolRegistry;
+        use crate::mcp::source::{CoreToolSource, SkillToolSource};
+        let pool = crate::db::shared_test_pool().await.expect("test database");
+        let _ = crate::db::truncate_test_workspace(&pool).await;
+        let agent = crate::services::agent_service::AgentService::new(&pool)
+            .create(
+                "Chat signer",
+                "Operator",
+                &[],
+                "Browse.",
+                Some("opencode"),
+                None,
+                None,
+                None,
+                Some(true),
+            )
+            .await
+            .expect("agent");
+        let user_id = Id::new();
+        sqlx::query(
+            "INSERT INTO users (id, email, password_hash, role) VALUES ($1, $2, 'x', 'member')",
+        )
+        .bind(user_id)
+        .bind(format!("chat-sign-{user_id}@example.com"))
+        .execute(&pool)
+        .await
+        .expect("user");
+        let session_id = Id::new();
+        sqlx::query(
+            "INSERT INTO chat_sessions (id, owner_user_id, agent_id, status) VALUES ($1, $2, $3, 'active')",
+        )
+        .bind(session_id)
+        .bind(user_id)
+        .bind(agent.id)
+        .execute(&pool)
+        .await
+        .expect("session");
+        let run_id = Id::new();
+        sqlx::query(
+            "INSERT INTO agent_runs (id, chat_session_id, agent_id, job_type, status, sandbox_profile_id, context_profile) VALUES ($1, $2, $3, 'chat_turn', 'running', 'default', 'conversation')",
+        )
+        .bind(run_id)
+        .bind(session_id)
+        .bind(agent.id)
+        .execute(&pool)
+        .await
+        .expect("run");
+        let mut run_scope = conversation_scope();
+        run_scope.agent_id = agent.id;
+        run_scope.run_id = run_id;
+        run_scope.chat_session_id = Some(session_id);
+        let base = crate::test_state().await;
+        let state = std::sync::Arc::new(crate::AppState {
+            db: Some(pool.clone()),
+            ..(*base).clone()
+        });
+        let registry = ToolRegistry::new(vec![
+            std::sync::Arc::new(CoreToolSource),
+            std::sync::Arc::new(SkillToolSource),
+            test_source("http://127.0.0.1:9", "tok", Some(pool.clone())),
+        ]);
+        let result = registry
+            .call(
+                &state,
+                &run_scope,
+                "browser__request_sign_in",
+                json!({
+                    "url": "http://leaflet.test:8099/dashboard",
+                    "reason": "The dashboard is behind a login."
+                }),
+            )
+            .await;
+        assert!(!result.is_error, "{result:?}");
+        let ToolContent::Text(text) = &result.content[0] else {
+            panic!("expected text");
+        };
+        assert!(text.contains("leaflet.test:8099"));
+        let (status, url): (String, String) =
+            sqlx::query_as("SELECT status, url FROM browser_sign_in_requests WHERE run_id = $1")
+                .bind(run_id)
+                .fetch_one(&pool)
+                .await
+                .expect("request");
+        assert_eq!(status, "pending");
+        assert_eq!(url, "http://leaflet.test:8099/dashboard");
+        let row = sqlx::query(
+            "SELECT body, action_metadata FROM chat_messages WHERE session_id = $1 AND role = 'agent'",
+        )
+        .bind(session_id)
+        .fetch_one(&pool)
+        .await
+        .expect("card");
+        let body: String = row.get("body");
+        assert!(body.is_empty());
+        let meta: serde_json::Value = row.get("action_metadata");
+        assert_eq!(meta["proposals"][0]["type"], "browser_sign_in");
+        assert_eq!(meta["proposals"][0]["status"], "pending");
+        assert_eq!(meta["proposals"][0]["host"], "leaflet.test:8099");
+        assert_eq!(
+            meta["proposals"][0]["url"],
+            "http://leaflet.test:8099/dashboard"
+        );
     }
 
     #[tokio::test]

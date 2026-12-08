@@ -124,7 +124,26 @@ pub fn build_substatus_display(
     agent_name: Option<&str>,
 ) -> Option<SubstatusDisplay> {
     let s = substatus?;
-    let label = substatus_label(s).to_string();
+    let kind = metadata
+        .as_ref()
+        .and_then(|m| m.get("kind"))
+        .and_then(|v| v.as_str());
+    let sign_in = kind == Some(crate::domain::browser_sign_in::KIND)
+        || kind == Some(crate::domain::browser_sign_in::CANCELLED_KIND);
+    let ended = kind == Some(crate::domain::browser_sign_in::EXPIRED_KIND)
+        || kind == Some(crate::domain::browser_sign_in::FAILED_KIND);
+    let label = if sign_in && s == Substatus::WaitingForHuman {
+        crate::domain::browser_sign_in::NEEDS_YOU_LABEL.to_string()
+    } else if ended && s == Substatus::WaitingForHuman {
+        metadata
+            .as_ref()
+            .and_then(|m| m.get("reason"))
+            .and_then(|v| v.as_str())
+            .unwrap_or(crate::domain::browser_sign_in::SIGN_IN_FAILED)
+            .to_string()
+    } else {
+        substatus_label(s).to_string()
+    };
     let detail = match s {
         Substatus::WaitingForAgent => agent_name.map(String::from),
         Substatus::BlockedByMissingSecret => metadata
@@ -137,11 +156,17 @@ pub fn build_substatus_display(
             .and_then(|m| m.get("capability"))
             .and_then(|v| v.as_str())
             .map(String::from),
-        Substatus::WaitingForHuman | Substatus::WaitingForOwner => metadata
-            .as_ref()
-            .and_then(|m| m.get("reason"))
-            .and_then(|v| v.as_str())
-            .map(String::from),
+        Substatus::WaitingForHuman | Substatus::WaitingForOwner => {
+            if ended {
+                None
+            } else {
+                metadata
+                    .as_ref()
+                    .and_then(|m| m.get("reason"))
+                    .and_then(|v| v.as_str())
+                    .map(String::from)
+            }
+        }
         _ => None,
     };
     Some(SubstatusDisplay { label, detail })
@@ -185,5 +210,35 @@ mod tests {
     fn display_waiting_for_agent_uses_generic_label() {
         let label = substatus_label(Substatus::WaitingForAgent);
         assert_eq!(label, "Waiting for agent");
+    }
+
+    #[test]
+    fn browser_sign_in_displays_needs_you() {
+        let display = build_substatus_display(
+            Some(Substatus::WaitingForHuman),
+            &Some(serde_json::json!({
+                "kind": "browser_sign_in",
+                "reason": "Sign in to substack.com"
+            })),
+            None,
+        )
+        .unwrap();
+        assert_eq!(display.label, "Needs you");
+        assert_eq!(display.detail.as_deref(), Some("Sign in to substack.com"));
+    }
+
+    #[test]
+    fn sign_in_ended_displays_the_note() {
+        let display = build_substatus_display(
+            Some(Substatus::WaitingForHuman),
+            &Some(serde_json::json!({
+                "kind": "browser_sign_in_expired",
+                "reason": "Sign-in expired"
+            })),
+            None,
+        )
+        .unwrap();
+        assert_eq!(display.label, "Sign-in expired");
+        assert!(display.detail.is_none());
     }
 }

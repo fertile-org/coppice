@@ -81,6 +81,13 @@ impl<'a> StageOwnerService<'a> {
                 .assign_agent(ticket_id, Some(owner_id))
                 .await?;
         }
+        if crate::services::browser_sign_in_service::BrowserSignInService::new(self.pool)
+            .ticket_is_waiting(ticket_id)
+            .await
+            .unwrap_or(true)
+        {
+            return Ok(());
+        }
 
         match RunService::new(self.pool)
             .start_run_for_agent(

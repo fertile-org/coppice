@@ -6,7 +6,11 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Navigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { Navigate, useSearchParams } from 'react-router-dom';
+import { notifyBrowserHandBack, refreshAfterSignIn, rememberSignInTakeover } from './BrowserSignInCard';
+import { hostsDiffer, signInOpenUrl } from './signInUrl';
+import { useToast } from '../../components/ToastProvider';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import {
@@ -36,8 +40,15 @@ export function BrowserPage() {
   const [state, setState] = useState<AgentBrowserState>(EMPTY_STATE);
   const [address, setAddress] = useState('');
   const [helpOpen, setHelpOpen] = useState(false);
+  const [params] = useSearchParams();
   const contentRef = useRef<HTMLDivElement>(null);
   const submitting = useRef(false);
+  const openedTab = useRef<string | null>(null);
+  const requestedTab = params.get('tab');
+  const requestedUrl = params.get('url');
+  const signInRequest = params.get('signIn');
+  const toast = useToast();
+  const queryClient = useQueryClient();
 
   const onState = useEffectEvent((next: AgentBrowserState) => {
     setState(next);
@@ -61,6 +72,35 @@ export function BrowserPage() {
       void bridge.hide();
     };
   }, [bridge]);
+
+  useEffect(() => {
+    if (!bridge || (!requestedTab && !requestedUrl)) return;
+    const key = `${requestedTab ?? ''}|${requestedUrl ?? ''}`;
+    if (openedTab.current === key) return;
+    openedTab.current = key;
+    void (async () => {
+      const before = await bridge.getState();
+      let opened = false;
+      const targetUrl = requestedUrl ? signInOpenUrl(requestedUrl) : null;
+      if (requestedTab) {
+        const tab = await bridge.selectTab(requestedTab);
+        if (tab) {
+          opened = true;
+          if (targetUrl && hostsDiffer(tab.url, targetUrl)) {
+            await bridge.navigate(requestedTab, targetUrl);
+          }
+        }
+      }
+      if (!opened && targetUrl) {
+        await bridge.createTab(targetUrl);
+        opened = true;
+      }
+      if (!opened) return;
+      await bridge.takeOver();
+      // A take-over that was already in progress belongs to someone else.
+      if (signInRequest && !before.paused) rememberSignInTakeover(signInRequest);
+    })();
+  }, [bridge, requestedTab, requestedUrl, signInRequest]);
 
   useEffect(() => {
     if (!bridge || !contentRef.current) return;
@@ -271,9 +311,25 @@ export function BrowserPage() {
           <Button
             type="button"
             className="min-h-11"
-            onClick={() =>
-              void (state.paused ? bridge.handBack() : bridge.takeOver())
-            }
+            onClick={() => {
+              if (!state.paused) {
+                void bridge.takeOver();
+                return;
+              }
+              const url = activeTab(state)?.url;
+              void bridge.handBack().then(async () => {
+                await refreshAfterSignIn(queryClient);
+                const result = await notifyBrowserHandBack(url).catch(() => ({
+                  matched: -1,
+                  pending: 0,
+                }));
+                if (result.matched === 0 && result.pending > 0) {
+                  toast.info(
+                    'No sign-in was waiting for this site. If you signed in, use Done on the sign-in card.',
+                  );
+                }
+              });
+            }}
           >
             {state.paused ? 'Hand back' : 'Take over'}
           </Button>

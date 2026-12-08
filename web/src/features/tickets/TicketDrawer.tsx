@@ -9,6 +9,7 @@ import {
 } from '../connectors/signInHelp';
 import { LiveRunView } from '../runs/LiveRunView';
 import { FilePreviewProvider } from '../files/FilePreviewProvider';
+import { signInBlocksRun, TicketBrowserSignIns, useTicketBrowserSignIns } from '../browser/BrowserSignInCard';
 import { TicketDetailPanel } from './TicketDetailPanel';
 import { TicketMetadataPanel } from './TicketMetadataPanel';
 import { TicketRunsTab } from './TicketRunsTab';
@@ -268,7 +269,11 @@ function TicketDrawerPanel({
       : null);
   const genericActionError =
     actionError && !signedOutFromError ? actionError : null;
-  const runAgentDisabledReason = isArchived
+  const signIns = useTicketBrowserSignIns(ticket?.id);
+  const signInWaiting = (signIns.data ?? []).some((card) => signInBlocksRun(card.status));
+  const runAgentDisabledReason = signInWaiting
+    ? 'Waiting for you to sign in. Use the sign-in card.'
+    : isArchived
     ? 'Unarchive this ticket before running an agent.'
     : !ticket?.assigneeAgentId
       ? 'Assign an agent before running.'
@@ -312,7 +317,7 @@ function TicketDrawerPanel({
   });
 
   async function handleRunAgent() {
-    if (!canRunAgent || hasActiveRun) return;
+    if (!canRunAgent || hasActiveRun || signInWaiting) return;
     setActionError(null);
     try {
       await runAgent.mutateAsync();
@@ -379,10 +384,13 @@ function TicketDrawerPanel({
               <TicketStatusBadge status={ticket.status} />
               {ticket.substatusDisplay && (
                 <span
-                  className="inline-flex items-center rounded-full border border-border bg-surface px-2.5 py-0.5 font-body text-xs text-text-secondary"
+                  className="inline-flex max-w-full items-center rounded-full border border-border bg-surface px-2.5 py-0.5 font-body text-xs text-text-secondary"
                   title={ticket.substatusDisplay.detail}
                 >
-                  {ticket.substatusDisplay.label}
+                  {ticket.substatusMetadata?.kind === 'browser_sign_in' &&
+                  ticket.substatusDisplay.detail
+                    ? `${ticket.substatusDisplay.label} · ${ticket.substatusDisplay.detail}`
+                    : ticket.substatusDisplay.label}
                 </span>
               )}
             </div>
@@ -419,7 +427,7 @@ function TicketDrawerPanel({
                 <Button
                   type="button"
                   onClick={() => void handleRunAgent()}
-                  disabled={!canRunAgent || hasActiveRun || headerBusy}
+                  disabled={!canRunAgent || hasActiveRun || signInWaiting || headerBusy}
                   title={runAgentDisabledReason ?? undefined}
                   className="px-3 py-1.5"
                 >
@@ -537,6 +545,12 @@ function TicketDrawerPanel({
         )}
 
         {ticket && !detailLoaded && tab === 'detail' && <TicketDetailSkeleton />}
+
+        {ticket && (
+          <div className="px-6 pt-4">
+            <TicketBrowserSignIns ticketId={ticket.id} />
+          </div>
+        )}
 
         {ticket && detailLoaded && tab === 'detail' && (
           <div className="grid h-full gap-0 md:grid-cols-[minmax(0,1fr)_minmax(0,calc(16rem+50px))]">

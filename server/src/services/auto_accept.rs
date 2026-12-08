@@ -6,8 +6,6 @@ use crate::domain::Id;
 
 use std::sync::Arc;
 
-use sqlx::PgPool;
-use time::OffsetDateTime;
 use crate::domain::comment::{AuthorType, CommentIntent};
 use crate::domain::substatus::TicketStatus;
 use crate::services::accept_service::{AcceptError, AcceptService};
@@ -16,6 +14,8 @@ use crate::services::git_flow::Actor;
 use crate::services::ticket_git_service::{TicketGitError, TicketGitService};
 use crate::services::ticket_service::{TicketError, TicketService, TicketWithDisplay};
 use crate::AppState;
+use sqlx::PgPool;
+use time::OffsetDateTime;
 
 /// Why a flagged ticket still waits for a person. Checked in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,6 +133,20 @@ pub async fn try_auto_accept(state: &Arc<AppState>, ticket_id: Id) -> Result<boo
     let ticket = TicketService::new(pool).get(ticket_id).await?;
     if ticket.ticket.status != TicketStatus::WaitForFinalReview {
         return Ok(false);
+    }
+    match crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+        .ticket_is_waiting(ticket_id)
+        .await
+    {
+        Ok(true) => {
+            tracing::info!(%ticket_id, "sign-in still open; not auto-accepting");
+            return Ok(false);
+        }
+        Ok(false) => {}
+        Err(err) => {
+            tracing::warn!(%ticket_id, error = %err, "sign-in check failed; not auto-accepting");
+            return Ok(false);
+        }
     }
     let facts = load_facts(state, pool, &ticket)
         .await

@@ -13,7 +13,11 @@ pub enum AppEvent {
     #[serde(rename = "agent_run.started")]
     AgentRunStarted {
         run_id: Id,
-        ticket_id: Id,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ticket_id: Option<Id>,
+        /// Set for a chat follow-up so the chat list can attach the live stream.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        chat_session_id: Option<Id>,
         agent_id: Id,
         status: String,
     },

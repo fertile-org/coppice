@@ -32,6 +32,7 @@ import { cn } from '../../lib/utils';
 import { useBoards } from '../boards/useBoards';
 import { CommentAttachments } from '../tickets/CommentAttachments';
 import { useOpenTicket } from '../tickets/useOpenTicket';
+import { BrowserSignInCard } from '../browser/BrowserSignInCard';
 import {
   useAcceptChatProposal,
   usePostChatMessage,
@@ -732,6 +733,26 @@ function ChatProposalCard({
         proposal={proposal}
         messageId={messageId}
         context={context}
+      />
+    );
+  }
+  if (proposal.type === 'browser_sign_in') {
+    if (proposal.status === 'dismissed') return null;
+    return (
+      <BrowserSignInCard
+        id={proposal.id}
+        summary={proposal.summary ?? 'Waiting for you to sign in'}
+        reason={proposal.reason}
+        url={proposal.url}
+        tabId={proposal.tabId}
+        status={
+          proposal.status === 'executed' ||
+          proposal.status === 'rejected' ||
+          proposal.status === 'running'
+            ? proposal.status
+            : 'pending'
+        }
+        sessionId={context.sessionId}
       />
     );
   }

@@ -94,6 +94,11 @@ export function startAgentBrowserBridge({
       const path = url.pathname;
       const method = req.method ?? 'GET';
 
+      if (method === 'GET' && path === '/tabs' && url.searchParams.get('peek') === '1') {
+        sendJson(res, 200, agentBrowser.getState());
+        return;
+      }
+
       if ((method === 'GET' || method === 'POST') && path === '/tabs') {
         const body = method === 'POST' ? await readJson(req) : {};
         const result = await runBridgeOp(

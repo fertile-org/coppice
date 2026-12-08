@@ -47,8 +47,7 @@ use crate::services::ticket_thread;
 use crate::services::workflow_service::WorkflowService;
 use crate::services::worktree_service::{
     compute_paths, ensure_ticket_branch_name, finalize_worktree_git, format_git_comment_footer,
-    git_head_sha,
-    sync_worktree_to_branch_tip, GitAuthor, WorktreeService,
+    git_head_sha, sync_worktree_to_branch_tip, GitAuthor, WorktreeService,
 };
 use crate::util::error_format::format_job_error;
 use crate::util::truncate::truncate_with_ellipsis;
@@ -92,6 +91,23 @@ pub fn spawn_workers(state: Arc<AppState>) {
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         });
+    }
+}
+
+async fn dispatch_sign_in_follow_ups(state: &AppState, pool: &sqlx::PgPool, run: &AgentRun) {
+    match crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+        .dispatch_after_run(run.agent_id, run.ticket_id, run.chat_session_id)
+        .await
+    {
+        Ok(dispatch) => {
+            crate::services::browser_sign_in_service::publish_sign_in_effects(
+                state, pool, &dispatch,
+            )
+            .await;
+        }
+        Err(err) => {
+            tracing::warn!(run_id = %run.id, error = %err, "browser sign-in follow-up was not started");
+        }
     }
 }
 
@@ -173,7 +189,10 @@ async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<(
         None => execute_job_catching_panic(state, pool, &run_svc, &run, job.id).await,
     };
     match executed {
-        Ok(()) => job_svc.mark_done(job.id).await?,
+        Ok(()) => {
+            job_svc.mark_done(job.id).await?;
+            dispatch_sign_in_follow_ups(state, pool, &run).await;
+        }
         Err(err) if err.downcast_ref::<JobCancelled>().is_some() => {
             state.run_streams.remove(run.id);
             // Early is_cancelled in execute_job never reaches execute_plugin_build.
@@ -187,12 +206,12 @@ async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<(
                     .handle_terminal_run(&cancelled_run)
                     .await;
             }
+            dispatch_sign_in_follow_ups(state, pool, &run).await;
         }
         Err(err) => {
             state.run_streams.remove(run.id);
             let is_check = run.job_type == crate::domain::connector_check::JOB_TYPE_CONNECTOR_CHECK;
-            let is_plugin_build =
-                crate::domain::plugin_build::is_plugin_build_job(&run.job_type);
+            let is_plugin_build = crate::domain::plugin_build::is_plugin_build_job(&run.job_type);
             let message = if is_check {
                 connector_check::sanitize_run_error(&err)
             } else {
@@ -244,6 +263,7 @@ async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<(
                             Some(message),
                         )
                         .await;
+                        dispatch_sign_in_follow_ups(state, pool, &run).await;
                     }
                     Err(finish_err) => {
                         if run_svc.is_cancelled(run.id).await.unwrap_or(false) {
@@ -299,17 +319,11 @@ async fn fail_check_for_run(pool: &PgPool, run_id: Id, failure: &str) {
 }
 
 /// Revert plugin-build status after a failed/cancelled run without discard.
-async fn revert_plugin_build_on_fail(
-    pool: &PgPool,
-    state: &AppState,
-    run_id: Id,
-    job_type: &str,
-) {
-    let builds =
-        crate::services::plugin_build_service::PluginBuildService::new(
-            pool,
-            state.config.agent.worktrees_path.clone(),
-        );
+async fn revert_plugin_build_on_fail(pool: &PgPool, state: &AppState, run_id: Id, job_type: &str) {
+    let builds = crate::services::plugin_build_service::PluginBuildService::new(
+        pool,
+        state.config.agent.worktrees_path.clone(),
+    );
     let Ok(build_id) = builds.build_id_for_run(run_id).await else {
         return;
     };
@@ -481,7 +495,8 @@ async fn execute_job(
 
     state.event_bus.publish(AppEvent::AgentRunStarted {
         run_id: run.id,
-        ticket_id,
+        ticket_id: Some(ticket_id),
+        chat_session_id: run.chat_session_id,
         agent_id: run.agent_id,
         status: "running".into(),
     });
@@ -524,7 +539,7 @@ async fn execute_job(
     let thread_excerpt_ref = thread_excerpt_owned.as_deref();
 
     let trigger_posted_at: Option<String>;
-    let trigger_body: Option<String>;
+    let mut trigger_body: Option<String>;
     if let Some(comment_id) = run.trigger_comment_id {
         let trigger = CommentService::new(pool)
             .get(comment_id)
@@ -535,6 +550,13 @@ async fn execute_job(
     } else {
         trigger_posted_at = None;
         trigger_body = None;
+    }
+    if let Ok(Some(brief)) =
+        crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+            .follow_up_prompt(run.id, run.trigger_comment_id)
+            .await
+    {
+        trigger_body = Some(brief);
     }
 
     let human_request = match (
@@ -759,27 +781,36 @@ async fn execute_job(
 
     let session_created_tx =
         if crate::providers::descriptor(connector_name).is_some_and(|d| d.caps.session_events) {
-            let (tx, mut rx) = watch::channel(String::new());
+            let (tx, rx) = watch::channel(String::new());
             let pool = pool.clone();
             let run_id = run.id;
             let connector = connector_name.to_string();
-            tokio::spawn(async move {
-                if rx.changed().await.is_ok() {
-                    let sid = rx.borrow().clone();
-                    if !sid.is_empty() {
-                        let _ = RunService::new(&pool)
-                            .set_session_id(run_id, &sid, &connector)
-                            .await;
-                    }
-                }
-            });
+            tokio::spawn(persist_session_updates(rx, pool, run_id, connector));
             Some(tx)
         } else {
             None
         };
 
-    let provider_result = connector
-        .run(AgentRunInput {
+    let sign_in_session =
+        if crate::domain::browser_sign_in::follow_up_uses_session_resume(connector_name, false) {
+            crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+                .resume_session_for_follow_up(run.id)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+    let resume_session_id = if sign_in_session.is_some() {
+        sign_in_session
+    } else {
+        load_resume_session_id(pool, run, connector_name).await
+    };
+    let ticket_input = |resume: Option<String>,
+                        cancel: watch::Receiver<bool>,
+                        created: Option<watch::Sender<String>>|
+     -> AgentRunInput {
+        AgentRunInput {
             agent_id: run.agent_id.to_string(),
             agent_key: agent_key.clone(),
             agent_role: agent.role.clone(),
@@ -787,7 +818,7 @@ async fn execute_job(
             ticket_id: Some(ticket_id.to_string()),
             ticket_status: Some(ticket.ticket.status),
             context_profile: run.context_profile,
-            context_path,
+            context_path: context_path.clone(),
             run_id: Some(run.id.to_string()),
             chat_session_id: None,
             artifacts_dir: Some(state.config.storage.artifacts_dir.clone()),
@@ -795,14 +826,35 @@ async fn execute_job(
             model: agent.model.clone(),
             thinking_level: agent.thinking_level,
             stream: Some(stream.clone()),
-            cancel_rx: Some(cancel_rx),
-            session_created_tx,
-            resume_context,
-            resume_session_id: load_resume_session_id(pool, run, connector_name).await,
+            cancel_rx: Some(cancel),
+            session_created_tx: created,
+            resume_context: resume_context.clone(),
+            resume_session_id: resume,
             read_only_tools: false,
             mcp: Some(grant.access.clone()),
-        })
+        }
+    };
+    let session_for_retry = session_created_tx.clone();
+    let mut provider_result = connector
+        .run(ticket_input(
+            resume_session_id.clone(),
+            cancel_rx.clone(),
+            session_created_tx,
+        ))
         .await;
+    if resume_session_id.is_some() {
+        if let Err(ref err) = provider_result {
+            if is_resume_session_invalid(err) {
+                tracing::info!(
+                    connector = connector_name,
+                    "ticket resume invalid, retrying without the session"
+                );
+                provider_result = connector
+                    .run(ticket_input(None, cancel_rx, session_for_retry))
+                    .await;
+            }
+        }
+    }
     crate::services::run_service::record_reported_model(pool, run.id, &stream).await;
     if crate::services::usage_service::record_usage(pool, run.id, &stream).await {
         crate::events::publish::publish_usage_updated(&state.event_bus, ticket_id, run.id);
@@ -864,7 +916,17 @@ async fn execute_job(
         result_contract::apply_agent_result(&result)
     }
     .map_err(|err| anyhow::anyhow!("apply agent result: {err}"))?;
-    if run.job_type == "respond_to_mention" && apply.run_status == RunStatus::Succeeded {
+    let sign_in_held = crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+        .run_is_waiting(run.id)
+        .await
+        .unwrap_or(false)
+        || crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+            .ticket_is_waiting(ticket_id)
+            .await
+            .unwrap_or(false);
+    if sign_in_held {
+        apply.comment.intent = CommentIntent::SystemEvent;
+    } else if run.job_type == "respond_to_mention" && apply.run_status == RunStatus::Succeeded {
         apply.comment.intent = CommentIntent::ClarificationAnswer;
     } else if run.job_type == "work_on_ticket"
         && apply.run_status == RunStatus::Succeeded
@@ -1316,13 +1378,20 @@ async fn execute_chat_turn(
         "chat turn started"
     );
 
-    let (human_body, human_has_attachments) = if let Some(mid) = run.chat_message_id {
+    let (loaded_body, human_has_attachments) = if let Some(mid) = run.chat_message_id {
         ChatService::new(pool)
             .render_message(mid)
             .await
             .context("load triggering human message")?
     } else {
         (String::new(), false)
+    };
+    let human_body = match crate::services::browser_sign_in_service::BrowserSignInService::new(pool)
+        .follow_up_prompt(run.id, None)
+        .await
+    {
+        Ok(Some(brief)) => brief,
+        _ => loaded_body,
     };
 
     ChatService::new(pool)
@@ -1835,6 +1904,27 @@ fn should_capture_criteria_results(
     true
 }
 
+/// Keep the latest non-empty session id, including one emitted by a resume retry.
+async fn persist_session_updates(
+    mut rx: watch::Receiver<String>,
+    pool: sqlx::PgPool,
+    run_id: Id,
+    connector: String,
+) {
+    loop {
+        if rx.changed().await.is_err() {
+            break;
+        }
+        let sid = rx.borrow().clone();
+        if sid.is_empty() {
+            continue;
+        }
+        let _ = RunService::new(&pool)
+            .set_session_id(run_id, &sid, &connector)
+            .await;
+    }
+}
+
 fn should_finalize_run_git(
     run: &crate::domain::run::AgentRun,
     agent: &crate::domain::agent::Agent,
@@ -1956,6 +2046,90 @@ fn append_index(markdown: &mut String, index: Result<Option<String>, sqlx::Error
 mod tests {
     use super::*;
     use crate::domain::agent::Agent;
+    #[tokio::test]
+    async fn a_resume_retry_records_the_new_session_id() {
+        let pool = crate::db::shared_test_pool().await.expect("test database");
+        let agent = AgentService::new(&pool)
+            .create(
+                "Resume",
+                "Operator",
+                &[],
+                "You work.",
+                Some("claude-code"),
+                None,
+                None,
+                None,
+                Some(true),
+            )
+            .await
+            .expect("agent");
+        let board_id = Id::new();
+        sqlx::query("INSERT INTO boards (id, name, slug) VALUES ($1, 'Board', $2)")
+            .bind(board_id)
+            .bind(format!("board-{board_id}"))
+            .execute(&pool)
+            .await
+            .expect("board");
+        let ticket_id = Id::new();
+        sqlx::query(
+            "INSERT INTO tickets (id, board_id, title, status, created_by) VALUES ($1, $2, 'Work', 'in_progress', 'test')",
+        )
+        .bind(ticket_id)
+        .bind(board_id)
+        .execute(&pool)
+        .await
+        .expect("ticket");
+        let run_id = Id::new();
+        sqlx::query(
+            r#"
+            INSERT INTO agent_runs (
+                id, ticket_id, agent_id, job_type, status, sandbox_profile_id, context_profile
+            )
+            VALUES ($1, $2, $3, 'work_on_ticket', 'running', 'default', 'full')
+            "#,
+        )
+        .bind(run_id)
+        .bind(ticket_id)
+        .bind(agent.id)
+        .execute(&pool)
+        .await
+        .expect("run");
+        let (tx, rx) = watch::channel(String::new());
+        let handle = tokio::spawn(persist_session_updates(
+            rx,
+            pool.clone(),
+            run_id,
+            "claude-code".into(),
+        ));
+        tx.send("stale-session".into()).expect("stale");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let sid: Option<String> =
+                sqlx::query_scalar("SELECT session_id FROM agent_runs WHERE id = $1")
+                    .bind(run_id)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("session");
+            if sid.as_deref() == Some("stale-session") {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "stale session was not stored"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tx.send("fresh-session".into()).expect("fresh");
+        drop(tx);
+        handle.await.expect("recorder");
+        let sid: String = sqlx::query_scalar("SELECT session_id FROM agent_runs WHERE id = $1")
+            .bind(run_id)
+            .fetch_one(&pool)
+            .await
+            .expect("final session");
+        assert_eq!(sid, "fresh-session");
+    }
+
     #[test]
     fn index_query_failure_does_not_fail_the_run() {
         let mut markdown = "# Agent\n".to_string();

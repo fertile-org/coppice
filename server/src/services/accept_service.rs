@@ -99,6 +99,13 @@ impl<'a> AcceptService<'a> {
                 TicketError::AlreadyAccepted => AcceptError::Conflict,
                 other => AcceptError::Ticket(other),
             })?;
+        if let Err(err) =
+            crate::services::browser_sign_in_service::BrowserSignInService::new(self.pool)
+                .cancel_open_for_ticket(ticket_id, "Sign-in cancelled because the ticket is done.")
+                .await
+        {
+            tracing::warn!(%ticket_id, error = %err, "could not cancel an open sign-in");
+        }
         self.state.event_bus.publish(AppEvent::CommentCreated {
             comment_id,
             ticket_id,

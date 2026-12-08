@@ -143,6 +143,24 @@ describe('TicketCard assignee and priority', () => {
     expect(resolveAssigneeName('missing', agents)).toBe('Unknown agent');
   });
 
+  it('shows a short sign-in label and keeps the full reason in the tooltip', () => {
+    renderCard(undefined, {
+      substatus: 'waiting_for_human',
+      substatusMetadata: { kind: 'browser_sign_in' },
+      substatusDisplay: {
+        label: 'Needs you',
+        detail: 'Waiting for you to sign in to substack.com',
+      },
+    });
+    const pill = screen.getByText('Needs you · Sign in');
+    expect(pill).toBeVisible();
+    expect(pill.parentElement).toHaveAttribute(
+      'title',
+      'Waiting for you to sign in to substack.com',
+    );
+    expect(screen.queryByText(/Waiting for you to sign in/)).toBeNull();
+  });
+
   it('styles substatus pills', () => {
     renderCard(undefined, {
       substatus: 'blocked_by_error',

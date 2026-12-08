@@ -1,4 +1,3 @@
-use crate::domain::Id;
 use crate::copy::plan::NO_PM;
 use crate::domain::comment::AuthorType;
 use crate::domain::connector_check::JOB_TYPE_CONNECTOR_CHECK;
@@ -12,6 +11,7 @@ use crate::domain::slug::slugify;
 use crate::domain::substatus::{validate_status_substatus_combo, TicketStatus};
 use crate::domain::ticket::{status_from_str, status_to_str, substatus_from_str};
 use crate::domain::workflow::is_pm_identity;
+use crate::domain::Id;
 use crate::mcp::token::TokenService;
 use crate::sandbox::permissive::PROFILE_ID;
 use crate::services::agent_service::AgentError;
@@ -193,6 +193,17 @@ impl<'a> RunService<'a> {
     }
 
     pub async fn start_run(&self, ticket_id: Id) -> Result<AgentRun, RunError> {
+        match crate::services::browser_sign_in_service::BrowserSignInService::new(self.pool)
+            .ticket_is_waiting(ticket_id)
+            .await
+        {
+            Ok(false) => {}
+            Ok(true) | Err(_) => {
+                return Err(RunError::Validation(
+                    crate::domain::browser_sign_in::SIGN_IN_BLOCKS_RUN.into(),
+                ));
+            }
+        }
         let ticket = TicketService::new(self.pool).get(ticket_id).await?;
 
         let agent_id = ticket
@@ -492,8 +503,7 @@ impl<'a> RunService<'a> {
         self.revoke_run_tokens(run_id).await;
         JobService::new(self.pool).cancel_for_run(run_id).await?;
 
-        if was_queued == "queued"
-            && crate::domain::plugin_build::is_plugin_build_job(&was_job_type)
+        if was_queued == "queued" && crate::domain::plugin_build::is_plugin_build_job(&was_job_type)
         {
             if let Some(build_id) = plugin_build_id {
                 // worktrees_root unused by on_run_terminal.
@@ -789,6 +799,23 @@ impl<'a> RunService<'a> {
         .fetch_optional(&mut **tx)
         .await?
         .ok_or_else(|| RunError::Validation("ticket not found".into()))?;
+
+        sqlx::query(
+            r#"
+            UPDATE tickets
+            SET substatus = NULL, substatus_metadata = NULL
+            WHERE id = $1
+              AND substatus = 'waiting_for_human'
+              AND substatus_metadata->>'kind' IN (
+                'browser_sign_in_cancelled',
+                'browser_sign_in_expired',
+                'browser_sign_in_failed'
+              )
+            "#,
+        )
+        .bind(ticket_id)
+        .execute(&mut **tx)
+        .await?;
 
         let status_str: String = row.get("status");
         let current = status_from_str(&status_str).unwrap_or(TicketStatus::Backlog);
@@ -1367,10 +1394,7 @@ impl<'a> RunService<'a> {
         Ok(rows.iter().map(row_to_run).collect())
     }
 
-    pub async fn agent_connector_for_run(
-        &self,
-        agent_id: Id,
-    ) -> Result<Option<String>, RunError> {
+    pub async fn agent_connector_for_run(&self, agent_id: Id) -> Result<Option<String>, RunError> {
         sqlx::query_scalar("SELECT connector FROM agents WHERE id = $1")
             .bind(agent_id)
             .fetch_optional(self.pool)

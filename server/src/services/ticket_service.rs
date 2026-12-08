@@ -1,4 +1,3 @@
-use crate::domain::Id;
 use crate::domain::substatus::{
     build_substatus_display, validate_status_substatus_combo, Substatus, SubstatusDisplay,
     TicketStatus,
@@ -8,6 +7,7 @@ use crate::domain::ticket::{
     substatus_to_str, Ticket, TicketPriority,
 };
 use crate::domain::workflow::{PendingRecommendation, PendingSplitRecommendation};
+use crate::domain::Id;
 use crate::knowledge::fts::build_tsquery;
 use crate::services::human_review_service::{HumanReview, HumanReviewService};
 use crate::services::review_capacity::ReviewCapacityService;
@@ -108,6 +108,21 @@ pub enum TicketError {
     AlreadyAccepted,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+}
+
+/// A sign-in note that already ended. A later status change can clear it.
+fn terminal_sign_in_note(metadata: &Option<serde_json::Value>) -> bool {
+    matches!(
+        metadata
+            .as_ref()
+            .and_then(|value| value.get("kind"))
+            .and_then(|value| value.as_str()),
+        Some(
+            crate::domain::browser_sign_in::CANCELLED_KIND
+                | crate::domain::browser_sign_in::EXPIRED_KIND
+                | crate::domain::browser_sign_in::FAILED_KIND
+        )
+    )
 }
 
 /// The approved plan is the newest ticket_plans row, written for the ticket's
@@ -1090,14 +1105,18 @@ impl<'a> TicketService<'a> {
         Self::ensure_not_archived(&current.ticket)?;
 
         let status = status.unwrap_or(current.ticket.status);
-        let substatus = match substatus {
+        let mut substatus = match substatus {
             Some(value) => value,
             None => current.ticket.substatus,
         };
-        let substatus_metadata = match substatus_metadata {
+        let mut substatus_metadata = match substatus_metadata {
             Some(value) => value,
             None => current.ticket.substatus_metadata.clone(),
         };
+        if status != current.ticket.status && terminal_sign_in_note(&substatus_metadata) {
+            substatus = None;
+            substatus_metadata = None;
+        }
         let assignee_agent_id = match assignee {
             Some(value) => value,
             None => current.ticket.assignee_agent_id,
@@ -1315,6 +1334,16 @@ impl<'a> TicketService<'a> {
         }
         if current.ticket.archived_at.is_some() {
             return Ok(current);
+        }
+        if let Err(err) =
+            crate::services::browser_sign_in_service::BrowserSignInService::new(self.pool)
+                .cancel_open_for_ticket(
+                    ticket_id,
+                    "Sign-in cancelled because the ticket was archived.",
+                )
+                .await
+        {
+            tracing::warn!(%ticket_id, error = %err, "could not cancel an open sign-in");
         }
 
         let row = sqlx::query(

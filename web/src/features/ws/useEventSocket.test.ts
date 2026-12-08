@@ -40,6 +40,9 @@ describe('useEventSocket dispatch', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ['ticket-git-info', 'ticket-123'],
     });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ['browser-sign-ins', 'ticket-123'],
+    });
   });
 
   it('invalidates agent runs on agent_run.started', async () => {
@@ -63,6 +66,24 @@ describe('useEventSocket dispatch', () => {
     });
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ['designs', 'ticket', 'ticket-456'],
+    });
+  });
+
+  it('refreshes chat sessions when a chat run starts', async () => {
+    const { dispatchMessageForTest } = await import('./useEventSocket');
+    dispatchMessageForTest(
+      JSON.stringify({
+        type: 'agent_run.started',
+        run_id: 'run-chat',
+        chat_session_id: 'session-9',
+        agent_id: 'agent-1',
+        status: 'queued',
+      }),
+    );
+
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['chat-sessions'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ['chat-sessions', 'detail', 'session-9'],
     });
   });
 
