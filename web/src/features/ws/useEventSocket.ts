@@ -10,12 +10,14 @@ import { COMPACTION_STATUS_QUERY_KEY } from '../knowledge/useCompaction';
 import { runUsageQueryKey } from '../runs/useRunUsage';
 import { TICKET_USAGE_KEY } from '../tickets/useTicketUsage';
 import { gitInfoQueryKey } from '../tickets/useTicket';
+import { CHAT_SESSIONS_QUERY_KEY } from '../chat/useChat';
 import { setEventSocketOpen } from './socketState';
 
 export interface AgentRunStartedPayload {
   type: 'agent_run.started';
   run_id: string;
-  ticket_id: string;
+  ticket_id?: string;
+  chat_session_id?: string;
   agent_id: string;
   status: string;
 }
@@ -47,23 +49,31 @@ function dispatchMessage(raw: string) {
 
   if (msg.type === 'agent_run.started') {
     const payload = msg as AgentRunStartedPayload;
-    patchAgentRunStatusInCache(
-      queryClient,
-      payload.ticket_id,
-      payload.run_id,
-      payload.status as RunStatus,
-    );
-    void queryClient.invalidateQueries({
-      queryKey: ['agent-runs', payload.ticket_id],
-    });
-    void queryClient.invalidateQueries({
-      queryKey: ['ticket', payload.ticket_id],
-    });
-    // The popup's footer depends on whether a plan run is active.
-    void queryClient.invalidateQueries({
-      queryKey: designsQueryKey(payload.ticket_id),
-    });
-    void queryClient.invalidateQueries({ queryKey: ['tickets'] });
+    if (payload.ticket_id) {
+      patchAgentRunStatusInCache(
+        queryClient,
+        payload.ticket_id,
+        payload.run_id,
+        payload.status as RunStatus,
+      );
+      void queryClient.invalidateQueries({
+        queryKey: ['agent-runs', payload.ticket_id],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['ticket', payload.ticket_id],
+      });
+      // The popup's footer depends on whether a plan run is active.
+      void queryClient.invalidateQueries({
+        queryKey: designsQueryKey(payload.ticket_id),
+      });
+      void queryClient.invalidateQueries({ queryKey: ['tickets'] });
+    }
+    if (payload.chat_session_id) {
+      void queryClient.invalidateQueries({ queryKey: CHAT_SESSIONS_QUERY_KEY });
+      void queryClient.invalidateQueries({
+        queryKey: [...CHAT_SESSIONS_QUERY_KEY, 'detail', payload.chat_session_id],
+      });
+    }
     for (const listener of listeners) {
       listener.onRunStarted?.(payload);
     }

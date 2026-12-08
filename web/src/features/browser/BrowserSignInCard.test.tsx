@@ -153,4 +153,120 @@ describe('BrowserSignInCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(handBack).toHaveBeenCalled());
   });
+
+  it('refreshes the chat session after Done', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <BrowserSignInCard
+            id="req-3"
+            summary="Waiting"
+            sessionId="session-9"
+            status="pending"
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['chat-sessions'] }),
+    );
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ['chat-sessions', 'detail', 'session-9'],
+    });
+  });
+
+  it('asks before continuing when the tab is still on the sign-in page', async () => {
+    const handBack = vi.fn(async () => ({
+      activeTabId: 'tab-1',
+      tabs: [],
+      holder: null,
+      paused: false,
+    }));
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: {
+        getState: async () => ({
+          activeTabId: 'tab-1',
+          tabs: [
+            {
+              id: 'tab-1',
+              title: 'Login',
+              url: 'https://example.com/login',
+              loading: false,
+              error: null,
+              canGoBack: false,
+              canGoForward: false,
+            },
+          ],
+          holder: null,
+          paused: true,
+        }),
+        handBack,
+      } as unknown as NonNullable<Window['coppiceDesktop']>['agentBrowser'],
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <BrowserSignInCard
+            id="req-4"
+            summary="Waiting"
+            url="https://example.com/login"
+            tabId="tab-1"
+            status="pending"
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(
+      await screen.findByText(
+        "It looks like you're still on the sign-in page. Continue anyway?",
+      ),
+    ).toBeInTheDocument();
+    expect(handBack).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(
+      screen.queryByText(
+        "It looks like you're still on the sign-in page. Continue anyway?",
+      ),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(handBack).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/browser-sign-ins/req-4/done',
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    );
+  });
+
+  it('says the stored link was shortened', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <BrowserSignInCard
+            id="req-5"
+            summary="Waiting"
+            url="https://example.com/login/redacted"
+            status="pending"
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(
+      screen.getByText(
+        'The link was shortened for privacy. Find the page again after signing in.',
+      ),
+    ).toBeInTheDocument();
+  });
 });

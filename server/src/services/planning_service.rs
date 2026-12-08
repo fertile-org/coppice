@@ -166,6 +166,13 @@ impl<'a> PlanningService<'a> {
         TicketService::new(self.pool)
             .assign_agent(ticket_id, Some(lead.id))
             .await?;
+        if crate::services::browser_sign_in_service::BrowserSignInService::new(self.pool)
+            .ticket_is_waiting(ticket_id)
+            .await
+            .unwrap_or(true)
+        {
+            return Ok(());
+        }
         let missing = if TicketService::new(self.pool)
             .get(ticket_id)
             .await?

@@ -1,13 +1,13 @@
-use crate::domain::Id;
-use sqlx::PgPool;
-use time::format_description::well_known::Rfc3339;
 use crate::domain::run::{run_status_to_str, AgentRun, RunStatus};
 use crate::domain::ticket::{status_to_str, substatus_to_str};
+use crate::domain::Id;
 use crate::events::bus::{AppEvent, EventBus};
 use crate::services::notification_service::NotificationService;
 use crate::services::run_service::{RunError, RunService};
 use crate::services::ticket_service::{TicketService, TicketWithDisplay};
 use crate::AppState;
+use sqlx::PgPool;
+use time::format_description::well_known::Rfc3339;
 
 pub fn publish_ticket_updated(bus: &EventBus, ticket: &TicketWithDisplay) {
     bus.publish(AppEvent::TicketUpdated {
@@ -59,7 +59,8 @@ pub fn publish_run_active(bus: &EventBus, run: &AgentRun) {
     }
     bus.publish(AppEvent::AgentRunStarted {
         run_id: run.id,
-        ticket_id,
+        ticket_id: Some(ticket_id),
+        chat_session_id: run.chat_session_id,
         agent_id: run.agent_id,
         status: run_status_to_str(run.status).into(),
     });

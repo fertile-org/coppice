@@ -1,10 +1,8 @@
 use crate::api::auth::{pool_from_state, AuthUser};
 use crate::domain::Id;
-use crate::events::publish::publish_ticket_updated;
 use crate::services::browser_sign_in_service::{
-    BrowserSignInService, SignInCard, SignInDispatch, SignInError,
+    publish_sign_in_effects, BrowserSignInService, SignInCard, SignInDispatch, SignInError,
 };
-use crate::services::ticket_service::TicketService;
 use crate::AppState;
 use axum::{
     extract::{Path, State},
@@ -142,10 +140,5 @@ impl IntoResponse for ApiError {
 }
 
 async fn publish_dispatch(state: &AppState, pool: &sqlx::PgPool, dispatch: &SignInDispatch) {
-    let tickets = TicketService::new(pool);
-    for ticket_id in &dispatch.ticket_ids {
-        if let Ok(ticket) = tickets.get(*ticket_id).await {
-            publish_ticket_updated(&state.event_bus, &ticket);
-        }
-    }
+    publish_sign_in_effects(state, pool, dispatch).await;
 }

@@ -21,6 +21,18 @@ pub const SIGN_IN_FAILED: &str = "Sign-in failed";
 /// Board label while a ticket is waiting for this sign-in.
 pub const NEEDS_YOU_LABEL: &str = "Needs you";
 
+/// Short board-card text. The full reason stays in the tooltip and the drawer.
+pub const BOARD_SIGN_IN_LABEL: &str = "Needs you · Sign in";
+
+/// Run Agent, assign, and a status change must not start another run.
+pub const SIGN_IN_BLOCKS_RUN: &str = "Waiting for you to sign in. Use the sign-in card.";
+
+pub const SIGN_IN_EXPIRED_NOTICE: &str =
+    "Sign-in expired. Open the ticket and ask the agent to request the sign-in again.";
+
+pub const SIGN_IN_FAILED_NOTICE: &str =
+    "The agent could not continue after the sign-in. Open the ticket to see what happened, then ask the agent to request the sign-in again.";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignInTarget {
     pub host: String,

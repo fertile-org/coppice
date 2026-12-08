@@ -193,6 +193,17 @@ impl<'a> RunService<'a> {
     }
 
     pub async fn start_run(&self, ticket_id: Id) -> Result<AgentRun, RunError> {
+        match crate::services::browser_sign_in_service::BrowserSignInService::new(self.pool)
+            .ticket_is_waiting(ticket_id)
+            .await
+        {
+            Ok(false) => {}
+            Ok(true) | Err(_) => {
+                return Err(RunError::Validation(
+                    crate::domain::browser_sign_in::SIGN_IN_BLOCKS_RUN.into(),
+                ));
+            }
+        }
         let ticket = TicketService::new(self.pool).get(ticket_id).await?;
 
         let agent_id = ticket

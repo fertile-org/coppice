@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -89,15 +90,18 @@ function mockBridge(initial: AgentBrowserState = emptyState()) {
 }
 
 function renderBrowser(path = '/browser') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <ToastProvider>
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route path="/browser" element={<BrowserPage />} />
-          <Route path="/boards" element={<div>Boards home</div>} />
-        </Routes>
-      </MemoryRouter>
-    </ToastProvider>,
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/browser" element={<BrowserPage />} />
+            <Route path="/boards" element={<div>Boards home</div>} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -317,6 +321,48 @@ describe('BrowserPage', () => {
       expect(bridge.createTab).toHaveBeenCalledWith('https://example.com/login'),
     );
     await waitFor(() => expect(bridge.takeOver).toHaveBeenCalled());
+  });
+
+  it('opens the site origin when the stored path was redacted', async () => {
+    const { bridge } = mockBridge();
+    bridge.selectTab = vi.fn(async () => null);
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: bridge,
+    };
+    renderBrowser(
+      '/browser?tab=missing&url=https%3A%2F%2Fexample.com%2Flogin%2Fredacted',
+    );
+    await waitFor(() =>
+      expect(bridge.createTab).toHaveBeenCalledWith('https://example.com/'),
+    );
+  });
+
+  it('navigates a tab that is on a different host', async () => {
+    const { bridge } = mockBridge({
+      activeTabId: 'tab-1',
+      tabs: [
+        {
+          id: 'tab-1',
+          title: 'Other',
+          url: 'https://other.test/home',
+          loading: false,
+          error: null,
+          canGoBack: false,
+          canGoForward: false,
+        },
+      ],
+      holder: null,
+      paused: false,
+    });
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: bridge,
+    };
+    renderBrowser('/browser?tab=tab-1&url=https%3A%2F%2Fexample.com%2Flogin');
+    await waitFor(() =>
+      expect(bridge.navigate).toHaveBeenCalledWith('tab-1', 'https://example.com/login'),
+    );
   });
 
   it('stays quiet when handing back with nothing waiting', async () => {

@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { Button } from '../../components/ui/button';
 import { ApiError, apiFetch } from '../../lib/api';
 import { isDesktopShell } from '../../lib/desktop';
-import { chatMessagesQueryKey } from '../chat/useChat';
+import { CHAT_SESSIONS_QUERY_KEY, chatMessagesQueryKey } from '../chat/useChat';
+import { signInUrlWasRedacted, stillOnSignInPage } from './signInUrl';
 
 const TAKEOVER_KEY = 'coppice.browserSignInTakeover';
 
@@ -36,6 +37,26 @@ export function clearSignInTakeover(requestId: string) {
   if (signInTakeoverOwnedBy(requestId)) sessionStorage.removeItem(TAKEOVER_KEY);
 }
 
+export async function refreshAfterSignIn(
+  queryClient: {
+    invalidateQueries: (filters: { queryKey: readonly unknown[] }) => Promise<unknown>;
+  },
+  sessionId?: string,
+  ticketId?: string,
+) {
+  await queryClient.invalidateQueries({ queryKey: CHAT_SESSIONS_QUERY_KEY });
+  if (sessionId) {
+    await queryClient.invalidateQueries({
+      queryKey: [...CHAT_SESSIONS_QUERY_KEY, 'detail', sessionId],
+    });
+    await queryClient.invalidateQueries({ queryKey: chatMessagesQueryKey(sessionId) });
+  }
+  if (ticketId) {
+    await queryClient.invalidateQueries({ queryKey: ['browser-sign-ins', ticketId] });
+  }
+  await queryClient.invalidateQueries({ queryKey: ['tickets'] });
+}
+
 export function BrowserSignInCard({
   id,
   summary,
@@ -60,6 +81,7 @@ export function BrowserSignInCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [closed, setClosed] = useState<string | null>(null);
+  const [confirmLogin, setConfirmLogin] = useState(false);
 
   if (closed === '') return null;
   if (closed) {
@@ -106,12 +128,7 @@ export function BrowserSignInCard({
     try {
       await apiFetch(`/api/browser-sign-ins/${id}/dismiss`, { method: 'POST' });
       setClosed('');
-      if (sessionId) {
-        await queryClient.invalidateQueries({ queryKey: chatMessagesQueryKey(sessionId) });
-      }
-      if (ticketId) {
-        await queryClient.invalidateQueries({ queryKey: ['browser-sign-ins', ticketId] });
-      }
+      await refreshAfterSignIn(queryClient, sessionId, ticketId);
     } catch {
       setError('Could not dismiss. Try again.');
     } finally {
@@ -119,10 +136,36 @@ export function BrowserSignInCard({
     }
   }
 
-  async function settle(path: 'done' | 'cancel') {
+  async function currentAgentUrl(): Promise<string | null> {
+    const browser = window.coppiceDesktop?.agentBrowser;
+    if (!browser) return null;
+    try {
+      const state = await browser.getState();
+      const active =
+        state.tabs.find((tab) => tab.id === state.activeTabId) ?? state.tabs[0];
+      return active?.url ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function settle(path: 'done' | 'cancel', confirmed = false) {
     setBusy(true);
     setError(null);
     try {
+      if (
+        path === 'done' &&
+        !confirmed &&
+        isDesktopShell() &&
+        window.coppiceDesktop?.agentBrowser
+      ) {
+        const current = await currentAgentUrl();
+        if (stillOnSignInPage(current, url)) {
+          setConfirmLogin(true);
+          setBusy(false);
+          return;
+        }
+      }
       if (path === 'done' && isDesktopShell() && window.coppiceDesktop?.agentBrowser) {
         await window.coppiceDesktop.agentBrowser.handBack();
         clearSignInTakeover(id);
@@ -132,13 +175,8 @@ export function BrowserSignInCard({
         clearSignInTakeover(id);
       }
       await apiFetch(`/api/browser-sign-ins/${id}/${path}`, { method: 'POST' });
-      if (sessionId) {
-        await queryClient.invalidateQueries({ queryKey: chatMessagesQueryKey(sessionId) });
-      }
-      if (ticketId) {
-        await queryClient.invalidateQueries({ queryKey: ['browser-sign-ins', ticketId] });
-      }
-      await queryClient.invalidateQueries({ queryKey: ['tickets'] });
+      setConfirmLogin(false);
+      await refreshAfterSignIn(queryClient, sessionId, ticketId);
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
         let state = 'handled';
@@ -152,12 +190,7 @@ export function BrowserSignInCard({
             ? 'Sign-in expired. Ask the agent in a comment to request the sign-in again.'
             : 'This sign-in was already handled.',
         );
-        if (sessionId) {
-          await queryClient.invalidateQueries({ queryKey: chatMessagesQueryKey(sessionId) });
-        }
-        if (ticketId) {
-          await queryClient.invalidateQueries({ queryKey: ['browser-sign-ins', ticketId] });
-        }
+        await refreshAfterSignIn(queryClient, sessionId, ticketId);
         return;
       }
       setError(path === 'done' ? 'Could not continue. Try again.' : 'Could not cancel. Try again.');
@@ -174,6 +207,32 @@ export function BrowserSignInCard({
     >
       <p className="font-body text-sm font-semibold text-text-primary">{summary}</p>
       {reason ? <p className="mt-1 font-body text-sm text-text-secondary">{reason}</p> : null}
+      {signInUrlWasRedacted(url) ? (
+        <p className="mt-1 font-body text-sm text-text-secondary">
+          The link was shortened for privacy. Find the page again after signing in.
+        </p>
+      ) : null}
+      {confirmLogin ? (
+        <div className="mt-3" data-testid="browser-sign-in-confirm">
+          <p className="font-body text-sm text-text-primary">
+            It looks like you're still on the sign-in page. Continue anyway?
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button type="button" disabled={busy} onClick={() => void settle('done', true)}>
+              Continue
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => setConfirmLogin(false)}
+            >
+              Back
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {!confirmLogin ? (
       <div className="mt-3 flex flex-wrap gap-2">
         <Button
           type="button"
@@ -201,6 +260,7 @@ export function BrowserSignInCard({
           Cancel
         </Button>
       </div>
+      ) : null}
       {error ? <p className="mt-2 font-body text-sm text-danger">{error}</p> : null}
     </section>
   );
@@ -217,6 +277,21 @@ const ticketSignInSchema = z.object({
   failureNote: z.string().nullish(),
 });
 
+export function signInBlocksRun(status: string): boolean {
+  return status === 'pending' || status === 'ready' || status === 'dispatching';
+}
+
+export function useTicketBrowserSignIns(ticketId: string | undefined) {
+  return useQuery({
+    queryKey: ['browser-sign-ins', ticketId],
+    enabled: Boolean(ticketId),
+    queryFn: async () => {
+      const response = await apiFetch(`/api/tickets/${ticketId}/browser-sign-ins`);
+      return z.array(ticketSignInSchema).parse(await response.json());
+    },
+  });
+}
+
 function ticketCardStatus(status: string): 'pending' | 'running' | 'rejected' {
   if (status === 'ready' || status === 'dispatching') return 'running';
   if (status === 'failed' || status === 'cancelled' || status === 'expired') return 'rejected';
@@ -224,13 +299,7 @@ function ticketCardStatus(status: string): 'pending' | 'running' | 'rejected' {
 }
 
 export function TicketBrowserSignIns({ ticketId }: { ticketId: string }) {
-  const query = useQuery({
-    queryKey: ['browser-sign-ins', ticketId],
-    queryFn: async () => {
-      const response = await apiFetch(`/api/tickets/${ticketId}/browser-sign-ins`);
-      return z.array(ticketSignInSchema).parse(await response.json());
-    },
-  });
+  const query = useTicketBrowserSignIns(ticketId);
   const cards = query.data ?? [];
   if (cards.length === 0) return null;
   return (

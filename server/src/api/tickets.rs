@@ -1,4 +1,3 @@
-use crate::domain::Id;
 use crate::api::agent_runs::{
     load_single_run_response, runs_list_response, RunsListResponse, SingleRunResponse,
 };
@@ -13,6 +12,7 @@ use crate::domain::ticket::{
     priority_from_str, status_from_str, substatus_from_str, TicketPriority,
 };
 use crate::domain::workflow::{PendingRecommendation, PendingSplitRecommendation};
+use crate::domain::Id;
 use crate::events::bus::AppEvent;
 use crate::services::accept_service::{AcceptError, AcceptService};
 use crate::services::agent_health::missing_connector_detail;
@@ -543,6 +543,9 @@ fn map_run_error_response(err: RunError) -> RunAgentError {
             "An active run already exists for this ticket and agent.".into(),
         ),
         RunError::NotFound => RunAgentError::Status(StatusCode::NOT_FOUND),
+        RunError::Validation(msg) if msg == crate::domain::browser_sign_in::SIGN_IN_BLOCKS_RUN => {
+            RunAgentError::Message(StatusCode::CONFLICT, msg.clone())
+        }
         RunError::Validation(msg) => RunAgentError::Message(StatusCode::BAD_REQUEST, msg.clone()),
         RunError::Database(db_err) => {
             tracing::error!(error = %db_err, "run-agent database error");
@@ -926,13 +929,9 @@ async fn get_qa_evidence(
     let artifacts = PathBuf::from(&state.config.storage.artifacts_dir);
     let bytes = crate::services::criteria_results::read_qa_evidence(&artifacts, ticket_id, &file)
         .map_err(|err| match err {
-            crate::services::criteria_results::QaEvidenceReadError::Invalid => {
-                StatusCode::BAD_REQUEST
-            }
-            crate::services::criteria_results::QaEvidenceReadError::NotFound => {
-                StatusCode::NOT_FOUND
-            }
-        })?;
+        crate::services::criteria_results::QaEvidenceReadError::Invalid => StatusCode::BAD_REQUEST,
+        crate::services::criteria_results::QaEvidenceReadError::NotFound => StatusCode::NOT_FOUND,
+    })?;
     Ok((
         [
             (

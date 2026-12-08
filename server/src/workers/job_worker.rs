@@ -100,14 +100,10 @@ async fn dispatch_sign_in_follow_ups(state: &AppState, pool: &sqlx::PgPool, run:
         .await
     {
         Ok(dispatch) => {
-            for ticket_id in dispatch.ticket_ids {
-                if let Ok(ticket) = crate::services::ticket_service::TicketService::new(pool)
-                    .get(ticket_id)
-                    .await
-                {
-                    crate::events::publish::publish_ticket_updated(&state.event_bus, &ticket);
-                }
-            }
+            crate::services::browser_sign_in_service::publish_sign_in_effects(
+                state, pool, &dispatch,
+            )
+            .await;
         }
         Err(err) => {
             tracing::warn!(run_id = %run.id, error = %err, "browser sign-in follow-up was not started");
@@ -499,7 +495,8 @@ async fn execute_job(
 
     state.event_bus.publish(AppEvent::AgentRunStarted {
         run_id: run.id,
-        ticket_id,
+        ticket_id: Some(ticket_id),
+        chat_session_id: run.chat_session_id,
         agent_id: run.agent_id,
         status: "running".into(),
     });

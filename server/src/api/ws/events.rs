@@ -131,12 +131,13 @@ async fn emit_active_run_snapshot(
         .await
         .unwrap_or_default();
     for run in runs {
-        let Some(ticket_id) = run.ticket_id else {
+        if run.ticket_id.is_none() && run.chat_session_id.is_none() {
             continue;
-        };
+        }
         let event = AppEvent::AgentRunStarted {
             run_id: run.id,
-            ticket_id,
+            ticket_id: run.ticket_id,
+            chat_session_id: run.chat_session_id,
             agent_id: run.agent_id,
             status: run_status_to_str(run.status).to_string(),
         };
@@ -195,8 +196,8 @@ fn keepalive_is_stale(last_pong: Instant, now: Instant) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::events::bus::{AppEvent, EventBus};
     use crate::domain::Id;
+    use crate::events::bus::{AppEvent, EventBus};
 
     #[test]
     fn resync_message_is_valid_json_with_resync_type() {
@@ -209,7 +210,8 @@ mod tests {
     fn classify_ok_event_serializes_to_send() {
         let event = AppEvent::AgentRunStarted {
             run_id: Id::nil(),
-            ticket_id: Id::nil(),
+            ticket_id: Some(Id::nil()),
+            chat_session_id: None,
             agent_id: Id::nil(),
             status: "running".into(),
         };

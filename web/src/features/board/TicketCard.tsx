@@ -214,13 +214,23 @@ export const TicketCard = memo(function TicketCard({
                   ? 'border-danger-muted bg-danger-muted text-danger'
                   : 'border-info-muted bg-info-muted text-info',
               ].join(' ')}
-              title={ticket.substatusDisplay.detail}
+              title={
+                ticket.substatusMetadata?.kind === 'browser_sign_in'
+                  ? ticket.substatusDisplay.detail ?? ticket.substatusDisplay.label
+                  : ticket.substatusDisplay.detail
+              }
             >
-              <span className="truncate">{ticket.substatusDisplay.label}</span>
-              {ticket.substatusDisplay.detail && (
-                <span className="truncate font-mono text-[0.65rem] opacity-80">
-                  · {ticket.substatusDisplay.detail}
-                </span>
+              {ticket.substatusMetadata?.kind === 'browser_sign_in' ? (
+                <span className="truncate">Needs you · Sign in</span>
+              ) : (
+                <>
+                  <span className="truncate">{ticket.substatusDisplay.label}</span>
+                  {ticket.substatusDisplay.detail && (
+                    <span className="truncate font-mono text-[0.65rem] opacity-80">
+                      · {ticket.substatusDisplay.detail}
+                    </span>
+                  )}
+                </>
               )}
             </span>
           )}

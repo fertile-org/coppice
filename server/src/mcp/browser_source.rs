@@ -845,6 +845,16 @@ impl BrowserToolSource {
             {
                 crate::events::publish::publish_ticket_updated(&ctx.state.event_bus, &ticket);
             }
+            if matches!(
+                outcome,
+                crate::services::browser_sign_in_service::SignInOutcome::Waiting { .. }
+            ) {
+                ctx.state
+                    .event_bus
+                    .publish(crate::events::bus::AppEvent::NotificationChanged {
+                        recipient_user_id: None,
+                    });
+            }
         }
         let text = sign_in_agent_text(&outcome);
         Ok(ToolResult::text(text, false))

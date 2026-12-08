@@ -244,12 +244,18 @@ impl<'a> NotificationService<'a> {
         ticket_id: Id,
         request_id: Id,
         title: &str,
+        expired: bool,
     ) -> Result<Vec<Id>, NotificationError> {
         let source_key = format!("browser_sign_in_note:{request_id}");
+        let body = if expired {
+            crate::domain::browser_sign_in::SIGN_IN_EXPIRED_NOTICE
+        } else {
+            crate::domain::browser_sign_in::SIGN_IN_FAILED_NOTICE
+        };
         self.fan_out(FanOutInput {
             kind: NotificationType::BrowserSignInEnded,
             title,
-            body: Some("The agent could not continue after the sign-in. Open the ticket to see what happened, then ask the agent to request the sign-in again."),
+            body: Some(body),
             ticket_id: Some(ticket_id),
             run_id: None,
             agent_id: None,

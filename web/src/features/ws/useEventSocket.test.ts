@@ -69,6 +69,24 @@ describe('useEventSocket dispatch', () => {
     });
   });
 
+  it('refreshes chat sessions when a chat run starts', async () => {
+    const { dispatchMessageForTest } = await import('./useEventSocket');
+    dispatchMessageForTest(
+      JSON.stringify({
+        type: 'agent_run.started',
+        run_id: 'run-chat',
+        chat_session_id: 'session-9',
+        agent_id: 'agent-1',
+        status: 'queued',
+      }),
+    );
+
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['chat-sessions'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ['chat-sessions', 'detail', 'session-9'],
+    });
+  });
+
   it('refreshes the ticket when a run finishes so hasActiveRun clears', async () => {
     const { dispatchMessageForTest } = await import('./useEventSocket');
     dispatchMessageForTest(

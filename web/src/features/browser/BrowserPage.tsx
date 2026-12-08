@@ -6,8 +6,10 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Navigate, useSearchParams } from 'react-router-dom';
-import { notifyBrowserHandBack, rememberSignInTakeover } from './BrowserSignInCard';
+import { notifyBrowserHandBack, refreshAfterSignIn, rememberSignInTakeover } from './BrowserSignInCard';
+import { hostsDiffer, signInOpenUrl } from './signInUrl';
 import { useToast } from '../../components/ToastProvider';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -46,6 +48,7 @@ export function BrowserPage() {
   const requestedUrl = params.get('url');
   const signInRequest = params.get('signIn');
   const toast = useToast();
+  const queryClient = useQueryClient();
 
   const onState = useEffectEvent((next: AgentBrowserState) => {
     setState(next);
@@ -78,12 +81,18 @@ export function BrowserPage() {
     void (async () => {
       const before = await bridge.getState();
       let opened = false;
+      const targetUrl = requestedUrl ? signInOpenUrl(requestedUrl) : null;
       if (requestedTab) {
         const tab = await bridge.selectTab(requestedTab);
-        if (tab) opened = true;
+        if (tab) {
+          opened = true;
+          if (targetUrl && hostsDiffer(tab.url, targetUrl)) {
+            await bridge.navigate(requestedTab, targetUrl);
+          }
+        }
       }
-      if (!opened && requestedUrl) {
-        await bridge.createTab(requestedUrl);
+      if (!opened && targetUrl) {
+        await bridge.createTab(targetUrl);
         opened = true;
       }
       if (!opened) return;
@@ -309,6 +318,7 @@ export function BrowserPage() {
               }
               const url = activeTab(state)?.url;
               void bridge.handBack().then(async () => {
+                await refreshAfterSignIn(queryClient);
                 const result = await notifyBrowserHandBack(url).catch(() => ({
                   matched: -1,
                   pending: 0,
