@@ -169,7 +169,8 @@ fn map_ticket_error(err: TicketError) -> StatusCode {
         | TicketError::Validation(_) => StatusCode::BAD_REQUEST,
         TicketError::ActiveRunExists
         | TicketError::Archived
-        | TicketError::BranchNameLocked => StatusCode::CONFLICT,
+        | TicketError::BranchNameLocked
+        | TicketError::AlreadyAccepted => StatusCode::CONFLICT,
         TicketError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }

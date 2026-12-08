@@ -20,8 +20,9 @@ use sqlx::PgPool;
 pub enum AcceptError {
     #[error(transparent)]
     Ticket(#[from] TicketError),
-    #[error("final approve requires wait_for_final_review")]
-    NotWaitingForFinalReview,
+    /// The ticket is not waiting for final review, or another accept won.
+    #[error("already accepted")]
+    Conflict,
     #[error(transparent)]
     Git(#[from] TicketGitError),
     #[error(transparent)]
@@ -49,21 +50,35 @@ impl<'a> AcceptService<'a> {
     ) -> Result<TicketWithDisplay, AcceptError> {
         let ticket_svc = TicketService::new(self.pool);
         let ticket = ticket_svc.get(ticket_id).await?;
-        WorkflowService::final_approve(ticket.ticket.status)
-            .map_err(|_| AcceptError::NotWaitingForFinalReview)?;
+        if WorkflowService::final_approve(ticket.ticket.status).is_err() {
+            return Err(AcceptError::Conflict);
+        }
 
         // A split parent has no branch of its own: its work merged with the
         // sub-tickets, so there is no commit to bind the acceptance to.
-        if !ticket.split_parent {
-            let reviewed = TicketGitService::from_state(self.state, self.pool)
+        // The SHA and evidence are read before the transaction. The row is
+        // written only after Done is claimed, in that same transaction.
+        let acceptance = if ticket.split_parent {
+            None
+        } else {
+            match TicketGitService::from_state(self.state, self.pool)
                 .reviewed_head_sha(ticket_id)
-                .await?;
-            if let Some(head_sha) = reviewed {
-                HumanReviewService::new(self.pool)
-                    .record_acceptance(ticket_id, actor.accepted_by(), &head_sha)
-                    .await?;
+                .await?
+            {
+                Some(head_sha) => {
+                    let (comment_ids, run_ids) = HumanReviewService::new(self.pool)
+                        .acceptance_evidence(ticket_id)
+                        .await?;
+                    Some(crate::services::ticket_service::PendingAcceptance {
+                        accepted_by: actor.accepted_by(),
+                        head_sha,
+                        comment_ids,
+                        run_ids,
+                    })
+                }
+                None => None,
             }
-        }
+        };
 
         // Staged attachment copies stay until a successful merge or ticket
         // delete. A failed merge leaves the ticket in Done.
@@ -78,8 +93,12 @@ impl<'a> AcceptService<'a> {
         // commit, so a crash cannot leave an "Accepted" comment on a ticket
         // that is not Done, and a listener cannot see one without the other.
         let (updated, comment_id) = ticket_svc
-            .accept_to_done_with_comment(ticket_id, author_type, author_id, body)
-            .await?;
+            .accept_to_done_with_comment(ticket_id, author_type, author_id, body, acceptance)
+            .await
+            .map_err(|err| match err {
+                TicketError::AlreadyAccepted => AcceptError::Conflict,
+                other => AcceptError::Ticket(other),
+            })?;
         self.state.event_bus.publish(AppEvent::CommentCreated {
             comment_id,
             ticket_id,

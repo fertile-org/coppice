@@ -1270,7 +1270,13 @@ async fn done_without_spawned_chain(fx: &MergeFixture) {
         .await
         .unwrap();
     coppice_server::services::ticket_service::TicketService::new(&pool)
-        .accept_to_done(id)
+        .accept_to_done_with_comment(
+            id,
+            coppice_server::domain::comment::AuthorType::System,
+            None,
+            "Accepted: ticket moved to **Done**.",
+            None,
+        )
         .await
         .unwrap();
     assert_eq!(ticket_status(fx).await, "done");

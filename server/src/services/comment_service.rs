@@ -144,33 +144,17 @@ impl<'a> CommentService<'a> {
             self.ensure_attachments_exist(attachment_ids).await?;
         }
 
-        let id = Id::new();
-        let mentions = serde_json::json!(mentions);
-
-        let row = sqlx::query(
-            r#"
-            INSERT INTO ticket_comments (
-                id, ticket_id, author_type, author_id, body, intent,
-                mentions, attachment_ids
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-            RETURNING
-                id, ticket_id, author_type, author_id, body, intent,
-                mentions, attachment_ids, created_at, plan_content_version
-            "#,
+        insert_comment(
+            self.pool,
+            ticket_id,
+            author_type,
+            author_id,
+            body,
+            intent,
+            attachment_ids,
+            mentions,
         )
-        .bind(id)
-        .bind(ticket_id)
-        .bind(author_type_to_str(author_type))
-        .bind(author_id)
-        .bind(body)
-        .bind(intent_to_str(intent))
-        .bind(&mentions)
-        .bind(attachment_ids)
-        .fetch_one(self.pool)
-        .await?;
-
-        Ok(row_to_comment(&row))
+        .await
     }
 
     /// Remove a system comment that was posted for an action that then failed.
@@ -345,6 +329,51 @@ impl<'a> CommentService<'a> {
         }
         Ok(())
     }
+}
+
+/// Insert one comment on an existing executor so a caller can share its transaction.
+#[allow(clippy::too_many_arguments)]
+pub async fn insert_comment<'e, E>(
+    executor: E,
+    ticket_id: Id,
+    author_type: AuthorType,
+    author_id: Option<Id>,
+    body: &str,
+    intent: CommentIntent,
+    attachment_ids: &[Id],
+    mentions: &[String],
+) -> Result<Comment, CommentError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    if body.trim().is_empty() {
+        return Err(CommentError::Validation("body is required".into()));
+    }
+    let id = Id::new();
+    let mentions = serde_json::json!(mentions);
+    let row = sqlx::query(
+        r#"
+        INSERT INTO ticket_comments (
+            id, ticket_id, author_type, author_id, body, intent,
+            mentions, attachment_ids
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        RETURNING
+            id, ticket_id, author_type, author_id, body, intent,
+            mentions, attachment_ids, created_at, plan_content_version
+        "#,
+    )
+    .bind(id)
+    .bind(ticket_id)
+    .bind(author_type_to_str(author_type))
+    .bind(author_id)
+    .bind(body)
+    .bind(intent_to_str(intent))
+    .bind(&mentions)
+    .bind(attachment_ids)
+    .fetch_one(executor)
+    .await?;
+    Ok(row_to_comment(&row))
 }
 
 fn row_to_comment(row: &sqlx::postgres::PgRow) -> Comment {
