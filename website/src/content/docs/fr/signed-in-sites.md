@@ -1,7 +1,7 @@
 ---
 title: Laisser les agents utiliser les sites où vous êtes connecté
 metaTitle: "Sites où vos agents sont connectés"
-description: "Demandez à un agent d’ouvrir un site. S’il a besoin d’une connexion, une carte apparaît. Ouvrez le navigateur, connectez-vous, puis choisissez Done. L’agent continue."
+description: "Demandez à un agent d’ouvrir un site. S’il doit se connecter, une carte apparaît. Ouvrez le navigateur, connectez-vous, puis Done. L’agent continue."
 ---
 
 # Laisser les agents utiliser les sites où vous êtes connecté
