@@ -2,43 +2,36 @@
 layout: ../../layouts/Docs.astro
 title: Let agents use sites you're signed in to
 metaTitle: Let agents use sites you're signed in to
-description: "Sign in once in Coppice's browser so agents can open those sites, read them, and take screenshots. Clicking stays off until you allow it."
+description: "Ask an agent to open a site. When it needs a login, a sign-in card appears. Open the browser, sign in, and choose Done. The agent continues."
 ---
 
 # Let agents use sites you're signed in to
 
-Some of the work you give an agent sits behind a login: a staging site, a private issue, a doc only your team can open. The desktop app has its own browser for that. You sign in there once. Agents can then open the site and read it. The browser you use every day is not involved.
+Ask an agent to do something on a site: check a staging page, read a private issue, or open a doc only your team can see. Coppice uses its own browser for that, not the browser you use every day.
 
-## What an agent can do
+When the agent needs you to sign in, a sign-in card appears in the chat, or on the ticket. On the board the ticket says **Needs you · Sign in**.
 
-On the desktop app, an agent can:
+1. Click **Open browser**.
+2. Sign in on that site.
+3. Click **Done**.
 
-- Open a web address, and open the next address when it needs to follow a link
-- Read the page, including a page you are signed in to
-- Take a screenshot of that page
-- See which of these tabs are open
+The agent continues from there. It can open the site, read the page, and take a screenshot.
 
-A few kinds of Coppice work use that:
+**Cancel** stops this sign-in. The agent does not continue from it. Ask again when you want it to try.
 
-- Open the staging site and read whether the change you just shipped is actually there.
-- Read a private issue or an internal doc, then draft the ticket or the plan from what it says.
-- Screenshot a signed-in page after a deploy, so you can check the change.
+A sign-in expires after 24 hours if you have not finished it. Ask the agent to request the sign-in again.
+
+You can also sign in ahead of time. Open **System**, then **Browser**, sign in, and leave the page. The next time an agent opens that site, it is already signed in. If the agent still needs you, use the card.
+
+## Clicking and typing
 
 Clicking, typing, choosing from a menu, and pressing a key stay off until you turn them on for that one agent. They only run in chat, and only on the sites you list for that agent. A ticket run can open and read a page. It cannot click or type.
+
+To allow it, open that agent and turn on **Let this agent click and type**. Add the site. Other sites stay read-only for that agent. Adding `example.com` also covers its subdomains, such as `www.example.com`.
 
 Posting, sending, buying, deleting, and submitting a form do not run until you approve them. The agent asks in the chat and waits.
 
 While an agent is using the browser, you can take over and use it yourself. Its next step waits until you hand the browser back. If you don't, that step stops after five minutes.
-
-## Set it up
-
-1. Open **System**, then **Browser**.
-2. Type the site's address and sign in, the same way you would in any browser.
-3. Leave the page. The sign-in stays.
-
-The next time an agent opens that site, it is already signed in.
-
-To let one agent click and type, open that agent and turn on **Let this agent click and type**. Add the site. Other sites stay read-only for that agent. Adding `example.com` also covers its subdomains, such as `www.example.com`.
 
 ## What stays private
 
@@ -48,15 +41,10 @@ Any agent on the desktop app can open and read a site you signed in to. Only an 
 
 Only one browser action runs at a time. The address has to be a normal web address, `http` or `https`.
 
-## Sign out, and what agents cannot do
+## Sign out
 
 Open **System → Settings**. Under **Browser**, clear one site, or clear every site. That removes the sign-in from Coppice. Your own browser is left as it is.
 
-Agents cannot:
-
-- Use the cookies from your own browser
-- Click or type unless you turn that on for them, and then only on the sites you list
-- Post, send, buy, delete, or submit a form until you approve it
-- Open a file on your computer as if it were a web page
+Agents cannot use the cookies from your own browser, or open a file on your computer as if it were a web page.
 
 The short version is in [Concepts](/docs/concepts#the-browser).

@@ -1,43 +1,36 @@
 ---
 title: Để agent dùng các trang bạn đã đăng nhập
 metaTitle: "Agent đọc các trang bạn đã đăng nhập"
-description: "Đăng nhập một lần trong trình duyệt của Coppice. Agent mở được trang, đọc và chụp ảnh. Bấm chỉ bật khi bạn cho phép. Gửi hoặc xóa thì phải hỏi bạn trước."
+description: "Nhờ agent mở một trang. Khi cần đăng nhập, thẻ đăng nhập hiện ra. Mở trình duyệt, đăng nhập, rồi chọn Done. Agent làm tiếp."
 ---
 
 # Để agent dùng các trang bạn đã đăng nhập
 
-Có việc bạn giao cho agent nằm sau trang đăng nhập: site staging, issue riêng, tài liệu chỉ nhóm bạn mở được. Ứng dụng desktop có trình duyệt riêng cho việc này. Bạn đăng nhập ở đó một lần. Agent sau đó mở trang và đọc được. Trình duyệt bạn dùng hàng ngày không liên quan.
+Nhờ agent làm một việc trên trang web: xem trang staging, đọc issue riêng, hoặc mở tài liệu chỉ nhóm bạn xem được. Coppice dùng trình duyệt riêng cho việc này, không dùng trình duyệt bạn mở hàng ngày.
 
-## Agent làm được gì
+Khi agent cần bạn đăng nhập, thẻ đăng nhập hiện trong chat, hoặc trên ticket. Trên bảng, ticket ghi **Needs you · Sign in**.
 
-Trên ứng dụng desktop, agent có thể:
+1. Bấm **Open browser**.
+2. Đăng nhập trên trang đó.
+3. Bấm **Done**.
 
-- Mở một địa chỉ web, rồi mở địa chỉ tiếp theo khi cần đi theo một liên kết
-- Đọc trang, kể cả trang bạn đã đăng nhập
-- Chụp ảnh trang đó
-- Xem những tab này đang mở
+Agent làm tiếp từ đó. Agent mở được trang, đọc nội dung và chụp ảnh.
 
-Một vài việc thường gặp trong Coppice dùng được khả năng này:
+**Cancel** dừng lần đăng nhập này. Agent không làm tiếp từ lần đó. Khi muốn thử lại, nhờ agent một lần nữa.
 
-- Mở site staging và đọc xem thay đổi vừa đưa lên đã có thật trên trang chưa.
-- Đọc một issue riêng hoặc tài liệu nội bộ, rồi soạn ticket hoặc kế hoạch từ nội dung đó.
-- Chụp một trang đã đăng nhập sau khi deploy, để bạn tự kiểm tra thay đổi.
+Nếu bạn chưa xong, lần đăng nhập hết hạn sau 24 giờ. Nhờ agent yêu cầu đăng nhập lại.
+
+Bạn cũng có thể đăng nhập trước. Mở **System**, rồi **Browser**, đăng nhập, rồi rời trang. Lần sau agent mở site đó, phiên đăng nhập đã sẵn. Nếu agent vẫn cần bạn, dùng thẻ đăng nhập.
+
+## Bấm và gõ
 
 Bấm, gõ, chọn trong menu và nhấn phím vẫn tắt cho đến khi bạn bật cho đúng agent đó. Các thao tác này chỉ chạy trong chat, và chỉ trên những site bạn liệt kê cho agent đó. Lần chạy ticket mở và đọc được trang. Lần chạy ticket không bấm hay gõ được.
+
+Để cho phép, mở agent đó và bật **Let this agent click and type**. Thêm site. Các site khác vẫn chỉ đọc với agent đó. Thêm `example.com` cũng gồm các subdomain, chẳng hạn `www.example.com`.
 
 Đăng, gửi, mua, xóa và gửi form không chạy cho đến khi bạn duyệt. Agent hỏi trong chat rồi chờ.
 
 Khi agent đang dùng trình duyệt, bạn có thể lấy lại và tự dùng. Bước tiếp theo của agent chờ đến lúc bạn trả trình duyệt lại. Nếu bạn không trả, bước đó dừng sau năm phút.
-
-## Cách thiết lập
-
-1. Mở **System**, rồi **Browser**.
-2. Gõ địa chỉ site và đăng nhập, như trên bất kỳ trình duyệt nào.
-3. Rời trang. Phiên đăng nhập vẫn còn.
-
-Lần sau agent mở site đó, phiên đăng nhập đã sẵn.
-
-Để một agent được bấm và gõ, mở agent đó và bật **Let this agent click and type**. Thêm site. Các site khác vẫn chỉ đọc với agent đó. Thêm `example.com` cũng gồm các subdomain, chẳng hạn `www.example.com`.
 
 ## Phần nào vẫn riêng
 
@@ -47,15 +40,10 @@ Mọi agent trên ứng dụng desktop đều mở và đọc được site bạ
 
 Mỗi lần chỉ một thao tác trình duyệt chạy. Địa chỉ phải là địa chỉ web thông thường, `http` hoặc `https`.
 
-## Đăng xuất, và agent không làm được gì
+## Đăng xuất
 
 Mở **System → Settings**. Trong mục **Browser**, xóa một site, hoặc xóa mọi site. Phiên đăng nhập biến mất khỏi Coppice. Trình duyệt của bạn giữ nguyên.
 
-Agent không thể:
-
-- Dùng cookie từ trình duyệt của bạn
-- Bấm hoặc gõ nếu bạn chưa bật cho agent đó, và sau khi bật thì chỉ trên những site bạn liệt kê
-- Đăng, gửi, mua, xóa hoặc gửi form trước khi bạn duyệt
-- Mở một file trên máy như thể đó là trang web
+Agent không dùng cookie từ trình duyệt của bạn, và không mở một file trên máy như thể đó là trang web.
 
 Bản ngắn nằm ở [Khái niệm](/docs/concepts#the-browser).
