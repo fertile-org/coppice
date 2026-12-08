@@ -1937,6 +1937,155 @@ mod tests {
         assert_eq!(failed, 0);
     }
 
+    #[tokio::test]
+    async fn accept_cancels_an_open_sign_in_and_a_dispatch_cannot_flip_it() {
+        let pool = crate::db::shared_test_pool().await.expect("test database");
+        let _ = crate::db::truncate_test_workspace(&pool).await;
+        let dir = tempfile::tempdir().expect("repo");
+        let path = dir.path();
+        std::process::Command::new("git")
+            .args(["init", "-b", "main"])
+            .current_dir(path)
+            .output()
+            .expect("git init");
+        std::fs::write(path.join("README.md"), "hi\n").expect("readme");
+        std::process::Command::new("git")
+            .args(["add", "README.md"])
+            .current_dir(path)
+            .output()
+            .expect("git add");
+        std::process::Command::new("git")
+            .args(["commit", "-m", "init"])
+            .env("GIT_AUTHOR_NAME", "test")
+            .env("GIT_AUTHOR_EMAIL", "test@localhost")
+            .env("GIT_COMMITTER_NAME", "test")
+            .env("GIT_COMMITTER_EMAIL", "test@localhost")
+            .current_dir(path)
+            .output()
+            .expect("git commit");
+
+        let user_id = user(&pool).await;
+        let agent_id = agent(&pool).await;
+        let board_id = Id::new();
+        sqlx::query("INSERT INTO boards (id, name, slug) VALUES ($1, 'Board', $2)")
+            .bind(board_id)
+            .bind(format!("board-{board_id}"))
+            .execute(&pool)
+            .await
+            .expect("board");
+        let repo_id = Id::new();
+        sqlx::query(
+            "INSERT INTO repos (id, name, local_path, default_branch, verification_status) VALUES ($1, 'Repo', $2, 'main', 'ready')",
+        )
+        .bind(repo_id)
+        .bind(path.to_string_lossy().as_ref())
+        .execute(&pool)
+        .await
+        .expect("repo");
+        let ticket_id = Id::new();
+        sqlx::query(
+            "INSERT INTO tickets (id, board_id, repo_id, title, status, created_by, branch_name, assignee_agent_id) VALUES ($1, $2, $3, 'Accept me', 'wait_for_final_review', 'test', 'main', $4)",
+        )
+        .bind(ticket_id)
+        .bind(board_id)
+        .bind(repo_id)
+        .bind(agent_id)
+        .execute(&pool)
+        .await
+        .expect("ticket");
+        let run_id = run(
+            &pool,
+            agent_id,
+            Some(ticket_id),
+            None,
+            "work_on_ticket",
+            "succeeded",
+        )
+        .await;
+        let svc = BrowserSignInService::new(&pool);
+        let SignInOutcome::Waiting { id, .. } = svc
+            .ask(ask_for(
+                agent_id,
+                run_id,
+                Some(ticket_id),
+                "https://example.com/login",
+            ))
+            .await
+            .expect("ask")
+        else {
+            panic!("waiting");
+        };
+        sqlx::query(
+            "UPDATE browser_sign_in_requests SET status = 'dispatching', claimed_at = now() WHERE id = $1",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .expect("claim");
+
+        let base = crate::test_state().await;
+        let state = std::sync::Arc::new(crate::AppState {
+            db: Some(pool.clone()),
+            ..(*base).clone()
+        });
+        crate::services::accept_service::AcceptService::new(&state, &pool)
+            .accept(ticket_id, crate::services::git_flow::Actor::User(user_id))
+            .await
+            .expect("accept");
+
+        let bodies: Vec<String> = sqlx::query_scalar(
+            r#"
+            SELECT body FROM ticket_comments
+            WHERE ticket_id = $1
+              AND (body LIKE 'Accepted%' OR body LIKE 'Sign-in cancelled%')
+            ORDER BY created_at, id
+            "#,
+        )
+        .bind(ticket_id)
+        .fetch_all(&pool)
+        .await
+        .expect("comments");
+        assert_eq!(
+            bodies,
+            vec![
+                "Accepted: ticket moved to **Done**.".to_string(),
+                "Sign-in cancelled because the ticket is done.".to_string(),
+            ]
+        );
+        let status: String =
+            sqlx::query_scalar("SELECT status FROM browser_sign_in_requests WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .expect("status");
+        assert_eq!(status, "cancelled");
+        assert!(!svc.mark_resumed(id, Id::new()).await);
+        assert!(
+            !svc.record_start_failure(
+                id,
+                Some(ticket_id),
+                None,
+                &SignInError::Internal("ticket has no repo".into()),
+            )
+            .await
+        );
+        let status: String =
+            sqlx::query_scalar("SELECT status FROM browser_sign_in_requests WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .expect("still cancelled");
+        assert_eq!(status, "cancelled");
+        let failed: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM ticket_comments WHERE ticket_id = $1 AND body LIKE 'Sign-in failed%'",
+        )
+        .bind(ticket_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+        assert_eq!(failed, 0);
+    }
+
     #[test]
     fn start_errors_are_human() {
         let repo = friendly_start_error(&SignInError::Validation(
@@ -2527,7 +2676,10 @@ mod tests {
                 .fetch_one(&pool)
                 .await
                 .expect("comments");
-        assert_eq!(after, before, "a closed ticket does not get another sign-in comment");
+        assert_eq!(
+            after, before,
+            "a closed ticket does not get another sign-in comment"
+        );
     }
 
     #[tokio::test]
@@ -3274,13 +3426,12 @@ mod tests {
             note,
             "Sign-in failed. Ask the agent in a comment to request the sign-in again."
         );
-        let failure: String = sqlx::query_scalar(
-            "SELECT failure_note FROM browser_sign_in_requests WHERE id = $1",
-        )
-        .bind(bad_id)
-        .fetch_one(&pool)
-        .await
-        .expect("failure note");
+        let failure: String =
+            sqlx::query_scalar("SELECT failure_note FROM browser_sign_in_requests WHERE id = $1")
+                .bind(bad_id)
+                .fetch_one(&pool)
+                .await
+                .expect("failure note");
         assert!(failure.contains("repository is not ready"));
         assert!(!failure.contains("/tmp"));
     }
