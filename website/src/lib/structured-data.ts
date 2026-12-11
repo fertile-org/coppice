@@ -64,9 +64,10 @@ export function softwareApplication(
     inLanguage: options.inLanguage,
     keywords: [PRIMARY_KEYWORD, SECONDARY_KEYWORD, ...AGENT_CLIS].join(', '),
     featureList: [
-      'Multi-agent coding: agents with roles plan, build and review on one board',
-      'Each ticket runs in its own git worktree',
-      'Human review of every diff before it counts as done',
+      'Chat to explore, then a ticket with its own git worktree, a plan, and a reviewable diff',
+      'Clickable UI mockups before code is written, when a ticket changes what people see',
+      'Comments on a line of the diff go back to the agent. Accept and Merge stay separate',
+      'Pick the model for each role',
       `Works with ${AGENT_CLIS.join(', ')}`,
     ],
     publisher: { '@id': ids.organization(ref) },

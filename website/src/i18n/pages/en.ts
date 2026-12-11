@@ -3,18 +3,19 @@ export const locale = 'en';
 /** English homepage and download copy. A locale file in this folder overrides any keys it sets. */
 export const pages = {
   home: {
-    title: 'Coppice: desktop app for multi-agent coding',
+    title: 'Coppice: review coding agents on your machine',
     description:
-      'Coppice is a desktop app for multi-agent coding. You write tickets, approve the plan, and accept the diff. Agents run CLIs such as Claude Code and Codex.',
+      'A chat works for one prompt. With three or more coding agents, you lose track of what changed. Review the mockup and the diff on your machine.',
     worksWith: 'Works with',
-    h1: 'Hire specialists. Keep the final say.',
-    lede: 'A desktop app for multi-agent coding. Your PM agent drafts the plan. Specialist agents build in parallel. You stay in the loop.',
+    h1: 'A chat works for one prompt. Three agents are harder to review.',
+    lede: 'You lose track of what changed. When a ticket changes what people see, click through a UI mockup before any code is written. Comment on a line of the diff, and that comment goes back to the agent. Accept and Merge stay separate.',
     hero: {
       stillAlt: 'Coppice board with tickets for the acme-web repository',
       videoAlt:
-        'Coppice: write a ticket, compare design options, approve the plan a PM agent drafts, let agents build and test, then comment on the diff. You stay in the loop.',
+        'Write a ticket, compare design options, approve the plan, let agents build and test, then comment on the diff.',
     },
-    support: "Open source (Apache 2.0). It runs on your machine, and you don't need a Coppice account.",
+    support:
+      'Open source (Apache 2.0). It runs on your machine: a macOS .dmg, a Linux .deb, or Windows 11 through WSL. No Coppice account.',
     downloads: {
       mac: 'Download for macOS (Apple Silicon)',
       linux: 'Download for Linux (.deb)',
@@ -23,20 +24,20 @@ export const pages = {
     howTitle: 'How it works',
     steps: [
       {
-        title: 'Planning with the PM agent',
-        body: 'Your PM agent reads the ticket and drafts a plan: the approach, the steps, and how the change will be checked. You approve that plan before any code is written.',
+        title: 'Approve a plan before any code',
+        body: 'An agent reads the ticket and drafts the approach, the steps, and how the change will be checked. You approve that plan before any code is written.',
         imageAlt:
           'Plan Review for a dark mode toggle. The PM agent is assigned, and the proposed plan lists the approach and the steps.',
       },
       {
-        title: 'Approve the design',
-        body: 'When the ticket changes what people see, the agent shows a few layouts and marks the one it recommends. You choose one, and the plan follows that choice.',
+        title: 'Click through a UI mockup',
+        body: 'When the ticket changes what people see, the agent publishes two or three clickable HTML mockups and marks the one it recommends. You pick one. The plan follows that choice.',
         imageAlt:
           'Design options for a Settings theme control, with three layouts and a preview of the recommended switch.',
       },
       {
-        title: 'Let agents build',
-        body: 'Specialist agents build, review, and test the ticket. Each ticket gets its own git worktree, so parallel work stays off your main checkout. You can follow a run while it happens.',
+        title: 'Build on an isolated worktree',
+        body: "Agents build, review, and test on the ticket's own git worktree, so parallel work stays off your main checkout. You can follow a run while it happens.",
         imageAlt: 'The board, with tickets in progress, in review, in QA, and waiting for a person.',
       },
       {
@@ -46,8 +47,8 @@ export const pages = {
           'QA evidence for a dark mode toggle. Three checks are marked met, each with a short note and a screenshot of Settings.',
       },
       {
-        title: 'Review the code changes',
-        body: 'Read the diff in the app and comment on any line. Nothing counts as done until you accept it. Accept and Merge stay separate choices.',
+        title: 'Comment on the diff',
+        body: 'Comment on a line of the diff. That comment goes back to the agent on the ticket. Nothing counts as done until you accept it. Accept and Merge stay separate.',
         imageAlt:
           'Code review for a theme toggle: the approved plan, the changed file, and a comment on one line of the diff.',
       },
@@ -55,20 +56,20 @@ export const pages = {
     whyTitle: 'Why Coppice',
     reasons: [
       {
-        title: 'The right model for each role.',
-        body: 'Each agent uses its own CLI and model. You can plan and review with your strongest model, and code with a faster one, on the same board.',
+        title: 'Pick the model for each role.',
+        body: 'Each agent has a role and its own CLI. You pick the model for each role, so the agent that drafts the plan and the agent that writes the code can use different models.',
       },
       {
-        title: 'Stop tab-hopping between terminals.',
-        body: "Each agent's work is a card on one board. Blocked tickets, and work waiting for your review, stand out, so you can see where you're needed.",
+        title: 'Each ticket has its own git worktree.',
+        body: 'Parallel work stays off your main checkout. You can see which ticket is blocked and which one is waiting on you.',
       },
       {
-        title: 'Catch mistakes before they land.',
-        body: 'You review the final diff in the app. Nothing counts as done until you accept it. Accept and Merge are separate choices.',
+        title: 'Comments on the diff go back to the agent.',
+        body: 'You comment on a line in the app. The comment is posted on the ticket for the agent. Nothing counts as done until you accept it, and Accept and Merge stay separate.',
       },
       {
-        title: 'No second subscription.',
-        body: 'Coppice drives the CLIs you already pay for: Claude Code, Codex, Cursor, OpenCode, Kilo Code, GitHub Copilot, Qwen Code, Kimi Code, and Grok.',
+        title: 'The CLIs stay on your machine.',
+        body: 'Coppice runs Claude Code, Codex, Cursor, OpenCode, Kilo Code, GitHub Copilot, Qwen Code, Kimi Code, and Grok. It does not ask for or store a provider API key.',
       },
     ],
     notTitle: 'What it is not',
@@ -124,10 +125,25 @@ export type Pages = typeof pages;
  * HomePage renders links itself; Markdown such as **bold** is not interpreted.
  */
 export const homeEntry = {
-  whatTitle: 'What Coppice is',
-  whatBody:
-    'Coppice is a desktop app for multi-agent coding. You write tickets on your own machine. The agents run CLIs you already use, such as Claude Code, Codex, and Cursor, and each ticket gets its own git worktree. You don\'t need a Coppice account. Coppice does not ask for or store a provider API key.',
+  bridgeTitle: 'Chat to explore, tickets to ship',
+  bridgeBody:
+    'Open Chat and talk through an idea with an agent. The agent can draft a ticket, and nothing is saved until you approve it. Use a ticket when you want an isolated git worktree, a plan, and a diff you can comment on.',
   learnBefore: 'New here? Start with ',
   learnLabel: 'Getting started',
   learnAfter: '.',
+  hooksTitle: 'A mockup, then the diff',
+  hooks: [
+    {
+      title: 'Click through a UI mockup',
+      body: 'When a ticket changes what people see, the agent publishes two or three clickable HTML mockups and marks the one it recommends. You pick one before any code is written. The plan follows that choice.',
+      imageAlt:
+        'Design options for a Settings theme control, with three layouts and a preview of the recommended switch.',
+    },
+    {
+      title: 'Comment on a line of the diff',
+      body: 'Comment on a line. That comment goes back to the agent on the ticket. Accept when the change is right. Accepting does not merge.',
+      imageAlt:
+        'Code review for a theme toggle: the approved plan, the changed file, and a comment on one line of the diff.',
+    },
+  ],
 };
