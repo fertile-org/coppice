@@ -17,8 +17,8 @@ Quand l’agent a besoin que vous vous connectiez, une carte de connexion appara
 L’agent continue à partir de là. Il peut ouvrir le site, lire la page et faire une capture.
 
 <figure>
-<img src="/assets/docs/sign-in-card.webp" width="1440" height="900" alt="Un chat qui demande une page de staging, avec une carte de connexion et les boutons Open browser, Done et Cancel.">
-<figcaption>Ouvrez le navigateur, connectez-vous, puis choisissez Done.</figcaption>
+<img src="/assets/docs/sign-in-card.webp" width="1440" height="900" alt="Un chat qui demande d’ouvrir Gmail et de créer des tickets, avec une carte de connexion pour mail.google.com et les boutons Open browser, Done et Cancel.">
+<figcaption>Ouvrez Gmail, connectez-vous, puis choisissez Done.</figcaption>
 </figure>
 
 **Cancel** arrête cette demande. L’agent ne continue pas à partir d’elle. Redemandez-lui quand vous voulez qu’il réessaie.
@@ -28,8 +28,8 @@ Une connexion expire au bout de 24 heures si vous ne l’avez pas terminée. Dem
 Vous pouvez aussi vous connecter à l’avance. Ouvrez **System → Browser**, connectez-vous et quittez la page. La prochaine fois qu’un agent ouvre ce site, la connexion est déjà là. Si l’agent a encore besoin de vous, utilisez la carte.
 
 <figure>
-<img src="/assets/docs/browser-sign-in.webp" width="1440" height="900" alt="La page Browser sous System, prête pour une adresse et une connexion.">
-<figcaption>Connectez-vous à l’avance depuis System → Browser.</figcaption>
+<img src="/assets/docs/browser-sign-in.webp" width="1440" height="900" alt="La page Browser sous System, avec l’écran de connexion Google pour Gmail.">
+<figcaption>La page de connexion Gmail, ouverte dans System → Browser.</figcaption>
 </figure>
 
 ## Cliquer et saisir

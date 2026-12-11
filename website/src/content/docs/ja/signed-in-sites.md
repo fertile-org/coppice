@@ -17,8 +17,8 @@ description: "エージェントにサイトを開かせます。ログインが
 エージェントはそこから続きを進めます。サイトを開き、ページを読み、スクリーンショットを撮れます。
 
 <figure>
-<img src="/assets/docs/sign-in-card.webp" width="1440" height="900" alt="ステージングのページを尋ねるチャット。Open browser、Done、Cancel のあるサインインカードが出ている。">
-<figcaption>ブラウザを開き、ログインして、Done を選びます。</figcaption>
+<img src="/assets/docs/sign-in-card.webp" width="1440" height="900" alt="Gmail を開いてチケットを作るよう頼むチャット。mail.google.com のサインインカードに Open browser、Done、Cancel がある。">
+<figcaption>Gmail を開き、ログインして、Done を選びます。</figcaption>
 </figure>
 
 **Cancel** はこのログインを止めます。エージェントはこのログインから続きを進めません。もう一度試すときは、改めて頼んでください。
@@ -28,8 +28,8 @@ description: "エージェントにサイトを開かせます。ログインが
 先にログインしておくこともできます。**System → Browser** を開き、ログインしてページを離れます。次にエージェントがそのサイトを開くときは、すでにログイン済みです。それでもエージェントがあなたを必要とするときは、カードを使います。
 
 <figure>
-<img src="/assets/docs/browser-sign-in.webp" width="1440" height="900" alt="System の Browser ページ。アドレスを入力してログインできる。">
-<figcaption>System → Browser から先にログインします。</figcaption>
+<img src="/assets/docs/browser-sign-in.webp" width="1440" height="900" alt="System の Browser ページ。Gmail の Google ログイン画面が表示されている。">
+<figcaption>System → Browser で開いた Gmail のログインページ。</figcaption>
 </figure>
 
 ## クリックと入力

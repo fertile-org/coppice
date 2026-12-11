@@ -17,8 +17,8 @@ description: "請代理打開一個網站。需要登入時，聊天或工單上
 代理從這裏繼續。它可以打開網站、閱讀頁面並截圖。
 
 <figure>
-<img src="/assets/docs/sign-in-card.webp" width="1440" height="900" alt="一次聊天，詢問預備網站，並顯示帶 Open browser、Done 和 Cancel 的登入卡片。">
-<figcaption>打開瀏覽器，登入，再按 Done。</figcaption>
+<img src="/assets/docs/sign-in-card.webp" width="1440" height="900" alt="一次聊天，要求打開 Gmail 並建立工單，並顯示 mail.google.com 的登入卡片，帶有 Open browser、Done 和 Cancel。">
+<figcaption>打開 Gmail，登入，再按 Done。</figcaption>
 </figure>
 
 **Cancel** 會停掉這次登入。代理不會從這次登入接著做。想再試時，再請它做一次。
@@ -28,8 +28,8 @@ description: "請代理打開一個網站。需要登入時，聊天或工單上
 也可以預先登入。開啟 **System → Browser**，登入後離開頁面。下次代理打開這個網站時，已經處於登入狀態。如果它仍然需要你，用登入卡片。
 
 <figure>
-<img src="/assets/docs/browser-sign-in.webp" width="1440" height="900" alt="System 下的 Browser 頁面，可以輸入網址並登入。">
-<figcaption>從 System → Browser 預先登入。</figcaption>
+<img src="/assets/docs/browser-sign-in.webp" width="1440" height="900" alt="System 下的 Browser 頁面，顯示 Gmail 的 Google 登入畫面。">
+<figcaption>在 System → Browser 中打開的 Gmail 登入頁。</figcaption>
 </figure>
 
 ## 點擊和輸入

@@ -17,8 +17,8 @@ description: "让智能体打开一个网站。需要登录时，聊天或工单
 智能体从这里继续。它可以打开网站、阅读页面并截图。
 
 <figure>
-<img src="/assets/docs/sign-in-card.webp" width="1440" height="900" alt="一次聊天，询问预发页面，并显示带 Open browser、Done 和 Cancel 的登录卡片。">
-<figcaption>打开浏览器，登录，再点 Done。</figcaption>
+<img src="/assets/docs/sign-in-card.webp" width="1440" height="900" alt="一次聊天，要求打开 Gmail 并创建工单，并显示 mail.google.com 的登录卡片，带有 Open browser、Done 和 Cancel。">
+<figcaption>打开 Gmail，登录，再点 Done。</figcaption>
 </figure>
 
 **Cancel** 会停掉这次登录。智能体不会从这次登录接着做。想再试时，再让它做一次。
@@ -28,8 +28,8 @@ description: "让智能体打开一个网站。需要登录时，聊天或工单
 也可以提前登录。打开 **System → Browser**，登录后离开页面。下次智能体打开这个网站时，已经处于登录状态。如果它仍然需要你，用登录卡片。
 
 <figure>
-<img src="/assets/docs/browser-sign-in.webp" width="1440" height="900" alt="System 下的 Browser 页面，可以输入网址并登录。">
-<figcaption>从 System → Browser 提前登录。</figcaption>
+<img src="/assets/docs/browser-sign-in.webp" width="1440" height="900" alt="System 下的 Browser 页面，显示 Gmail 的 Google 登录画面。">
+<figcaption>在 System → Browser 中打开的 Gmail 登录页。</figcaption>
 </figure>
 
 ## 点击和输入
