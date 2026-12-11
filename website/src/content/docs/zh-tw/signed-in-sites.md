@@ -16,11 +16,21 @@ description: "請代理打開一個網站。需要登入時，聊天或工單上
 
 代理從這裡繼續。它可以打開網站、閱讀頁面並截圖。
 
+<figure>
+<img src="/assets/docs/sign-in-card.webp" width="1440" height="900" alt="一次聊天，要求打開 Gmail 並建立工單，並顯示 mail.google.com 的登入卡片，帶有 Open browser、Done 和 Cancel。">
+<figcaption>打開 Gmail，登入，再按 Done。</figcaption>
+</figure>
+
 **Cancel** 會停掉這次登入。代理不會從這次登入接著做。想再試時，再請它做一次。
 
 如果 24 小時內沒有完成，這次登入會過期。請代理再要求一次登入。
 
 也可以先登入。開啟 **System → Browser**，登入後離開頁面。下次代理打開這個網站時，已經處於登入狀態。如果它仍然需要你，用登入卡片。
+
+<figure>
+<img src="/assets/docs/browser-sign-in.webp" width="1440" height="900" alt="System 下的 Browser 頁面，顯示 Gmail 的 Google 登入畫面。">
+<figcaption>在 System → Browser 中打開的 Gmail 登入頁。</figcaption>
+</figure>
 
 ## 點擊和輸入
 
