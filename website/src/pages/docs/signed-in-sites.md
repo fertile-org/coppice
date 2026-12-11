@@ -17,11 +17,21 @@ When the agent needs you to sign in, a sign-in card appears in the chat, or on t
 
 The agent continues from there. It can open the site, read the page, and take a screenshot.
 
+<figure>
+<img src="/assets/docs/sign-in-card.webp" width="1440" height="900" alt="A chat asking about a staging page, with a sign-in card that has Open browser, Done, and Cancel.">
+<figcaption>Open the browser, sign in, then choose Done.</figcaption>
+</figure>
+
 **Cancel** stops this sign-in. The agent does not continue from it. Ask again when you want it to try.
 
 A sign-in expires after 24 hours if you have not finished it. Ask the agent to request the sign-in again.
 
 You can also sign in ahead of time. Open **System → Browser**, sign in, and leave the page. The next time an agent opens that site, it is already signed in. If the agent still needs you, use the card.
+
+<figure>
+<img src="/assets/docs/browser-sign-in.webp" width="1440" height="900" alt="The Browser page under System, ready for an address and a sign-in.">
+<figcaption>Sign in ahead from System → Browser.</figcaption>
+</figure>
 
 ## Clicking and typing
 

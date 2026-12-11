@@ -16,11 +16,21 @@ Khi agent cần bạn đăng nhập, thẻ đăng nhập hiện trong chat, ho�
 
 Agent làm tiếp từ đó. Agent mở được trang, đọc nội dung và chụp ảnh.
 
+<figure>
+<img src="/assets/docs/sign-in-card.webp" width="1440" height="900" alt="Một cuộc chat hỏi về trang staging, kèm thẻ đăng nhập với Open browser, Done và Cancel.">
+<figcaption>Mở trình duyệt, đăng nhập, rồi chọn Done.</figcaption>
+</figure>
+
 **Cancel** dừng lần đăng nhập này. Agent không làm tiếp từ lần đó. Khi muốn thử lại, nhờ agent một lần nữa.
 
 Nếu bạn chưa xong, lần đăng nhập hết hạn sau 24 giờ. Nhờ agent yêu cầu đăng nhập lại.
 
 Bạn cũng có thể đăng nhập trước. Mở **System → Browser**, đăng nhập, rồi rời trang. Lần sau agent mở site đó, phiên đăng nhập đã sẵn. Nếu agent vẫn cần bạn, dùng thẻ đăng nhập.
+
+<figure>
+<img src="/assets/docs/browser-sign-in.webp" width="1440" height="900" alt="Trang Browser trong System, sẵn sàng để nhập địa chỉ và đăng nhập.">
+<figcaption>Đăng nhập trước từ System → Browser.</figcaption>
+</figure>
 
 ## Bấm và gõ
 
