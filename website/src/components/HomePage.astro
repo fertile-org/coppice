@@ -17,6 +17,8 @@ const shots = [
   { src: '/home/review.png', width: 1440, height: 800 },
 ];
 
+const hookShots = [shots[1], shots[4]];
+
 const ctx = useI18n(Astro);
 const copy = pagesFor(ctx.locale).home;
 ---
@@ -47,13 +49,39 @@ const copy = pagesFor(ctx.locale).home;
 
     {
       ctx.locale === 'en' && (
-        <section class="block" aria-labelledby="what-coppice-is">
-          <h2 id="what-coppice-is">{homeEntry.whatTitle}</h2>
+        <section class="block" aria-labelledby="chat-or-ticket">
+          <h2 id="chat-or-ticket">{homeEntry.bridgeTitle}</h2>
           <p>
-            {homeEntry.whatBody} {homeEntry.learnBefore}
+            {homeEntry.bridgeBody} {homeEntry.learnBefore}
             <a href={hrefFor(ctx.locale, '/docs/getting-started')}>{homeEntry.learnLabel}</a>
             {homeEntry.learnAfter}
           </p>
+        </section>
+      )
+    }
+
+    {
+      ctx.locale === 'en' && (
+        <section class="block" aria-labelledby="mockup-and-diff">
+          <h2 id="mockup-and-diff">{homeEntry.hooksTitle}</h2>
+          <div class="how-steps">
+            {homeEntry.hooks.map((hook, index) => (
+              <article class="how-step">
+                <img
+                  src={withBase(hookShots[index].src)}
+                  width={hookShots[index].width}
+                  height={hookShots[index].height}
+                  alt={hook.imageAlt}
+                  loading="lazy"
+                  decoding="async"
+                />
+                <div class="how-step-copy">
+                  <h3>{hook.title}</h3>
+                  <p>{hook.body}</p>
+                </div>
+              </article>
+            ))}
+          </div>
         </section>
       )
     }

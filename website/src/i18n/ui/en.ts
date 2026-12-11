@@ -21,7 +21,7 @@ export const ui = {
     menu: 'Menu',
   },
   footer: {
-    tagline: 'Hire specialists. Keep the final say.',
+    tagline: 'Chat to explore. Tickets to ship.',
     licenseBefore: 'Coppice is open source under the ',
     licenseLabel: 'Apache 2.0 license',
     licenseAfter: '.',
