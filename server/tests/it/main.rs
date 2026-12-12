@@ -15,6 +15,7 @@ mod integration_code_review;
 mod integration_comments;
 mod integration_conflict_resolve;
 mod integration_connector_diagnostics;
+mod integration_dependencies;
 mod integration_connector_slots;
 mod integration_designs;
 mod integration_desktop;

@@ -357,6 +357,7 @@ pub async fn start_resolve(
                 trigger_comment_id: None,
                 reopen_done_after_merge_conflict: true,
                 reopen_assignee_id: Some(agent.id),
+                force: false,
             },
         )
     } else {

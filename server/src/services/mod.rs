@@ -23,6 +23,7 @@ pub mod connector_probe_service;
 pub mod context_budget;
 pub mod context_builder;
 pub mod criteria_results;
+pub mod dependency_service;
 pub mod design_choice;
 pub mod design_markers;
 pub mod design_service;

@@ -19,6 +19,9 @@ use crate::services::agent_health::missing_connector_detail;
 use crate::services::agent_service::{AgentError, AgentService};
 use crate::services::comment_service::{CommentError, CommentService};
 use crate::services::conflict_resolve::{self, ConflictResolveError, GitConflictHttp};
+use crate::services::dependency_service::{
+    DependencyError, DependencyService, WaitingOnTicket,
+};
 use crate::services::git_flow::{self, Actor};
 use crate::services::git_state_service::{state_from_review, GitStateService};
 use crate::services::human_review_service::short_commit_sha;
@@ -66,6 +69,14 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route(
             "/api/tickets/{ticket_id}/status",
             axum::routing::patch(update_status),
+        )
+        .route(
+            "/api/tickets/{ticket_id}/dependencies",
+            get(list_dependencies).post(add_dependency),
+        )
+        .route(
+            "/api/tickets/{ticket_id}/dependencies/{depends_on_ticket_id}",
+            axum::routing::delete(remove_dependency),
         )
         .route("/api/tickets/{ticket_id}/approve-plan", post(approve_plan))
         .route(
@@ -212,6 +223,9 @@ pub(crate) struct TicketResponse {
     /// the board can group the lane by `parentTicketId`.
     #[serde(skip_serializing_if = "Option::is_none")]
     split_progress: Option<crate::services::split_autopilot::SplitProgress>,
+    /// Unmet dependencies only. Empty when clear (or omitted when none).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    waiting_on: Vec<WaitingOnTicket>,
     /// Verify parent ticket can run now.
     verify_available: bool,
     has_active_run: bool,
@@ -317,6 +331,22 @@ struct UpdateStatusBody {
     status: String,
     substatus: Option<String>,
     substatus_metadata: Option<Value>,
+    /// Bypass unmet dependency wait (posts a system warning comment).
+    #[serde(default)]
+    force: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AddDependencyBody {
+    depends_on_ticket_id: Id,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct RunAgentBody {
+    #[serde(default)]
+    force: bool,
 }
 
 #[derive(Deserialize)]
@@ -378,6 +408,7 @@ pub(crate) fn ticket_to_response(item: TicketWithDisplay) -> TicketResponse {
         has_plan: item.has_plan,
         split_parent: item.split_parent,
         split_progress: None,
+        waiting_on: Vec::new(),
         verify_available: item.verify_available,
         has_active_run: item.has_active_run,
         archived_at: ticket
@@ -850,6 +881,9 @@ async fn list_tickets(
     attach_split_progress(pool, &mut responses)
         .await
         .map_err(map_error)?;
+    attach_waiting_on(pool, &mut responses)
+        .await
+        .map_err(map_error)?;
     Ok(Json(responses))
 }
 
@@ -910,6 +944,9 @@ async fn get_ticket(
         .map_err(map_error)?;
     response.suggested_assignee = suggested;
     attach_split_progress(pool, std::slice::from_mut(&mut response))
+        .await
+        .map_err(map_error)?;
+    attach_waiting_on(pool, std::slice::from_mut(&mut response))
         .await
         .map_err(map_error)?;
     Ok(Json(response))
@@ -1076,7 +1113,8 @@ fn map_update_status_error(err: TicketError) -> UpdateStatusError {
                 || message == DONE_COLUMN_HOLDS
                 || message == READY_REQUIRES_PLAN
                 || crate::copy::review::is_ready_hold(&message)
-                || crate::copy::review::is_entry_hold(&message) =>
+                || crate::copy::review::is_entry_hold(&message)
+                || message.contains("waiting on") =>
         {
             UpdateStatusError::Message(StatusCode::BAD_REQUEST, message)
         }
@@ -1103,7 +1141,7 @@ async fn update_status(
         .await
         .map_err(map_update_status_error)?;
     let mut ticket = service
-        .update_status(ticket_id, status, substatus, substatus_metadata)
+        .update_status_with_force(ticket_id, status, substatus, substatus_metadata, body.force)
         .await
         .map_err(map_update_status_error)?;
     if previous.ticket.status != TicketStatus::Ready && ticket.ticket.status == TicketStatus::Ready
@@ -1288,6 +1326,88 @@ async fn attach_split_progress(
     Ok(())
 }
 
+async fn attach_waiting_on(
+    pool: &sqlx::PgPool,
+    tickets: &mut [TicketResponse],
+) -> Result<(), TicketError> {
+    if tickets.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<Id> = tickets.iter().map(|ticket| ticket.id).collect();
+    let waiting = DependencyService::new(pool)
+        .waiting_on_many(&ids)
+        .await
+        .map_err(TicketError::from)?;
+    for ticket in tickets {
+        if let Some(deps) = waiting.get(&ticket.id) {
+            ticket.waiting_on = deps.clone();
+        }
+    }
+    Ok(())
+}
+
+async fn list_dependencies(
+    State(state): State<Arc<AppState>>,
+    AuthUser { .. }: AuthUser,
+    Path(ticket_id): Path<Id>,
+) -> Result<Json<Vec<WaitingOnTicket>>, StatusCode> {
+    let pool = pool_from_state(&state)?;
+    let list = DependencyService::new(pool)
+        .list_all(ticket_id)
+        .await
+        .map_err(|err| match err {
+            DependencyError::Database(err) => {
+                tracing::warn!(error = %err, "list dependencies failed");
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+            DependencyError::NotFound => StatusCode::NOT_FOUND,
+            DependencyError::Validation(_) => StatusCode::BAD_REQUEST,
+        })?;
+    Ok(Json(list))
+}
+
+async fn add_dependency(
+    State(state): State<Arc<AppState>>,
+    AuthUser { .. }: AuthUser,
+    Path(ticket_id): Path<Id>,
+    Json(body): Json<AddDependencyBody>,
+) -> Result<StatusCode, UpdateStatusError> {
+    let pool = pool_from_state(&state).map_err(UpdateStatusError::Status)?;
+    DependencyService::new(pool)
+        .add(ticket_id, body.depends_on_ticket_id)
+        .await
+        .map_err(map_dependency_error)?;
+    publish_ticket_state(&state, pool, ticket_id).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_dependency(
+    State(state): State<Arc<AppState>>,
+    AuthUser { .. }: AuthUser,
+    Path((ticket_id, depends_on_ticket_id)): Path<(Id, Id)>,
+) -> Result<StatusCode, UpdateStatusError> {
+    let pool = pool_from_state(&state).map_err(UpdateStatusError::Status)?;
+    DependencyService::new(pool)
+        .remove(ticket_id, depends_on_ticket_id)
+        .await
+        .map_err(map_dependency_error)?;
+    publish_ticket_state(&state, pool, ticket_id).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn map_dependency_error(err: DependencyError) -> UpdateStatusError {
+    match err {
+        DependencyError::Validation(message) => {
+            UpdateStatusError::Message(StatusCode::BAD_REQUEST, message)
+        }
+        DependencyError::NotFound => UpdateStatusError::Status(StatusCode::NOT_FOUND),
+        DependencyError::Database(err) => {
+            tracing::warn!(error = %err, "dependency database error");
+            UpdateStatusError::Status(StatusCode::INTERNAL_SERVER_ERROR)
+        }
+    }
+}
+
 async fn split_control_response(
     state: &AppState,
     pool: &sqlx::PgPool,
@@ -1301,6 +1421,9 @@ async fn split_control_response(
         .await
         .map_err(map_update_status_error)?;
     attach_split_progress(pool, std::slice::from_mut(&mut response))
+        .await
+        .map_err(map_update_status_error)?;
+    attach_waiting_on(pool, std::slice::from_mut(&mut response))
         .await
         .map_err(map_update_status_error)?;
     publish_ticket_state(state, pool, ticket_id).await;
@@ -1563,8 +1686,18 @@ async fn run_agent(
     State(state): State<Arc<AppState>>,
     AuthUser { .. }: AuthUser,
     Path(ticket_id): Path<Id>,
+    body: axum::body::Bytes,
 ) -> Result<(StatusCode, Json<SingleRunResponse>), RunAgentError> {
     let pool = pool_from_state(&state).map_err(RunAgentError::Status)?;
+    let force = if body.is_empty() {
+        false
+    } else {
+        serde_json::from_slice::<RunAgentBody>(&body)
+            .map(|b| b.force)
+            .map_err(|_| {
+                RunAgentError::Message(StatusCode::BAD_REQUEST, "invalid request body".into())
+            })?
+    };
     let ticket = TicketService::new(pool)
         .get(ticket_id)
         .await
@@ -1645,7 +1778,13 @@ async fn run_agent(
 
     let service = RunService::new(pool);
     let run = service
-        .start_run(ticket_id)
+        .start_run_with_options(
+            ticket_id,
+            crate::services::run_service::StartRunOptions {
+                force,
+                ..Default::default()
+            },
+        )
         .await
         .map_err(map_run_error_response)?;
     crate::events::publish_run_active(&state.event_bus, &run);
