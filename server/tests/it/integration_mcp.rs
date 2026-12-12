@@ -1034,11 +1034,10 @@ async fn boardless_chat_searches_knowledge_across_boards() {
     let url = serve(&fx).await;
     let home = fx.scope.board_id.unwrap();
     let other_board: Id = create_other_board(&fx).await.parse().unwrap();
-    let other_agent: Id =
-        common::create_test_agent_from_preset(&fx.app, "Other Agent", &fx.cookie, &fx.csrf)
-            .await
-            .parse()
-            .unwrap();
+    let other_agent: Id = common::seed_custom_agent(&fx.pool, "Research", "Other Agent", "mock")
+        .await
+        .parse()
+        .unwrap();
 
     seed_scoped_knowledge(
         &fx.pool,

@@ -819,8 +819,14 @@ async fn ticket_design_list_is_published_newest_first() {
         .await
         .expect("draft");
 
-    let reviewer =
-        common::create_test_agent_from_preset(&fx.app, "Reviewer", &fx.cookie, &fx.csrf).await;
+    let reviewer = common::create_agent_with_preset_key(
+        &fx.app,
+        "frontend_engineer",
+        "Reviewer",
+        &fx.cookie,
+        &fx.csrf,
+    )
+    .await;
     let newer_run = start_ticket_run(&fx, reviewer.parse().unwrap()).await;
     let newer = publish_html(
         &fx,

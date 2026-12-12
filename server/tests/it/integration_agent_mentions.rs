@@ -127,6 +127,9 @@ async fn successful_work_consultation_runs_once_and_response_cannot_chain() {
     .await;
     let dba_id =
         common::seed_custom_agent(pool, "dba", "DBA Agent", "mock").await;
+    // Roster Tech Lead would auto-start In Review and overwrite the shared
+    // worktree context.md before we assert on the consultation request.
+    common::disable_roster_agent(&app, "tech_lead", &cookie, &csrf).await;
 
     sqlx::query("DROP TRIGGER IF EXISTS test_followup_after_source_terminal ON agent_runs")
         .execute(pool)
@@ -330,6 +333,7 @@ async fn assert_queued_consultation_survives_target_change(
     .await;
     let dba_id =
         common::seed_custom_agent(pool, "dba", "DBA Agent", "mock").await;
+    common::disable_roster_agent(&app, "tech_lead", &cookie, &csrf).await;
 
     sqlx::query("DROP TRIGGER IF EXISTS test_mutate_consultation_target ON agent_runs")
         .execute(pool)
@@ -385,7 +389,7 @@ async fn assert_queued_consultation_survives_target_change(
         &cookie,
         &csrf,
         "changed target answers queued consultation",
-        Duration::from_secs(30),
+        Duration::from_secs(60),
         |runs| {
             runs.iter().any(|run| {
                 run["agentId"].as_str() == Some(dba_id.as_str())

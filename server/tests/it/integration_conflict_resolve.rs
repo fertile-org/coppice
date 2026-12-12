@@ -376,6 +376,7 @@ async fn resolve_conflict_is_refused_without_an_assignee() {
     }
 
     let fx = setup_ticket().await;
+    common::disable_all_roster_agents(&fx.app, &fx.cookie, &fx.csrf).await;
     diverge_readme(&fx.local_path, &fx.worktree_path);
     let conflict = rebase_conflict(&fx).await;
     assert_eq!(conflict["conflict"]["canAskAssignee"], false);
@@ -1290,6 +1291,7 @@ async fn rebase_resolve_does_not_assign_the_picked_agent() {
     }
 
     let fx = setup_ticket().await;
+    common::disable_all_roster_agents(&fx.app, &fx.cookie, &fx.csrf).await;
     let frontend_id = common::create_agent_with_preset_key(
         &fx.app,
         "frontend_engineer",
@@ -1298,6 +1300,7 @@ async fn rebase_resolve_does_not_assign_the_picked_agent() {
         &fx.csrf,
     )
     .await;
+    common::set_agent_enabled(&fx.app, &frontend_id, true, &fx.cookie, &fx.csrf).await;
     diverge_readme(&fx.local_path, &fx.worktree_path);
     let conflict = rebase_conflict(&fx).await;
     assert_eq!(conflict["conflict"]["defaultAgentId"], frontend_id);

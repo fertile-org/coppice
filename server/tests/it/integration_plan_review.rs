@@ -600,6 +600,8 @@ async fn open_planned_repo(
     cookie: &str,
     csrf: &str,
 ) -> (String, TicketGit) {
+    common::disable_roster_agent(app, "pm", cookie, csrf).await;
+    common::disable_roster_agent(app, "tech_lead", cookie, csrf).await;
     let board_id = common::create_test_board(app, cookie, csrf).await;
     let (repo_dir, local_path) = common::create_temp_git_checkout();
     let repo_id =
@@ -1547,8 +1549,7 @@ async fn a_split_at_plan_review_then_verify_parent() {
         .unwrap();
 
     let verifier =
-        common::create_agent_with_preset_key(&app, "backend_engineer", "Verifier", &cookie, &csrf)
-            .await;
+        common::seed_custom_agent(pool, "Backend Engineer", "Verifier", "mock").await;
     sqlx::query("UPDATE agents SET preset_source = 'verifier' WHERE id = $1")
         .bind(Id::parse_str(&verifier).unwrap())
         .execute(pool)

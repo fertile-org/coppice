@@ -423,7 +423,8 @@ async fn approved_split_with_repo(titles: &[&str]) -> GitSplit {
             .await;
     let agent = Id::parse_str(&agent_id).unwrap();
     let pool = state.db.clone().unwrap();
-    sqlx::query("UPDATE agents SET role = 'PM', preset_source = 'pm' WHERE id = $1")
+    common::disable_roster_agent(&app, "pm", &cookie, &csrf).await;
+    sqlx::query("UPDATE agents SET role = 'PM' WHERE id = $1")
         .bind(agent)
         .execute(&pool)
         .await
