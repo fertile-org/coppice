@@ -101,7 +101,7 @@ The agent form has the same choice under **Skills**. Checking or unchecking a pl
 
 Skills-only plugins start as **All agents**. A plugin that runs a local MCP server starts as **No agents**. A later rescan keeps the choice you made.
 
-Changes apply from each agent's next run. Only enabled plugins with status `ok` are used. Agent presets may still name plugins to add when you create an agent from that preset.
+Changes apply from each agent's next run. Only enabled plugins with status `ok` are used. Agent presets may still name plugins to add when a missing roster role is created on startup.
 
 What each kind of run gets from attached plugins:
 

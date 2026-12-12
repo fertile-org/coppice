@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Combobox } from '../../components/ui/combobox';
 import {
   Dialog,
   DialogContent,
@@ -8,7 +7,7 @@ import {
   DialogTitle,
 } from '../../components/ui/dialog';
 import { useToast } from '../../components/ToastProvider';
-import { ApiError, parseApiErrorMessage } from '../../lib/api';
+import { parseApiErrorMessage } from '../../lib/api';
 import { turnedOnToast } from '../tools/connectorCopy';
 import { isAssignable } from '../plugins/assignable';
 import { usePlugins } from '../plugins/usePlugins';
@@ -16,22 +15,17 @@ import {
   AgentForm,
   agentToFormValues,
   listFromLines,
-  presetToFormValues,
   type AgentFormValues,
   type PluginAssignmentState,
 } from './AgentForm';
 import {
-  fetchAgentPlugins,
+  useAgentsRoster,
   useAgentPlugins,
-  useAgentPresets,
-  useAgents,
-  useSetAgentPlugins,
   useConnectors,
-  useCreateAgent,
+  useSetAgentPlugins,
   useUpdateAgent,
   useUpdateAgentMutation,
   type Agent,
-  type AgentPreset,
   type ConnectorOption,
 } from './useAgents';
 import { KnowledgeCompactionCard } from './KnowledgeCompactionCard';
@@ -75,194 +69,6 @@ function HealthBadge({
     >
       {text}
     </span>
-  );
-}
-
-function firstReadyConnector(options: ConnectorOption[]): string {
-  return (
-    options.find((option) => option.enabled !== false && option.readiness === 'ready')?.id ?? ''
-  );
-}
-
-function CreateAgentDialog({
-  open,
-  onClose,
-  presets,
-  connectorOptions,
-}: {
-  open: boolean;
-  onClose: () => void;
-  presets: AgentPreset[];
-  connectorOptions: ConnectorOption[];
-}) {
-  const presetRef = useRef<HTMLButtonElement>(null);
-  const [presetId, setPresetId] = useState('');
-  const [values, setValues] = useState<AgentFormValues>(presetToFormValues(presets[0] ?? {
-    id: '',
-    key: '',
-    role: '',
-    responsibilities: [],
-    systemPromptTemplate: '',
-  }));
-  const [error, setError] = useState<string | null>(null);
-  const [createdAgentId, setCreatedAgentId] = useState<string | null>(null);
-  const createAgent = useCreateAgent();
-  const setAgentPlugins = useSetAgentPlugins();
-  const pluginsQuery = usePlugins();
-  const accessSeeded = useRef(false);
-  const toast = useToast();
-
-  useEffect(() => {
-    if (!open) {
-      accessSeeded.current = false;
-      return;
-    }
-    accessSeeded.current = false;
-    setCreatedAgentId(null);
-    const first = presets[0];
-    setPresetId(first?.id ?? '');
-    setValues(presetToFormValues(first ?? {
-      id: '',
-      key: '',
-      role: '',
-      responsibilities: [],
-      systemPromptTemplate: '',
-    }));
-    setError(null);
-    const timer = window.setTimeout(() => presetRef.current?.focus(), 0);
-    return () => window.clearTimeout(timer);
-  }, [open, presets]);
-
-  useEffect(() => {
-    if (!open || accessSeeded.current || !pluginsQuery.data) return;
-    accessSeeded.current = true;
-    const pluginIds = pluginsQuery.data
-      .filter((plugin) => isAssignable(plugin) && plugin.agentAccess === 'all')
-      .map((plugin) => plugin.id);
-    setValues((prev) => ({ ...prev, pluginIds }));
-  }, [open, pluginsQuery.data, presets]);
-
-  function handlePresetChange(nextPresetId: string) {
-    setPresetId(nextPresetId);
-    const preset = presets.find((p) => p.id === nextPresetId);
-    if (preset) {
-      setValues((prev) => ({
-        ...presetToFormValues(preset, prev.name, prev.connector),
-        pluginIds: prev.pluginIds,
-      }));
-    }
-  }
-
-  async function assignPlugins(agentId: string, pluginIds: string[]) {
-    const current = await fetchAgentPlugins(agentId);
-    const allMode = new Set(
-      (pluginsQuery.data ?? [])
-        .filter((plugin) => plugin.agentAccess === 'all')
-        .map((plugin) => plugin.id),
-    );
-    const checked = new Set(pluginIds);
-    const desired = new Set(current);
-    for (const id of allMode) {
-      if (!checked.has(id)) desired.delete(id);
-    }
-    for (const id of checked) desired.add(id);
-    const next = [...desired];
-    if (sameIds(current, next)) return;
-    await setAgentPlugins.mutateAsync({ agentId, pluginIds: next });
-  }
-
-  async function handleSubmit(formValues: AgentFormValues) {
-    setError(null);
-    let agentId = createdAgentId;
-    if (!agentId) {
-      try {
-        const agent = await createAgent.mutateAsync({
-          name: formValues.name.trim(),
-          presetId: presetId || undefined,
-          systemPrompt: formValues.systemPrompt,
-          connector: formValues.connector,
-          modelProvider: formValues.modelProvider || undefined,
-          model: formValues.model || undefined,
-          thinkingLevel: formValues.thinkingLevel || undefined,
-          browserActionsEnabled: formValues.browserActionsEnabled || undefined,
-          browserSiteAllowlist: formValues.browserActionsEnabled
-            ? formValues.browserSiteAllowlist
-            : undefined,
-        });
-        if (agent.connectorTurnedOn?.displayName) {
-          toast.success(turnedOnToast(agent.connectorTurnedOn.displayName));
-        }
-        agentId = agent.id;
-        setCreatedAgentId(agentId);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 400) {
-          setError('Invalid agent configuration.');
-        } else {
-          setError('Unable to create agent. Please try again.');
-        }
-        return;
-      }
-    }
-    try {
-      await assignPlugins(agentId, formValues.pluginIds);
-      onClose();
-    } catch (err) {
-      setError(
-        `Agent created, but plugins could not be assigned: ${parseApiErrorMessage(
-          err,
-          'please try again.',
-        )}`,
-      );
-    }
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="flex max-h-[90vh] max-w-3xl flex-col overflow-hidden">
-        <AgentForm
-          mode="create"
-          values={
-            values.connector
-              ? values
-              : { ...values, connector: firstReadyConnector(connectorOptions) }
-          }
-          onChange={setValues}
-          onSubmit={handleSubmit}
-          onCancel={onClose}
-          connectorOptions={connectorOptions}
-          isPending={createAgent.isPending || setAgentPlugins.isPending}
-          error={error}
-          submitLabel={createdAgentId ? 'Retry plugin assignment' : undefined}
-          header={
-            <>
-              <DialogTitle>New agent</DialogTitle>
-              <DialogDescription className="mt-1">
-                Choose a preset to prefill role and prompt, then name your agent.
-              </DialogDescription>
-              <div className="mt-5">
-                <label
-                  htmlFor="agent-preset"
-                  className="mb-1 block font-body text-sm font-medium text-bark-800"
-                >
-                  Preset
-                </label>
-                <Combobox
-                  ref={presetRef}
-                  id="agent-preset"
-                  value={presetId}
-                  onValueChange={handlePresetChange}
-                  searchPlaceholder="Search presets…"
-                  options={presets.map((preset) => ({
-                    value: preset.id,
-                    label: `${preset.key} — ${preset.role}`,
-                  }))}
-                />
-              </div>
-            </>
-          }
-        />
-      </DialogContent>
-    </Dialog>
   );
 }
 
@@ -325,7 +131,6 @@ function EditAgentDialog({
     try {
       const agent = await updateAgent.mutateAsync({
         name: formValues.name.trim(),
-        role: formValues.role.trim(),
         responsibilities: listFromLines(formValues.responsibilities),
         systemPrompt: formValues.systemPrompt,
         connector: formValues.connector,
@@ -380,7 +185,7 @@ function EditAgentDialog({
             <>
               <DialogTitle>Edit agent</DialogTitle>
               <DialogDescription className="mt-1">
-                Update {agent.name}&apos;s configuration.
+                Update {agent.name}&apos;s configuration. Role is fixed.
               </DialogDescription>
             </>
           }
@@ -430,6 +235,7 @@ function PluginDeepLinkBanner({
 function agentModelLine(agent: Agent, thinkingLevelApplies: boolean): string | null {
   const parts: string[] = [];
   if (agent.modelProvider && agent.model) parts.push(`${agent.modelProvider}/${agent.model}`);
+  else if (agent.model) parts.push(agent.model);
   if (thinkingLevelApplies && agent.thinkingLevel) {
     parts.push(AGENT_COPY.thinkingLevelInTable.replaceAll('{level}', agent.thinkingLevel));
   }
@@ -455,7 +261,7 @@ function AgentRow({
   return (
     <tr
       tabIndex={0}
-      aria-label={`Edit ${agent.name}`}
+      aria-label={`Edit ${agent.role}`}
       onClick={() => onEdit(agent)}
       onKeyDown={(e) => {
         if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
@@ -467,7 +273,7 @@ function AgentRow({
     >
       <td className="px-4 py-3">
         <div className="flex flex-wrap items-center gap-2 font-body text-sm font-medium text-text-primary">
-          {agent.name}
+          {agent.role}
           {isCompactor && (
             <span className="inline-flex rounded-full bg-accent-muted px-2 py-0.5 font-body text-xs font-medium text-accent">
               Knowledge compactor
@@ -479,9 +285,6 @@ function AgentRow({
             {agent.presetSource}
           </div>
         )}
-      </td>
-      <td className="px-4 py-3 font-body text-sm text-text-secondary">
-        {agent.role}
       </td>
       <td className="px-4 py-3 font-body text-sm text-text-secondary">
         <div>{agent.connector}</div>
@@ -498,14 +301,15 @@ function AgentRow({
               : 'bg-bark-100 text-bark-500',
           ].join(' ')}
         >
-          {agent.enabled ? 'Enabled' : 'Disabled'}
+          {agent.enabled ? 'On' : 'Off'}
         </span>
       </td>
       <td className="px-4 py-3">
-        <HealthBadge health={agent.health} detail={agent.healthDetail} />
-      </td>
-      <td className="px-4 py-3 font-body text-xs text-text-muted">
-        {formatDate(agent.updatedAt)}
+        {agent.enabled ? (
+          <HealthBadge health={agent.health} detail={agent.healthDetail} />
+        ) : (
+          <span className="font-body text-sm text-text-muted">—</span>
+        )}
       </td>
       <td className="px-4 py-3">
         <div className="flex items-center justify-end gap-2">
@@ -518,7 +322,7 @@ function AgentRow({
             disabled={toggling}
             className="rounded-md border border-border px-2.5 py-1 font-body text-xs text-text-secondary transition-colors duration-fast hover:text-text-primary disabled:opacity-50"
           >
-            {agent.enabled ? 'Disable' : 'Enable'}
+            {agent.enabled ? 'Turn off' : 'Turn on'}
           </button>
           <button
             type="button"
@@ -537,10 +341,10 @@ function AgentRow({
 }
 
 export function AgentsPage() {
-  const { data: agents, isLoading, isError, refetch } = useAgents();
-  const { data: presets, isLoading: presetsLoading } = useAgentPresets();
+  const { data: agentsData, isLoading, isError, refetch } = useAgentsRoster();
+  const agents = agentsData?.items;
+  const archived = agentsData?.archived ?? [];
   const { data: connectorOptions = [] } = useConnectors();
-  const [createOpen, setCreateOpen] = useState(false);
   const [editingAgent, setEditingAgent] = useState<Agent | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [editSession, setEditSession] = useState(0);
@@ -586,27 +390,16 @@ export function AgentsPage() {
     }
   }
 
-  const canCreate = presets && presets.length > 0;
-
   return (
     <div>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-semibold text-bark-900">
-            Agents
-          </h1>
-          <p className="mt-2 max-w-xl font-body text-text-secondary">
-            Configure your agent team from presets.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setCreateOpen(true)}
-          disabled={!canCreate || presetsLoading}
-          className="rounded-md bg-moss-600 px-4 py-2 font-body text-sm font-medium text-paper-50 shadow-sm transition-colors duration-fast hover:bg-moss-700 disabled:opacity-60"
-        >
-          New agent
-        </button>
+      <div>
+        <h1 className="font-display text-2xl font-semibold text-bark-900">
+          Agents
+        </h1>
+        <p className="mt-2 max-w-xl font-body text-text-secondary">
+          Your team has eight fixed roles. Choose each role&apos;s CLI, model and
+          instructions, or turn a role off.
+        </p>
       </div>
 
       {deepLinkPluginId && !pluginsLoading && (
@@ -624,7 +417,7 @@ export function AgentsPage() {
 
       {isError && (
         <div className="mt-10 rounded-lg border border-danger-muted bg-danger-muted/50 p-4">
-          <p className="font-body text-sm text-danger">Unable to load agents.</p>
+          <p className="font-body text-sm text-danger">Couldn&apos;t load agents.</p>
           <button
             type="button"
             onClick={() => void refetch()}
@@ -636,31 +429,7 @@ export function AgentsPage() {
       )}
 
       {!isLoading && !isError && agents && (
-        <KnowledgeCompactionCard
-          agents={agents}
-          canCreateAgent={Boolean(canCreate) && !presetsLoading}
-          onCreateAgent={() => setCreateOpen(true)}
-        />
-      )}
-
-      {!isLoading && !isError && agents?.length === 0 && (
-        <div className="mt-10 rounded-xl border border-dashed border-bark-300 bg-paper-100 px-8 py-12 text-center">
-          <p className="font-display text-lg font-semibold text-bark-800">
-            No agents yet
-          </p>
-          <p className="mt-2 font-body text-sm text-text-secondary">
-            Create an agent from a preset to assign work on tickets.
-          </p>
-          {canCreate && (
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="mt-6 rounded-md bg-moss-600 px-4 py-2 font-body text-sm font-medium text-paper-50 transition-colors duration-fast hover:bg-moss-700"
-            >
-              Create agent
-            </button>
-          )}
-        </div>
+        <KnowledgeCompactionCard agents={agents} />
       )}
 
       {!isLoading && !isError && agents && agents.length > 0 && (
@@ -669,22 +438,16 @@ export function AgentsPage() {
             <thead>
               <tr className="border-b border-border bg-paper-100">
                 <th className="px-4 py-3 font-body text-xs font-medium uppercase tracking-wide text-text-muted">
-                  Name
-                </th>
-                <th className="px-4 py-3 font-body text-xs font-medium uppercase tracking-wide text-text-muted">
                   Role
                 </th>
                 <th className="px-4 py-3 font-body text-xs font-medium uppercase tracking-wide text-text-muted">
-                  Connector
+                  CLI · model
                 </th>
                 <th className="px-4 py-3 font-body text-xs font-medium uppercase tracking-wide text-text-muted">
                   Status
                 </th>
                 <th className="px-4 py-3 font-body text-xs font-medium uppercase tracking-wide text-text-muted">
                   Health
-                </th>
-                <th className="px-4 py-3 font-body text-xs font-medium uppercase tracking-wide text-text-muted">
-                  Updated
                 </th>
                 <th className="px-4 py-3" />
               </tr>
@@ -709,13 +472,33 @@ export function AgentsPage() {
         </div>
       )}
 
-      {presets && (
-        <CreateAgentDialog
-          open={createOpen}
-          onClose={() => setCreateOpen(false)}
-          presets={presets}
-          connectorOptions={connectorOptions}
-        />
+      {!isLoading && !isError && archived.length > 0 && (
+        <details className="mt-8">
+          <summary className="flex min-h-11 cursor-pointer items-center font-body text-sm text-text-secondary">
+            Archived agents ({archived.length}): kept so old runs and chats still show who
+            did the work
+          </summary>
+          <div className="mt-3 overflow-hidden rounded-xl border border-border bg-surface-raised shadow-card">
+            <table className="w-full text-left">
+              <tbody>
+                {archived.map((agent) => (
+                  <tr key={agent.id} className="border-b border-border last:border-b-0">
+                    <td className="px-4 py-3">
+                      <div className="font-body text-sm font-medium text-text-primary">
+                        {agent.role}
+                      </div>
+                      <div className="mt-0.5 font-mono text-xs text-text-muted">
+                        {agent.presetSource ?? 'custom'}
+                        {agent.archivedAt ? ` · archived ${formatDate(agent.archivedAt)}` : ''}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 font-body text-xs text-text-muted">Read-only</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
       )}
 
       {editingAgent && (

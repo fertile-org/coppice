@@ -130,6 +130,7 @@ mod tests {
             browser_site_allowlist: vec![],
             enabled: true,
             preset_source: None,
+            archived_at: None,
             created_at: now,
             updated_at: now,
         }

@@ -33,6 +33,7 @@ async fn prepare_test_pool() -> sqlx::PgPool {
         .await
         .expect("embedded test database (see docs/testing.md)");
     truncate_workspace(&pool).await;
+    reconcile_test_roster(&pool).await;
     pool
 }
 
@@ -52,6 +53,22 @@ pub async fn truncate_workspace(pool: &sqlx::PgPool) {
     db::truncate_test_workspace(pool)
         .await
         .expect("truncate workspace tables");
+}
+
+/// Seed the fixed 8-role roster after truncate (same as server startup).
+pub async fn reconcile_test_roster(pool: &sqlx::PgPool) {
+    // Prefer the repo templates so a desktop COPPICE_AGENT_TEMPLATES_DIR
+    // override (possibly missing new presets) cannot break CI/dev tests.
+    let dir = coppice_server::agent_templates::templates_dir_from(None);
+    let templates =
+        coppice_server::agent_templates::load(&dir).expect("load source agent templates");
+    coppice_server::services::agent_roster::reconcile_agent_roster(
+        pool,
+        &templates,
+        &coppice_server::services::agent_roster::mock_primary(),
+    )
+    .await
+    .expect("reconcile agent roster");
 }
 
 #[allow(dead_code)]
@@ -850,36 +867,35 @@ pub async fn create_agent_with_preset_key(
     cookie: &str,
     csrf: &str,
 ) -> String {
-    let presets_res = app
+    let list_res = app
         .clone()
-        .oneshot(json_request("GET", "/api/agent-presets", "", cookie, csrf))
+        .oneshot(json_request("GET", "/api/agents", "", cookie, csrf))
         .await
         .unwrap();
-    assert_eq!(presets_res.status(), StatusCode::OK);
-
-    let presets: serde_json::Value = json_body(presets_res).await;
-    let preset_id = presets["items"]
+    assert_eq!(list_res.status(), StatusCode::OK);
+    let list: serde_json::Value = json_body(list_res).await;
+    let agent_id = list["items"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| item["key"].as_str() == Some(preset_key))
+        .find(|item| item["presetSource"].as_str() == Some(preset_key))
         .and_then(|item| item["id"].as_str())
-        .unwrap_or_else(|| panic!("preset {preset_key} not found"));
+        .unwrap_or_else(|| panic!("roster agent {preset_key} not found"))
+        .to_string();
 
-    let create_res = app
+    let patch_res = app
         .clone()
         .oneshot(json_request(
-            "POST",
-            "/api/agents",
-            &format!(r#"{{"name":"{name}","presetId":"{preset_id}"}}"#),
+            "PATCH",
+            &format!("/api/agents/{agent_id}"),
+            &format!(r#"{{"name":"{name}"}}"#),
             cookie,
             csrf,
         ))
         .await
         .unwrap();
-    assert_eq!(create_res.status(), StatusCode::CREATED);
-
-    let agent: serde_json::Value = json_body(create_res).await;
+    assert_eq!(patch_res.status(), StatusCode::OK);
+    let agent: serde_json::Value = json_body(patch_res).await;
     assert_eq!(agent["connector"].as_str().unwrap(), "mock");
     agent["id"].as_str().unwrap().to_string()
 }
@@ -890,31 +906,7 @@ pub async fn create_test_agent_from_preset(
     cookie: &str,
     csrf: &str,
 ) -> String {
-    let presets_res = app
-        .clone()
-        .oneshot(json_request("GET", "/api/agent-presets", "", cookie, csrf))
-        .await
-        .unwrap();
-    assert_eq!(presets_res.status(), StatusCode::OK);
-
-    let presets: serde_json::Value = json_body(presets_res).await;
-    let preset_id = presets["items"][0]["id"].as_str().unwrap();
-
-    let create_res = app
-        .clone()
-        .oneshot(json_request(
-            "POST",
-            "/api/agents",
-            &format!(r#"{{"name":"{name}","presetId":"{preset_id}"}}"#),
-            cookie,
-            csrf,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(create_res.status(), StatusCode::CREATED);
-
-    let agent: serde_json::Value = json_body(create_res).await;
-    agent["id"].as_str().unwrap().to_string()
+    create_agent_with_preset_key(app, "pm", name, cookie, csrf).await
 }
 
 pub async fn get_ticket(

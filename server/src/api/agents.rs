@@ -53,6 +53,7 @@ struct AgentResponse {
     health_detail: Option<String>,
     enabled: bool,
     preset_source: Option<String>,
+    archived_at: Option<String>,
     created_at: String,
     updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -76,6 +77,7 @@ struct PresetListResponse {
 #[serde(rename_all = "camelCase")]
 struct AgentListResponse {
     items: Vec<AgentResponse>,
+    archived: Vec<AgentResponse>,
 }
 
 #[derive(Deserialize)]
@@ -162,6 +164,9 @@ fn agent_to_response_with_turn_on(
         health_detail: record.detail,
         enabled: agent.enabled,
         preset_source: agent.preset_source,
+        archived_at: agent
+            .archived_at
+            .map(|ts| ts.format(&Rfc3339).unwrap_or_default()),
         created_at: agent.created_at.format(&Rfc3339).unwrap_or_default(),
         updated_at: agent.updated_at.format(&Rfc3339).unwrap_or_default(),
         connector_turned_on,
@@ -201,6 +206,10 @@ fn map_error(err: AgentError) -> StatusCode {
     match err {
         AgentError::AgentNotFound | AgentError::PresetNotFound => StatusCode::NOT_FOUND,
         AgentError::Validation(_) => StatusCode::BAD_REQUEST,
+        AgentError::CreateForbidden
+        | AgentError::DeleteForbidden
+        | AgentError::RoleImmutable
+        | AgentError::ArchivedReadOnly => StatusCode::FORBIDDEN,
         AgentError::KnowledgeProvenanceConflict => StatusCode::CONFLICT,
         AgentError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
@@ -228,8 +237,13 @@ async fn list_agents(
     let pool = pool_from_state(&state)?;
     let service = AgentService::new(pool);
     let agents = service.list_agents().await.map_err(map_error)?;
+    let archived = service.list_archived_agents().await.map_err(map_error)?;
     Ok(Json(AgentListResponse {
         items: agents
+            .into_iter()
+            .map(|agent| agent_to_response(agent, &state.agent_health))
+            .collect(),
+        archived: archived
             .into_iter()
             .map(|agent| agent_to_response(agent, &state.agent_health))
             .collect(),
@@ -237,90 +251,27 @@ async fn list_agents(
 }
 
 async fn create_agent(
-    State(state): State<Arc<AppState>>,
+    State(_state): State<Arc<AppState>>,
     AuthUser { .. }: AuthUser,
     Json(body): Json<CreateAgentBody>,
 ) -> Result<(StatusCode, Json<AgentResponse>), StatusCode> {
-    let pool = pool_from_state(&state)?;
-    let service = AgentService::new(pool);
-    let turned_on = turn_on_for_save(&state, body.connector.as_deref())?;
-
-    let agent = if let Some(preset_id) = body.preset_id {
-        let preset = service.get_preset(preset_id).await.map_err(map_error)?;
-        let default_prompt = state
-            .agent_templates
-            .get(&preset.key)
-            .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
-        let system_prompt = body
-            .system_prompt
-            .as_deref()
-            .unwrap_or(default_prompt.as_str());
-        service
-            .create_from_preset(
-                preset_id,
-                &body.name,
-                system_prompt,
-                body.connector.as_deref(),
-                body.model_provider.as_deref(),
-                body.model.as_deref(),
-                body.thinking_level.as_deref(),
-                body.enabled,
-            )
-            .await
-            .map_err(map_error)?
-    } else {
-        let role = body.role.as_deref().ok_or(StatusCode::BAD_REQUEST)?;
-        let system_prompt = body
-            .system_prompt
-            .as_deref()
-            .ok_or(StatusCode::BAD_REQUEST)?;
-        service
-            .create(
-                &body.name,
-                role,
-                body.responsibilities.as_deref().unwrap_or(&[]),
-                system_prompt,
-                body.connector.as_deref(),
-                body.model_provider.as_deref(),
-                body.model.as_deref(),
-                body.thinking_level.as_deref(),
-                body.enabled,
-            )
-            .await
-            .map_err(map_error)?
-    };
-
-    // Create ignores browser fields in the insert (DB defaults). Apply them via update when set.
-    let agent = if body.browser_actions_enabled.is_some() || body.browser_site_allowlist.is_some() {
-        service
-            .update(
-                agent.id,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                body.browser_actions_enabled,
-                body.browser_site_allowlist.as_deref(),
-                None,
-            )
-            .await
-            .map_err(map_error)?
-    } else {
-        agent
-    };
-
-    Ok((
-        StatusCode::CREATED,
-        Json(agent_to_response_with_turn_on(
-            agent,
-            &state.agent_health,
-            turned_on,
-        )),
-    ))
+    // Fixed roster: refuse create. Body is accepted so clients still get 403
+    // (not 422) when the JSON shape is valid.
+    let _ = (
+        body.name,
+        body.preset_id,
+        body.role,
+        body.responsibilities,
+        body.system_prompt,
+        body.connector,
+        body.model_provider,
+        body.model,
+        body.thinking_level,
+        body.browser_actions_enabled,
+        body.browser_site_allowlist,
+        body.enabled,
+    );
+    Err(map_error(AgentError::CreateForbidden))
 }
 
 async fn get_agent(
@@ -372,14 +323,11 @@ async fn update_agent(
 }
 
 async fn delete_agent(
-    State(state): State<Arc<AppState>>,
+    State(_state): State<Arc<AppState>>,
     AuthUser { .. }: AuthUser,
-    Path(agent_id): Path<Id>,
+    Path(_agent_id): Path<Id>,
 ) -> Result<StatusCode, StatusCode> {
-    let pool = pool_from_state(&state)?;
-    let service = AgentService::new(pool);
-    service.delete(agent_id).await.map_err(map_error)?;
-    Ok(StatusCode::NO_CONTENT)
+    Err(StatusCode::FORBIDDEN)
 }
 
 #[cfg(test)]

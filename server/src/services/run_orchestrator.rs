@@ -1273,6 +1273,43 @@ mod tests {
         engineer_agent_id: Id,
     }
 
+    async fn ensure_fixture_agent(
+        pool: &PgPool,
+        preset_source: &str,
+        name: &str,
+        role: &str,
+    ) -> Id {
+        if let Some(id) = sqlx::query_scalar::<_, Id>(
+            "SELECT id FROM agents WHERE preset_source = $1 AND archived_at IS NULL",
+        )
+        .bind(preset_source)
+        .fetch_optional(pool)
+        .await
+        .expect("lookup fixture agent")
+        {
+            return id;
+        }
+        let id = Id::new();
+        sqlx::query(
+            r#"
+            INSERT INTO agents (
+                id, name, role, responsibilities, system_prompt, connector, preset_source
+            )
+            VALUES ($1, $2, $3, '{}', $4, $5, $6)
+            "#,
+        )
+        .bind(id)
+        .bind(name)
+        .bind(role)
+        .bind("prompt")
+        .bind("mock")
+        .bind(preset_source)
+        .execute(pool)
+        .await
+        .expect("insert fixture agent");
+        id
+    }
+
     async fn insert_fixture(pool: &PgPool) -> TestFixture {
         let board_id = Id::new();
         sqlx::query("INSERT INTO boards (id, name, slug) VALUES ($1, $2, $3)")
@@ -1283,43 +1320,10 @@ mod tests {
             .await
             .expect("insert board");
 
-        let pm_agent_id = Id::new();
-        sqlx::query(
-            r#"
-            INSERT INTO agents (
-                id, name, role, responsibilities, system_prompt, connector, preset_source
-            )
-            VALUES ($1, $2, $3, '{}', $4, $5, $6)
-            "#,
-        )
-        .bind(pm_agent_id)
-        .bind("PM Agent")
-        .bind("PM")
-        .bind("prompt")
-        .bind("mock")
-        .bind("pm")
-        .execute(pool)
-        .await
-        .expect("insert pm agent");
-
-        let engineer_agent_id = Id::new();
-        sqlx::query(
-            r#"
-            INSERT INTO agents (
-                id, name, role, responsibilities, system_prompt, connector, preset_source
-            )
-            VALUES ($1, $2, $3, '{}', $4, $5, $6)
-            "#,
-        )
-        .bind(engineer_agent_id)
-        .bind("Backend Engineer")
-        .bind("Backend Engineer")
-        .bind("prompt")
-        .bind("mock")
-        .bind("backend_engineer")
-        .execute(pool)
-        .await
-        .expect("insert engineer agent");
+        let pm_agent_id = ensure_fixture_agent(pool, "pm", "PM Agent", "PM").await;
+        let engineer_agent_id =
+            ensure_fixture_agent(pool, "backend_engineer", "Backend Engineer", "Backend Engineer")
+                .await;
 
         let ticket_id = Id::new();
         sqlx::query(
@@ -1737,6 +1741,7 @@ mod tests {
             browser_site_allowlist: vec![],
             enabled,
             preset_source: Some(key.into()),
+            archived_at: None,
             created_at: time::OffsetDateTime::now_utc(),
             updated_at: time::OffsetDateTime::now_utc(),
         }
@@ -3687,23 +3692,24 @@ mod tests {
             .await
             .expect("make original engineer the first preset instance");
 
+        // Live preset_source is unique; a second backend_engineer must be archived.
         let second_engineer_id = Id::new();
         sqlx::query(
             r#"
             INSERT INTO agents (
                 id, name, role, responsibilities, system_prompt,
-                connector, enabled, preset_source
+                connector, enabled, preset_source, archived_at
             )
             VALUES (
                 $1, 'Secondary Backend Engineer', 'Backend Engineer', '{}',
-                'prompt', 'mock', true, 'backend_engineer'
+                'prompt', 'mock', false, 'backend_engineer', now()
             )
             "#,
         )
         .bind(second_engineer_id)
         .execute(&pool)
         .await
-        .expect("insert duplicate backend preset agent");
+        .expect("insert archived duplicate backend preset agent");
 
         let qc_agent_id = Id::new();
         sqlx::query(

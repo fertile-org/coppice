@@ -262,7 +262,18 @@ impl AppState {
 
     pub fn load_agent_templates() -> HashMap<String, String> {
         let dir = crate::agent_templates::templates_dir();
-        crate::agent_templates::load(&dir).expect("failed to load agent_templates from disk")
+        let mut map =
+            crate::agent_templates::load(&dir).expect("failed to load agent_templates from disk");
+        // Packaged installs can lag the source tree after a new preset lands.
+        let source = crate::agent_templates::templates_dir_from(None);
+        if source != dir {
+            if let Ok(extra) = crate::agent_templates::load(&source) {
+                for (key, body) in extra {
+                    map.entry(key).or_insert(body);
+                }
+            }
+        }
+        map
     }
 }
 

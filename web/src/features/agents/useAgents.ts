@@ -41,9 +41,15 @@ export interface Agent {
   healthDetail?: string | null;
   enabled: boolean;
   presetSource?: string;
+  archivedAt?: string | null;
   createdAt: string;
   updatedAt: string;
   connectorTurnedOn?: { id: string; displayName: string } | null;
+}
+
+export interface AgentsList {
+  items: Agent[];
+  archived: Agent[];
 }
 
 export interface ConnectorOption {
@@ -73,10 +79,10 @@ async function fetchPresets(): Promise<AgentPreset[]> {
   return data.items;
 }
 
-async function fetchAgents(): Promise<Agent[]> {
+async function fetchAgents(): Promise<AgentsList> {
   const res = await apiFetch('/api/agents');
-  const data = (await res.json()) as { items: Agent[] };
-  return data.items;
+  const data = (await res.json()) as { items: Agent[]; archived?: Agent[] };
+  return { items: data.items, archived: data.archived ?? [] };
 }
 
 async function createAgent(body: CreateAgentInput): Promise<Agent> {
@@ -108,6 +114,18 @@ export function useAgentPresets() {
 }
 
 export function useAgents(options?: { enabled?: boolean }) {
+  const enabled = options?.enabled ?? true;
+  return useQuery({
+    queryKey: AGENTS_QUERY_KEY,
+    queryFn: fetchAgents,
+    enabled,
+    select: (data) => data.items,
+    refetchInterval: enabled ? 30_000 : false,
+  });
+}
+
+/** Live + archived roster; Agents page uses archived for the read-only section. */
+export function useAgentsRoster(options?: { enabled?: boolean }) {
   const enabled = options?.enabled ?? true;
   return useQuery({
     queryKey: AGENTS_QUERY_KEY,

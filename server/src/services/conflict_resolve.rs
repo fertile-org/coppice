@@ -482,6 +482,7 @@ mod tests {
             browser_site_allowlist: vec![],
             enabled,
             preset_source: preset.map(str::to_string),
+            archived_at: None,
             created_at: OffsetDateTime::from_unix_timestamp(created).unwrap(),
             updated_at: OffsetDateTime::from_unix_timestamp(created).unwrap(),
         }

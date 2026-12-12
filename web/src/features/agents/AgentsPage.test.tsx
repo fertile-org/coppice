@@ -52,16 +52,17 @@ const agent: Agent = {
 };
 
 vi.mock('./useAgents', () => ({
-  useAgents: () => ({
-    data: mocks.agents ?? [agent],
+  useAgentsRoster: () => ({
+    data: {
+      items: mocks.agents ?? [agent],
+      archived: [],
+    },
     isLoading: false,
     isError: false,
     refetch: vi.fn(),
   }),
-  useAgentPresets: () => ({ data: [], isLoading: false }),
   useConnectors: () => ({ data: mocks.connectors }),
   useUpdateAgentMutation: () => ({ mutateAsync: vi.fn() }),
-  useCreateAgent: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useUpdateAgent: () => ({ mutateAsync: mocks.updateAgent, isPending: false }),
   useAgentPlugins: () => ({ data: mocks.assigned, error: null, isSuccess: true }),
   useSetAgentPlugins: () => ({ mutateAsync: mocks.setPlugins, isPending: false }),
@@ -148,7 +149,7 @@ describe('AgentsPage rows', () => {
   it('the enable toggle does not open the dialog', () => {
     renderPage('/agents');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Disable' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off' }));
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -167,8 +168,8 @@ describe('AgentsPage thinking level', () => {
     mocks.connectors = [{ id: 'mock', displayName: 'Mock' }];
   });
 
-  function row(name: string) {
-    return screen.getByRole('row', { name: new RegExp(name) });
+  function row(role: string) {
+    return screen.getByRole('row', { name: new RegExp(role) });
   }
 
   it('shows thinking level only when the connector supports it', () => {
@@ -177,6 +178,7 @@ describe('AgentsPage thinking level', () => {
         ...agent,
         id: '00000000-0000-4000-8000-0000000000c1',
         name: 'Thinker',
+        role: 'Thinker',
         connector: 'claude-code',
         thinkingLevel: 'high',
       },
@@ -184,6 +186,7 @@ describe('AgentsPage thinking level', () => {
         ...agent,
         id: '00000000-0000-4000-8000-0000000000c3',
         name: 'Switched',
+        role: 'Switched',
         connector: 'cursor',
         modelProvider: 'cursor',
         model: 'auto',

@@ -1,0 +1,173 @@
+use crate::common;
+use axum::http::StatusCode;
+use coppice_server::domain::Id;
+use coppice_server::services::agent_roster::{mock_primary, reconcile_agent_roster};
+use tower::ServiceExt;
+
+#[tokio::test]
+async fn fresh_reconcile_seeds_eight_live_roster_agents() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let (app, cookie, csrf) = common::bootstrap_and_login().await;
+    let res = app
+        .clone()
+        .oneshot(common::json_request(
+            "GET",
+            "/api/agents",
+            "",
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: serde_json::Value = common::json_body(res).await;
+    let items = body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 8);
+    assert!(body["archived"].as_array().unwrap().is_empty());
+    let keys: Vec<_> = items
+        .iter()
+        .map(|a| a["presetSource"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        keys,
+        vec![
+            "pm",
+            "tech_lead",
+            "backend_engineer",
+            "frontend_engineer",
+            "qc",
+            "research",
+            "devops",
+            "content_writer",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn reconcile_archives_duplicates_and_remaps_live_refs() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
+    let pool = state.db.as_ref().unwrap();
+
+    let pm = common::create_agent_with_preset_key(&app, "pm", "PM Keep", &cookie, &csrf).await;
+    let board_id = common::create_test_board(&app, &cookie, &csrf).await;
+
+    // Simulate a pre-roster DB: allow duplicate live preset_source briefly.
+    sqlx::query("DROP INDEX IF EXISTS agents_live_preset_source_uidx")
+        .execute(pool)
+        .await
+        .unwrap();
+
+    // Duplicate PM (loser) + custom agent + reviewer (maps to tech_lead).
+    let dup_pm = Id::new();
+    let custom = Id::new();
+    let reviewer = Id::new();
+    sqlx::query(
+        r#"
+        INSERT INTO agents (
+            id, name, role, responsibilities, system_prompt, connector, enabled, preset_source
+        ) VALUES
+          ($1, 'PM Dup', 'PM', '{}', 'p', 'mock', true, 'pm'),
+          ($2, 'Custom', 'Ops', '{}', 'p', 'mock', true, NULL),
+          ($3, 'Reviewer', 'Reviewer', '{}', 'p', 'mock', true, 'reviewer')
+        "#,
+    )
+    .bind(dup_pm)
+    .bind(custom)
+    .bind(reviewer)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    // Prefer the named PM as keeper via newer activity.
+    sqlx::query("UPDATE agents SET updated_at = now() - interval '1 day' WHERE id = $1")
+        .bind(dup_pm)
+        .execute(pool)
+        .await
+        .unwrap();
+
+    let ticket_id = Id::new();
+    sqlx::query(
+        r#"
+        INSERT INTO tickets (id, board_id, title, status, created_by, assignee_agent_id)
+        VALUES ($1, $2, 'Open', 'in_progress', 'test', $3)
+        "#,
+    )
+    .bind(ticket_id)
+    .bind(Id::parse_str(&board_id).unwrap())
+    .bind(custom)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let templates = {
+        let dir = coppice_server::agent_templates::templates_dir_from(None);
+        coppice_server::agent_templates::load(&dir).unwrap()
+    };
+    reconcile_agent_roster(pool, &templates, &mock_primary())
+        .await
+        .expect("reconcile");
+
+    sqlx::query(
+        r#"
+        CREATE UNIQUE INDEX IF NOT EXISTS agents_live_preset_source_uidx
+          ON agents (preset_source)
+          WHERE archived_at IS NULL AND preset_source IS NOT NULL
+        "#,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let live: i64 = sqlx::query_scalar("SELECT count(*) FROM agents WHERE archived_at IS NULL")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(live, 8);
+
+    let archived: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM agents WHERE archived_at IS NOT NULL")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(archived >= 2);
+
+    let assignee: Id =
+        sqlx::query_scalar("SELECT assignee_agent_id FROM tickets WHERE id = $1")
+            .bind(ticket_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_ne!(assignee, custom);
+    let archived_custom: Option<time::OffsetDateTime> =
+        sqlx::query_scalar("SELECT archived_at FROM agents WHERE id = $1")
+            .bind(custom)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(archived_custom.is_some());
+
+    let kept_pm: Option<time::OffsetDateTime> =
+        sqlx::query_scalar("SELECT archived_at FROM agents WHERE id = $1")
+            .bind(Id::parse_str(&pm).unwrap())
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(kept_pm.is_none());
+
+    // Idempotent second pass.
+    reconcile_agent_roster(pool, &templates, &mock_primary())
+        .await
+        .expect("second reconcile");
+    let live2: i64 = sqlx::query_scalar("SELECT count(*) FROM agents WHERE archived_at IS NULL")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(live2, 8);
+}

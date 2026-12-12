@@ -19,7 +19,7 @@ Pick a model for this agent, or leave it on the default. Installed a new model? 
 ## Connect your agent CLI
 
 1. Install the CLI and sign in to it in your terminal, the same way you normally would.
-2. Pick your agent CLI when you create an agent, and Coppice turns it on.
+2. Pick your agent CLI on each roster role (Agents), and Coppice turns it on.
 
 The agent form lists every connector with its status:
 
@@ -42,7 +42,7 @@ Want to use your own API key, or a model your CLI doesn't offer? Use OpenCode. I
 
 1. Install OpenCode.
 2. Run `opencode` in your terminal, type `/connect`, pick your provider and paste your key. OpenCode keeps the key, and Coppice never asks for it. Not in the list? Follow OpenCode's [custom provider steps](https://opencode.ai/docs/providers/#custom-provider).
-3. In Coppice, create an agent and set **Connector** to **OpenCode**. Your provider's models show up under **Model**. If you added the provider while Coppice was open, click **Refresh models**.
+3. In Coppice, open a roster agent and set **Connector** to **OpenCode**. Your provider's models show up under **Model**. If you added the provider while Coppice was open, click **Refresh models**.
 
 ## On a ticket
 

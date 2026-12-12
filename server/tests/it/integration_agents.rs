@@ -4,7 +4,7 @@ use crate::common;
 use axum::http::StatusCode;
 use tower::ServiceExt;
 #[tokio::test]
-async fn list_presets_has_ten_entries() {
+async fn list_presets_includes_content_writer() {
     let _guard = common::DB_TEST_LOCK.lock().await;
     if !common::db_available().await {
         return;
@@ -25,7 +25,12 @@ async fn list_presets_has_ten_entries() {
     assert_eq!(res.status(), StatusCode::OK);
 
     let body: serde_json::Value = common::json_body(res).await;
-    assert_eq!(body["items"].as_array().unwrap().len(), 10);
+    assert_eq!(body["items"].as_array().unwrap().len(), 11);
+    assert!(body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["key"] == "content_writer"));
     let first = &body["items"][0];
     let template = first["systemPromptTemplate"].as_str().unwrap();
     assert!(
@@ -39,120 +44,103 @@ async fn list_presets_has_ten_entries() {
 }
 
 #[tokio::test]
-async fn create_agent_from_preset() {
+async fn api_refuses_create_and_delete() {
     let _guard = common::DB_TEST_LOCK.lock().await;
     if !common::db_available().await {
         return;
     }
     let (app, cookie, csrf) = common::bootstrap_and_login().await;
 
-    let presets_res = app
+    let create_res = app
         .clone()
         .oneshot(common::json_request(
-            "GET",
-            "/api/agent-presets",
+            "POST",
+            "/api/agents",
+            r#"{"name":"PM Bot","role":"PM","systemPrompt":"x"}"#,
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(create_res.status(), StatusCode::FORBIDDEN);
+
+    let pm = common::create_agent_with_preset_key(&app, "pm", "PM One", &cookie, &csrf).await;
+    let delete_res = app
+        .clone()
+        .oneshot(common::json_request(
+            "DELETE",
+            &format!("/api/agents/{pm}"),
             "",
             &cookie,
             &csrf,
         ))
         .await
         .unwrap();
-    assert_eq!(presets_res.status(), StatusCode::OK);
-
-    let presets: serde_json::Value = common::json_body(presets_res).await;
-    let preset = &presets["items"][0];
-    let preset_id = preset["id"].as_str().unwrap();
-    let preset_role = preset["role"].as_str().unwrap();
-
-    let create_res = app
-        .clone()
-        .oneshot(common::json_request(
-            "POST",
-            "/api/agents",
-            &format!(r#"{{"name":"PM Bot","presetId":"{preset_id}"}}"#),
-            &cookie,
-            &csrf,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(create_res.status(), StatusCode::CREATED);
-
-    let agent: serde_json::Value = common::json_body(create_res).await;
-    assert_eq!(agent["role"].as_str().unwrap(), preset_role);
-    assert_eq!(
-        agent["presetSource"].as_str().unwrap(),
-        preset["key"].as_str().unwrap()
-    );
-    assert_eq!(agent["name"].as_str().unwrap(), "PM Bot");
-    let template = preset["systemPromptTemplate"].as_str().unwrap();
-    assert_eq!(agent["systemPrompt"].as_str().unwrap(), template);
-    assert_eq!(agent["connector"].as_str().unwrap(), "mock");
+    assert_eq!(delete_res.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
-async fn create_agent_from_preset_honors_connector_and_model() {
+async fn api_refuses_role_change_and_allows_connector_patch() {
     let _guard = common::DB_TEST_LOCK.lock().await;
     if !common::db_available().await {
         return;
     }
     let (app, cookie, csrf) = common::bootstrap_and_login().await;
+    let pm = common::create_agent_with_preset_key(&app, "pm", "PM One", &cookie, &csrf).await;
 
-    let presets_res = app
+    let role_res = app
         .clone()
         .oneshot(common::json_request(
-            "GET",
-            "/api/agent-presets",
-            "",
+            "PATCH",
+            &format!("/api/agents/{pm}"),
+            r#"{"role":"Hacker"}"#,
             &cookie,
             &csrf,
         ))
         .await
         .unwrap();
-    let presets: serde_json::Value = common::json_body(presets_res).await;
-    let preset_id = presets["items"][0]["id"].as_str().unwrap();
+    assert_eq!(role_res.status(), StatusCode::FORBIDDEN);
 
-    let create_res = app
+    let patch_res = app
         .clone()
         .oneshot(common::json_request(
-            "POST",
-            "/api/agents",
-            &format!(
-                r#"{{"name":"OpenCode PM","presetId":"{preset_id}","connector":"opencode","modelProvider":"anthropic","model":"claude-sonnet-4-20250514"}}"#
-            ),
+            "PATCH",
+            &format!("/api/agents/{pm}"),
+            r#"{"connector":"opencode","modelProvider":"anthropic","model":"claude-sonnet-4-20250514"}"#,
             &cookie,
             &csrf,
         ))
         .await
         .unwrap();
-    assert_eq!(create_res.status(), StatusCode::CREATED);
-
-    let agent: serde_json::Value = common::json_body(create_res).await;
+    assert_eq!(patch_res.status(), StatusCode::OK);
+    let agent: serde_json::Value = common::json_body(patch_res).await;
     assert_eq!(agent["connector"].as_str().unwrap(), "opencode");
     assert_eq!(agent["modelProvider"].as_str().unwrap(), "anthropic");
     assert_eq!(agent["model"].as_str().unwrap(), "claude-sonnet-4-20250514");
 }
 
 #[tokio::test]
-async fn agent_with_unknown_provider_gets_missing_config_health() {
+async fn agent_with_turned_off_connector_gets_missing_config_health() {
     let _guard = common::DB_TEST_LOCK.lock().await;
     if !common::db_available().await {
         return;
     }
     let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
 
-    let create_res = app
+    let pm = common::create_agent_with_preset_key(&app, "pm", "OpenCode Bot", &cookie, &csrf).await;
+    let patch = app
         .clone()
         .oneshot(common::json_request(
-            "POST",
-            "/api/agents",
-            r#"{"name":"OpenCode Bot","role":"Developer","systemPrompt":"You are a developer","connector":"opencode"}"#,
+            "PATCH",
+            &format!("/api/agents/{pm}"),
+            r#"{"connector":"opencode"}"#,
             &cookie,
             &csrf,
         ))
         .await
         .unwrap();
-    assert_eq!(create_res.status(), StatusCode::CREATED);
-    let created: serde_json::Value = common::json_body(create_res).await;
+    assert_eq!(patch.status(), StatusCode::OK);
+    let created: serde_json::Value = common::json_body(patch).await;
     assert_eq!(created["connectorTurnedOn"]["displayName"], "OpenCode");
     assert!(state
         .connectors
@@ -193,8 +181,11 @@ async fn agent_with_unknown_provider_gets_missing_config_health() {
 
     let body: serde_json::Value = common::json_body(list_res).await;
     let agents = body["items"].as_array().unwrap();
-    assert_eq!(agents.len(), 1);
-    let agent = &agents[0];
+    assert_eq!(agents.len(), 8);
+    let agent = agents
+        .iter()
+        .find(|a| a["id"].as_str() == Some(pm.as_str()))
+        .expect("pm");
     assert_eq!(agent["connector"].as_str().unwrap(), "opencode");
     assert_eq!(agent["health"].as_str().unwrap(), "missing_config");
     assert!(agent["healthDetail"]
@@ -204,63 +195,39 @@ async fn agent_with_unknown_provider_gets_missing_config_health() {
 }
 
 #[tokio::test]
-async fn list_agents_orders_by_role_and_stays_stable_after_edit() {
+async fn list_agents_orders_by_roster_and_stays_stable_after_edit() {
     let _guard = common::DB_TEST_LOCK.lock().await;
-    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
-    let pool = state.db.as_ref().unwrap();
+    let (_state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
 
-    let qc = common::create_agent_with_preset_key(&app, "qc", "QC One", &cookie, &csrf).await;
     let pm = common::create_agent_with_preset_key(&app, "pm", "PM One", &cookie, &csrf).await;
-    let be_first =
-        common::create_agent_with_preset_key(&app, "backend_engineer", "BE First", &cookie, &csrf)
-            .await;
     let tech_lead =
         common::create_agent_with_preset_key(&app, "tech_lead", "TL One", &cookie, &csrf).await;
-    let be_second =
-        common::create_agent_with_preset_key(&app, "backend_engineer", "BE Second", &cookie, &csrf)
+    let be =
+        common::create_agent_with_preset_key(&app, "backend_engineer", "BE One", &cookie, &csrf)
             .await;
     let fe =
         common::create_agent_with_preset_key(&app, "frontend_engineer", "FE One", &cookie, &csrf)
             .await;
-    let custom = app
-        .clone()
-        .oneshot(common::json_request(
-            "POST",
-            "/api/agents",
-            r#"{"name":"Ops Bot","role":"Ops","systemPrompt":"You run ops.","connector":"mock"}"#,
-            &cookie,
-            &csrf,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(custom.status(), StatusCode::CREATED);
-    let custom = common::json_body(custom).await;
-    let custom_id = custom["id"].as_str().unwrap().to_string();
+    let qc = common::create_agent_with_preset_key(&app, "qc", "QC One", &cookie, &csrf).await;
+    let research =
+        common::create_agent_with_preset_key(&app, "research", "Research One", &cookie, &csrf).await;
+    let devops =
+        common::create_agent_with_preset_key(&app, "devops", "DevOps One", &cookie, &csrf).await;
+    let writer = common::create_agent_with_preset_key(
+        &app,
+        "content_writer",
+        "Writer One",
+        &cookie,
+        &csrf,
+    )
+    .await;
 
-    // Same created_at for everything, so only the sort keys decide the order.
-    // The two backend engineers differ by one second to pin creation order.
-    let base = "2026-01-01T00:00:00Z";
-    for id in [&qc, &pm, &tech_lead, &fe, &custom_id, &be_first] {
-        sqlx::query("UPDATE agents SET created_at = $2::timestamptz WHERE id = $1")
-            .bind(Id::parse_str(id).unwrap())
-            .bind(base)
-            .execute(pool)
-            .await
-            .unwrap();
-    }
-    sqlx::query("UPDATE agents SET created_at = $2::timestamptz WHERE id = $1")
-        .bind(Id::parse_str(&be_second).unwrap())
-        .bind("2026-01-01T00:00:01Z")
-        .execute(pool)
-        .await
-        .unwrap();
-
-    let list_ids = |body: serde_json::Value| -> Vec<String> {
+    let list_keys = |body: serde_json::Value| -> Vec<String> {
         body["items"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|item| item["id"].as_str().unwrap().to_string())
+            .map(|item| item["presetSource"].as_str().unwrap().to_string())
             .collect()
     };
     let fetch = || {
@@ -283,23 +250,37 @@ async fn list_agents_orders_by_role_and_stays_stable_after_edit() {
         }
     };
 
-    let expected = vec![
-        pm.clone(),
-        tech_lead.clone(),
-        be_first.clone(),
-        be_second.clone(),
-        fe.clone(),
-        qc.clone(),
-        custom_id.clone(),
-    ];
-    let before = list_ids(fetch().await);
-    assert_eq!(before, expected);
+    let before = fetch().await;
+    assert_eq!(before["items"].as_array().unwrap().len(), 8);
+    assert_eq!(
+        list_keys(before.clone()),
+        vec![
+            "pm",
+            "tech_lead",
+            "backend_engineer",
+            "frontend_engineer",
+            "qc",
+            "research",
+            "devops",
+            "content_writer",
+        ]
+    );
+    let before_ids: Vec<_> = before["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        before_ids,
+        vec![pm, tech_lead, be, fe, qc, research, devops, writer]
+    );
 
     let patched = app
         .clone()
         .oneshot(common::json_request(
             "PATCH",
-            &format!("/api/agents/{pm}"),
+            &format!("/api/agents/{}", before_ids[0]),
             r#"{"name":"PM Renamed"}"#,
             &cookie,
             &csrf,
@@ -308,8 +289,13 @@ async fn list_agents_orders_by_role_and_stays_stable_after_edit() {
         .unwrap();
     assert_eq!(patched.status(), StatusCode::OK);
 
-    let after = list_ids(fetch().await);
-    assert_eq!(after, before);
+    let after_ids: Vec<_> = fetch().await["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(after_ids, before_ids);
 }
 
 #[tokio::test]
@@ -516,7 +502,7 @@ async fn deleting_agent_with_knowledge_provenance_returns_conflict_and_preserves
         ))
         .await
         .unwrap();
-    assert_eq!(deleted.status(), StatusCode::CONFLICT);
+    assert_eq!(deleted.status(), StatusCode::FORBIDDEN);
 
     let knowledge = app
         .clone()
@@ -625,8 +611,8 @@ async fn deleting_agent_with_run_sourced_knowledge_keeps_provenance_without_the_
         ))
         .await
         .unwrap();
-    // Knowledge provenance no longer pins the agent's runs.
-    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    // Fixed roster: agents cannot be deleted; provenance stays attached.
+    assert_eq!(deleted.status(), StatusCode::FORBIDDEN);
 
     for item_id in knowledge_ids {
         let knowledge = app
@@ -651,7 +637,7 @@ async fn deleting_agent_with_run_sourced_knowledge_keeps_provenance_without_the_
         .fetch_one(pool)
         .await
         .unwrap();
-    assert_eq!(run_count, 0);
+    assert_eq!(run_count, 1);
     let (ticket, agent): (Option<Id>, Option<Id>) =
         sqlx::query_as("SELECT ticket_id, agent_id FROM knowledge_provenance WHERE run_id = $1")
             .bind(run_id)
@@ -784,5 +770,5 @@ async fn deleting_a_run_keeps_slim_knowledge_usage_rows() {
         ))
         .await
         .unwrap();
-    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    assert_eq!(deleted.status(), StatusCode::FORBIDDEN);
 }
