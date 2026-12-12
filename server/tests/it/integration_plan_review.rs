@@ -130,6 +130,7 @@ async fn skip_planning_enters_ready_and_stays_there_without_a_tech_lead() {
     let board_id = common::create_test_board(&app, &cookie, &csrf).await;
     let ticket_id = common::create_unplanned_ticket(&app, &board_id, &cookie, &csrf).await;
     common::create_agent_with_preset_key(&app, "pm", "PM", &cookie, &csrf).await;
+    common::disable_roster_agent(&app, "tech_lead", &cookie, &csrf).await;
     common::skip_planning(&app, &ticket_id, &cookie, &csrf).await;
 
     let direct = app
@@ -240,6 +241,7 @@ async fn planning_without_a_pm_stays_in_backlog_and_says_why() {
     }
     let (app, cookie, csrf) = common::bootstrap_and_login().await;
     let board_id = common::create_test_board(&app, &cookie, &csrf).await;
+    common::disable_roster_agent(&app, "pm", &cookie, &csrf).await;
     let ticket_id = common::create_unplanned_ticket(&app, &board_id, &cookie, &csrf).await;
 
     let started = app
@@ -270,6 +272,7 @@ async fn an_engineer_assignee_does_not_become_the_planner() {
     }
     let (app, cookie, csrf) = common::bootstrap_and_login().await;
     let board_id = common::create_test_board(&app, &cookie, &csrf).await;
+    common::disable_roster_agent(&app, "pm", &cookie, &csrf).await;
     let engineer_id =
         common::create_agent_with_preset_key(&app, "backend_engineer", "Backend", &cookie, &csrf)
             .await;
@@ -398,6 +401,7 @@ async fn approve_posts_the_note_and_the_review_checklist() {
     let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
     let board_id = common::create_test_board(&app, &cookie, &csrf).await;
     let pm_id = common::create_agent_with_preset_key(&app, "pm", "PM", &cookie, &csrf).await;
+    common::disable_roster_agent(&app, "tech_lead", &cookie, &csrf).await;
     let ticket_id = common::create_unplanned_ticket(&app, &board_id, &cookie, &csrf).await;
     let pool = state.db.as_ref().expect("db");
     let pm_uuid = Id::parse_str(&pm_id).unwrap();

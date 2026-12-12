@@ -861,8 +861,11 @@ async fn preset_default_plugins_applied_when_enabled() {
     require_db!();
     let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
     let pool = state.db.clone().unwrap();
-    let presets = get(&app, "/api/agent-presets", &cookie, &csrf).await;
-    let preset_id: Id = presets["items"][0]["id"].as_str().unwrap().parse().unwrap();
+    // Non-roster presets still support create_from_preset + default_plugins.
+    let preset_id: Id = sqlx::query_scalar("SELECT id FROM agent_presets WHERE key = 'security'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE agent_presets SET default_plugins = '{sample-plugin}' WHERE id = $1")
         .bind(preset_id)
         .execute(&pool)
@@ -876,7 +879,8 @@ async fn preset_default_plugins_applied_when_enabled() {
         .to_string();
     let plugin_id = sample_plugin_id(&app, &dir_id, &cookie, &csrf).await;
     set_enabled(&app, &plugin_id, true, &cookie, &csrf).await;
-    let with_default = common::create_test_agent_from_preset(&app, "Worker", &cookie, &csrf).await;
+    let with_default =
+        common::seed_custom_agent(&pool, "security", "Worker", "mock").await;
     let assigned = get(
         &app,
         &format!("/api/agents/{with_default}/plugins"),
@@ -886,7 +890,9 @@ async fn preset_default_plugins_applied_when_enabled() {
     .await;
 
     set_enabled(&app, &plugin_id, false, &cookie, &csrf).await;
-    let without = common::create_test_agent_from_preset(&app, "Other", &cookie, &csrf).await;
+    // Second agent is a free-form custom (no preset_source) so the live unique
+    // index on security is not violated.
+    let without = common::seed_custom_agent(&pool, "Ops", "Other", "mock").await;
     let unassigned = get(
         &app,
         &format!("/api/agents/{without}/plugins"),
@@ -2504,11 +2510,23 @@ async fn rescan_keeps_the_agent_access_choice() {
 async fn plugin_card_and_agent_form_share_one_assignment() {
     let _guard = common::DB_TEST_LOCK.lock().await;
     require_db!();
-    let (_state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
+    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
+    let pool = state.db.as_ref().unwrap();
+    // Mode "all" would otherwise bind every seeded roster agent.
+    sqlx::query(
+        r#"
+        UPDATE agents
+        SET enabled = false, archived_at = now(), updated_at = now()
+        WHERE archived_at IS NULL AND preset_source IS NOT NULL
+        "#,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
     let (_dir, plugin_id) = fixture_plugin(&app, "sample-plugin", &cookie, &csrf).await;
     set_enabled(&app, &plugin_id, true, &cookie, &csrf).await;
-    let agent_a = common::create_test_agent_from_preset(&app, "Ada", &cookie, &csrf).await;
-    let agent_b = common::create_test_agent_from_preset(&app, "Bea", &cookie, &csrf).await;
+    let agent_a = common::seed_custom_agent(pool, "Developer", "Ada", "mock").await;
+    let agent_b = common::seed_custom_agent(pool, "Developer", "Bea", "mock").await;
 
     let design_id = builtin_design_id(&app, &cookie, &csrf).await;
     let chosen = put_plugin_agents(
@@ -2567,7 +2585,7 @@ async fn plugin_card_and_agent_form_share_one_assignment() {
         &csrf,
     )
     .await;
-    let agent_c = common::create_test_agent_from_preset(&app, "Cy", &cookie, &csrf).await;
+    let agent_c = common::seed_custom_agent(pool, "Developer", "Cy", "mock").await;
     assert_eq!(
         id_set(
             &get(
@@ -2598,7 +2616,7 @@ async fn plugin_card_and_agent_form_share_one_assignment() {
         id_set(&json!([agent_b, agent_c]))
     );
 
-    let agent_d = common::create_test_agent_from_preset(&app, "Dee", &cookie, &csrf).await;
+    let agent_d = common::seed_custom_agent(pool, "Developer", "Dee", "mock").await;
     assert_eq!(
         get(
             &app,
@@ -3698,11 +3716,9 @@ async fn marketplace_plugin_is_served_to_assigned_agents_only() {
     let plugin_id = installed.id.to_string();
     set_enabled(&app, &plugin_id, true, &cookie, &csrf).await;
 
-    let assigned_a =
-        common::create_test_agent_from_preset(&app, "Assigned A", &cookie, &csrf).await;
-    let assigned_b =
-        common::create_test_agent_from_preset(&app, "Assigned B", &cookie, &csrf).await;
-    let outsider = common::create_test_agent_from_preset(&app, "Outsider", &cookie, &csrf).await;
+    let assigned_a = common::seed_custom_agent(&pool, "Developer", "Assigned A", "mock").await;
+    let assigned_b = common::seed_custom_agent(&pool, "Developer", "Assigned B", "mock").await;
+    let outsider = common::seed_custom_agent(&pool, "Developer", "Outsider", "mock").await;
     for agent in [&assigned_a, &assigned_b] {
         let (status, body) = send(
             &app,
@@ -3746,6 +3762,19 @@ async fn marketplace_plugin_is_served_to_assigned_agents_only() {
             expected,
             "{agent}: {listed:?}"
         );
+        // One active run per ticket — finish it so the next agent can start.
+        sqlx::query(
+            "UPDATE agent_runs SET status = 'cancelled', ended_at = now() WHERE id = $1",
+        )
+        .bind(run_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE agent_jobs SET status = 'cancelled' WHERE run_id = $1 AND status = 'pending'")
+            .bind(run_id)
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 }
 

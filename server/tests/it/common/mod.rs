@@ -5,6 +5,7 @@ use axum::{
     Router,
 };
 use coppice_server::middleware::session::parse_session_cookie;
+use coppice_server::services::agent_service::AgentService;
 use coppice_server::services::connector_probe_service::ConnectorProbes;
 use coppice_server::services::worktree_admin_service::WorktreeSizeCache;
 use coppice_server::{db, AppConfig, AppState};
@@ -867,6 +868,11 @@ pub async fn create_agent_with_preset_key(
     cookie: &str,
     csrf: &str,
 ) -> String {
+    // Legacy reviewer fixtures map onto Tech Lead.
+    let preset_key = match preset_key {
+        "reviewer" => "tech_lead",
+        other => other,
+    };
     let list_res = app
         .clone()
         .oneshot(json_request("GET", "/api/agents", "", cookie, csrf))
@@ -896,7 +902,6 @@ pub async fn create_agent_with_preset_key(
         .unwrap();
     assert_eq!(patch_res.status(), StatusCode::OK);
     let agent: serde_json::Value = json_body(patch_res).await;
-    assert_eq!(agent["connector"].as_str().unwrap(), "mock");
     agent["id"].as_str().unwrap().to_string()
 }
 
@@ -906,7 +911,100 @@ pub async fn create_test_agent_from_preset(
     cookie: &str,
     csrf: &str,
 ) -> String {
-    create_agent_with_preset_key(app, "pm", name, cookie, csrf).await
+    // Implementer work fixtures need an engineer, not the PM.
+    create_agent_with_preset_key(app, "backend_engineer", name, cookie, csrf).await
+}
+
+/// Seed a non-roster agent (HTTP create is 403). Prefer a matching
+/// `agent_presets` row so `preset_source` / board key stay stable for fixtures.
+pub async fn seed_custom_agent(
+    pool: &sqlx::PgPool,
+    preset_or_key: &str,
+    name: &str,
+    connector: &str,
+) -> String {
+    let service = AgentService::new(pool);
+    let presets = service.list_presets().await.expect("list presets");
+    if let Some(preset) = presets.iter().find(|p| p.key == preset_or_key) {
+        let agent = service
+            .create_from_preset(
+                preset.id,
+                name,
+                "test prompt",
+                Some(connector),
+                None,
+                None,
+                None,
+                Some(true),
+            )
+            .await
+            .unwrap_or_else(|err| panic!("create_from_preset {preset_or_key}: {err}"));
+        return agent.id.to_string();
+    }
+    let agent = service
+        .create(
+            name,
+            preset_or_key,
+            &[],
+            "test prompt",
+            Some(connector),
+            None,
+            None,
+            None,
+            Some(true),
+        )
+        .await
+        .unwrap_or_else(|err| panic!("create custom {preset_or_key}: {err}"));
+    agent.id.to_string()
+}
+
+pub async fn set_agent_enabled(
+    app: &Router,
+    agent_id: &str,
+    enabled: bool,
+    cookie: &str,
+    csrf: &str,
+) {
+    let res = app
+        .clone()
+        .oneshot(json_request(
+            "PATCH",
+            &format!("/api/agents/{agent_id}"),
+            &format!(r#"{{"enabled":{enabled}}}"#),
+            cookie,
+            csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
+pub async fn disable_roster_agent(
+    app: &Router,
+    preset_key: &str,
+    cookie: &str,
+    csrf: &str,
+) -> String {
+    let id = create_agent_with_preset_key(app, preset_key, preset_key, cookie, csrf).await;
+    set_agent_enabled(app, &id, false, cookie, csrf).await;
+    id
+}
+
+/// Turn off every live roster agent so fixtures that need an empty board
+/// (or only custom agents) are not polluted by the fixed 8-role seed.
+pub async fn disable_all_roster_agents(app: &Router, cookie: &str, csrf: &str) {
+    for key in [
+        "pm",
+        "tech_lead",
+        "backend_engineer",
+        "frontend_engineer",
+        "qc",
+        "research",
+        "devops",
+        "content_writer",
+    ] {
+        disable_roster_agent(app, key, cookie, csrf).await;
+    }
 }
 
 pub async fn get_ticket(

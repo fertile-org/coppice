@@ -1,8 +1,9 @@
 use crate::domain::Id;
 use crate::domain::agent::{
-    compare_agents_for_board, Agent, AgentPreset, ThinkingLevel,
+    compare_agents_for_board, is_roster_preset, Agent, AgentPreset, ThinkingLevel,
 };
 use crate::domain::browser_host;
+use crate::services::plugin_service::PluginService;
 use sqlx::PgPool;
 use sqlx::Row;
 
@@ -111,33 +112,154 @@ impl<'a> AgentService<'a> {
     #[allow(clippy::too_many_arguments)]
     pub async fn create_from_preset(
         &self,
-        _preset_id: Id,
-        _name: &str,
-        _system_prompt: &str,
-        _connector: Option<&str>,
-        _model_provider: Option<&str>,
-        _model: Option<&str>,
-        _thinking_level: Option<&str>,
-        _enabled: Option<bool>,
+        preset_id: Id,
+        name: &str,
+        system_prompt: &str,
+        connector: Option<&str>,
+        model_provider: Option<&str>,
+        model: Option<&str>,
+        thinking_level: Option<&str>,
+        enabled: Option<bool>,
     ) -> Result<Agent, AgentError> {
-        // Fixed roster: creates go through reconcile / wizard updates only.
-        Err(AgentError::CreateForbidden)
+        // Release/desktop builds: HTTP already 403s; keep the service closed too.
+        #[cfg(not(feature = "mock-provider"))]
+        {
+            let _ = (
+                preset_id,
+                name,
+                system_prompt,
+                connector,
+                model_provider,
+                model,
+                thinking_level,
+                enabled,
+            );
+            return Err(AgentError::CreateForbidden);
+        }
+        #[cfg(feature = "mock-provider")]
+        {
+            if name.trim().is_empty() {
+                return Err(AgentError::Validation("name is required".into()));
+            }
+            if system_prompt.trim().is_empty() {
+                return Err(AgentError::Validation("systemPrompt is required".into()));
+            }
+            if let Some(mp) = model_provider {
+                if mp.trim().is_empty() {
+                    return Err(AgentError::Validation(
+                        "modelProvider cannot be empty".into(),
+                    ));
+                }
+            }
+
+            let preset = self.get_preset(preset_id).await?;
+            if is_roster_preset(&preset.key) {
+                let exists: bool = sqlx::query_scalar(
+                    r#"
+                    SELECT EXISTS(
+                        SELECT 1 FROM agents
+                        WHERE preset_source = $1 AND archived_at IS NULL
+                    )
+                    "#,
+                )
+                .bind(&preset.key)
+                .fetch_one(self.pool)
+                .await?;
+                if exists {
+                    return Err(AgentError::CreateForbidden);
+                }
+            }
+            let connector = resolve_new_connector(connector)?;
+            let thinking_level = for_connector(connector, parse_thinking_level(thinking_level)?);
+            let agent = self
+                .insert_agent(
+                    name,
+                    &preset.role,
+                    &preset.responsibilities,
+                    system_prompt,
+                    connector,
+                    model_provider,
+                    model,
+                    thinking_level,
+                    enabled.unwrap_or(true),
+                    Some(&preset.key),
+                )
+                .await?;
+            if let Err(err) = PluginService::new(self.pool)
+                .apply_preset_defaults(agent.id, &preset.default_plugins)
+                .await
+            {
+                tracing::warn!(agent_id = %agent.id, error = %err, "failed to apply preset default plugins");
+            }
+            Ok(agent)
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
     pub async fn create(
         &self,
-        _name: &str,
-        _role: &str,
-        _responsibilities: &[String],
-        _system_prompt: &str,
-        _connector: Option<&str>,
-        _model_provider: Option<&str>,
-        _model: Option<&str>,
-        _thinking_level: Option<&str>,
-        _enabled: Option<bool>,
+        name: &str,
+        role: &str,
+        responsibilities: &[String],
+        system_prompt: &str,
+        connector: Option<&str>,
+        model_provider: Option<&str>,
+        model: Option<&str>,
+        thinking_level: Option<&str>,
+        enabled: Option<bool>,
     ) -> Result<Agent, AgentError> {
-        Err(AgentError::CreateForbidden)
+        // Test/mock builds keep create for fixture seeding. Release builds
+        // refuse — the HTTP API already returns 403 for the fixed roster.
+        #[cfg(not(feature = "mock-provider"))]
+        {
+            let _ = (
+                name,
+                role,
+                responsibilities,
+                system_prompt,
+                connector,
+                model_provider,
+                model,
+                thinking_level,
+                enabled,
+            );
+            return Err(AgentError::CreateForbidden);
+        }
+        #[cfg(feature = "mock-provider")]
+        {
+            if name.trim().is_empty() {
+                return Err(AgentError::Validation("name is required".into()));
+            }
+            if role.trim().is_empty() {
+                return Err(AgentError::Validation("role is required".into()));
+            }
+            if system_prompt.trim().is_empty() {
+                return Err(AgentError::Validation("systemPrompt is required".into()));
+            }
+            if let Some(mp) = model_provider {
+                if mp.trim().is_empty() {
+                    return Err(AgentError::Validation(
+                        "modelProvider cannot be empty".into(),
+                    ));
+                }
+            }
+
+            let connector = resolve_new_connector(connector)?;
+            let thinking_level = for_connector(connector, parse_thinking_level(thinking_level)?);
+            self.insert_agent(
+                name,
+                role,
+                responsibilities,
+                system_prompt,
+                connector,
+                model_provider,
+                model,
+                thinking_level,
+                enabled.unwrap_or(true),
+                None,
+            )
+            .await
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -234,6 +356,50 @@ impl<'a> AgentService<'a> {
     pub async fn delete(&self, _agent_id: Id) -> Result<(), AgentError> {
         Err(AgentError::DeleteForbidden)
     }
+
+    #[cfg(feature = "mock-provider")]
+    #[allow(clippy::too_many_arguments)]
+    async fn insert_agent(
+        &self,
+        name: &str,
+        role: &str,
+        responsibilities: &[String],
+        system_prompt: &str,
+        connector: &str,
+        model_provider: Option<&str>,
+        model: Option<&str>,
+        thinking_level: Option<ThinkingLevel>,
+        enabled: bool,
+        preset_source: Option<&str>,
+    ) -> Result<Agent, AgentError> {
+        let id = Id::new();
+        let row = sqlx::query(&format!(
+            r#"
+            INSERT INTO agents (
+                id, name, role, responsibilities, system_prompt,
+                connector, model_provider, model, thinking_level,
+                enabled, preset_source
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            RETURNING {AGENT_COLUMNS}
+            "#
+        ))
+        .bind(id)
+        .bind(name)
+        .bind(role)
+        .bind(responsibilities)
+        .bind(system_prompt)
+        .bind(connector)
+        .bind(model_provider)
+        .bind(model)
+        .bind(thinking_level.map(ThinkingLevel::as_str))
+        .bind(enabled)
+        .bind(preset_source)
+        .fetch_one(self.pool)
+        .await?;
+
+        Ok(row_to_agent(&row))
+    }
 }
 
 /// Blank or missing means "the CLI's default". Anything off the scale is refused.
@@ -270,6 +436,13 @@ fn resolve_cleared_text<'a>(
         None => current,
         Some(value) => value.map(str::trim).filter(|text| !text.is_empty()),
     }
+}
+
+/// Dev/test builds default a missing connector to mock. Release builds refuse
+/// it: the mock provider is not compiled in, so it must not be stored either.
+#[cfg(feature = "mock-provider")]
+fn resolve_new_connector(connector: Option<&str>) -> Result<&str, AgentError> {
+    Ok(connector.unwrap_or(coppice_connectors::MOCK))
 }
 
 fn row_to_preset(row: &sqlx::postgres::PgRow) -> AgentPreset {
@@ -461,20 +634,6 @@ mod tests {
             )
             .await;
         assert!(matches!(dup, Err(AgentError::CreateForbidden)));
-        let custom = service
-            .create(
-                "Custom",
-                "Ops",
-                &[],
-                "prompt",
-                Some("mock"),
-                None,
-                None,
-                None,
-                Some(true),
-            )
-            .await;
-        assert!(matches!(custom, Err(AgentError::CreateForbidden)));
         let deleted = service.delete(agent.id).await;
         assert!(matches!(deleted, Err(AgentError::DeleteForbidden)));
     }

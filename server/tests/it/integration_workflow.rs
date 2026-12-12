@@ -422,6 +422,9 @@ async fn ready_tech_lead_human_agent_run_keeps_agent_mode_contract_and_git_behav
         common::register_test_repo(&app, &local_path.display().to_string(), &cookie, &csrf).await;
     let ticket_id = common::create_unplanned_ticket(&app, &board_id, &cookie, &csrf).await;
     common::set_ticket_repo(&app, &ticket_id, &repo_id, &cookie, &csrf).await;
+    // Disable Tech Lead before Ready so auto-start does not consume the slot;
+    // the mention below is what should start the Human Agent run.
+    common::disable_roster_agent(&app, "tech_lead", &cookie, &csrf).await;
     common::skip_planning(&app, &ticket_id, &cookie, &csrf).await;
     let ready = app
         .clone()
@@ -444,6 +447,7 @@ async fn ready_tech_lead_human_agent_run_keeps_agent_mode_contract_and_git_behav
         &csrf,
     )
     .await;
+    common::set_agent_enabled(&app, &tech_lead_id, true, &cookie, &csrf).await;
 
     let comment = app
         .clone()
@@ -1533,6 +1537,7 @@ async fn drag_into_in_review_assigns_tech_lead_and_starts_its_run() {
         &csrf,
     )
     .await;
+    let qc_id = common::create_agent_with_preset_key(&app, "qc", "Drag QC", &cookie, &csrf).await;
 
     let review_ticket = common::create_test_ticket(&app, &board_id, &cookie, &csrf).await;
     common::set_ticket_repo(&app, &review_ticket, &repo_id, &cookie, &csrf).await;
@@ -1550,7 +1555,8 @@ async fn drag_into_in_review_assigns_tech_lead_and_starts_its_run() {
     )
     .await;
 
-    // No QC agent on this board: the ticket stays unassigned with a note.
+    // Disabled QC: In QA stays unassigned with a note (roster always seeds QC).
+    common::set_agent_enabled(&app, &qc_id, false, &cookie, &csrf).await;
     let qa_ticket = common::create_test_ticket(&app, &board_id, &cookie, &csrf).await;
     common::set_ticket_repo(&app, &qa_ticket, &repo_id, &cookie, &csrf).await;
     let moved = patch_status(&app, &qa_ticket, "in_qa", &cookie, &csrf).await;
