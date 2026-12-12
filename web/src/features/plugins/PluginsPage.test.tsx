@@ -281,6 +281,15 @@ describe('PluginsPage', () => {
     expect(await screen.findByText(/repository not found/)).toBeVisible();
   });
 
+  it('Custom tab shows the Composio card and Add MCP server row', async () => {
+    renderPage();
+    await openCustom();
+    expect(screen.getByRole('heading', { name: 'Composio' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Connect Composio' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Add MCP server' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Add MCP server' })).toBeVisible();
+  });
+
   it('Install from git on an external card opens and focuses the Custom form', async () => {
     const url = 'https://github.com/acme/r.git';
     plugins = [

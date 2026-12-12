@@ -1,5 +1,5 @@
 use crate::domain::Id;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::config::PluginsConfig;
@@ -494,6 +494,117 @@ impl<'a> PluginService<'a> {
         .await?
         .ok_or(PluginError::NotFound)?;
         Ok(row_to_plugin(&row))
+    }
+
+    /// Creates a remote-HTTP MCP plugin under the default plugin dir.
+    /// Writes placeholders only; stores header values as encrypted settings.
+    /// The plugin starts disabled with `agent_access=explicit`. Rolls back the
+    /// folder (+ rescan) if claim, rescan, or settings fail.
+    pub async fn create_mcp_server(
+        &self,
+        store: &SecretStore,
+        name: &str,
+        url: &str,
+        headers: BTreeMap<String, String>,
+    ) -> Result<PluginRow, PluginError> {
+        let name = name.trim();
+        let url = url.trim();
+        validate_mcp_plugin_slug(name)?;
+        validate_mcp_url(url)?;
+        let (file_headers, setting_values) = prepare_mcp_headers(&headers)?;
+
+        let dir = self
+            .list_dirs()
+            .await?
+            .into_iter()
+            .find(|d| d.is_default)
+            .ok_or_else(|| PluginError::Validation("default plugin dir is not configured".into()))?;
+        let base = PathBuf::from(&dir.path);
+        let dest = base.join(name);
+        let staging = base.join(format!(".{name}.staging-{}", Id::new()));
+
+        let staging_owned = staging.clone();
+        let name_owned = name.to_string();
+        let url_owned = url.to_string();
+        let file_headers_owned = file_headers.clone();
+        tokio::task::spawn_blocking(move || {
+            write_mcp_plugin_tree(&staging_owned, &name_owned, &url_owned, &file_headers_owned)
+        })
+        .await
+        .map_err(|err| PluginError::Validation(err.to_string()))?
+        .inspect_err(|_| remove_plugin_path_quietly(&staging))?;
+
+        let claim = async {
+            let mut tx = self.pool.begin().await?;
+            lock_plugin_state(&mut tx).await?;
+            let live: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM plugins WHERE name = $1 AND status <> 'missing')",
+            )
+            .bind(name)
+            .fetch_one(&mut *tx)
+            .await?;
+            if live || dest.symlink_metadata().is_ok() {
+                return Err(PluginError::Conflict(format!("plugin {name} already exists")));
+            }
+            std::fs::rename(&staging, &dest)?;
+            tx.commit().await?;
+            Ok::<(), PluginError>(())
+        }
+        .await;
+        if let Err(err) = claim {
+            remove_plugin_path_quietly(&staging);
+            return Err(err);
+        }
+
+        let placed = async {
+            self.rescan().await?;
+            let row = self
+                .list_plugins()
+                .await?
+                .into_iter()
+                .find(|p| p.plugin_dir_id == dir.id && p.rel_path == name)
+                .ok_or_else(|| {
+                    PluginError::Validation(format!("{name} is not a plugin after create"))
+                })?;
+            if row.status != "ok" {
+                return Err(PluginError::Validation(format!(
+                    "created plugin {name} is not ok: {}",
+                    row.error.as_deref().unwrap_or(row.status.as_str())
+                )));
+            }
+            let clash: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM plugins WHERE name = $1 AND id <> $2 AND status <> 'missing')",
+            )
+            .bind(&row.name)
+            .bind(row.id)
+            .fetch_one(self.pool)
+            .await?;
+            if clash {
+                return Err(PluginError::Conflict(format!(
+                    "plugin name {} is already used by another plugin",
+                    row.name
+                )));
+            }
+            let allowed: BTreeSet<String> = setting_values.keys().cloned().collect();
+            if !setting_values.is_empty() {
+                PluginSettingsService::new(self.pool, store)
+                    .set(row.id, &allowed, setting_values)
+                    .await?;
+            }
+            Ok(row)
+        }
+        .await;
+
+        match placed {
+            Ok(row) => Ok(row),
+            Err(err) => {
+                remove_plugin_path_quietly(&dest);
+                if let Err(rescan) = self.rescan().await {
+                    tracing::error!(error = %rescan, "failed to rescan after mcp-server create rollback");
+                }
+                Err(err)
+            }
+        }
     }
 
     /// Disabling is always allowed; enabling requires status `ok`.
@@ -1367,6 +1478,142 @@ fn join_plugin_path(dir: &str, rel_path: &str) -> PathBuf {
     }
 }
 
+/// `^[a-z0-9]+(?:-[a-z0-9]+)*$` — form slug for Add MCP server.
+fn validate_mcp_plugin_slug(name: &str) -> Result<(), PluginError> {
+    let valid = !name.is_empty()
+        && name.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        });
+    if valid {
+        Ok(())
+    } else {
+        Err(PluginError::Validation(
+            "name must be lowercase letters, numbers, and dashes (e.g. linear-mcp)".into(),
+        ))
+    }
+}
+
+fn validate_mcp_url(url: &str) -> Result<(), PluginError> {
+    let parsed = reqwest::Url::parse(url).map_err(|_| {
+        PluginError::Validation("enter a full URL that starts with https:// or http://".into())
+    })?;
+    if parsed.scheme() != "https" && parsed.scheme() != "http" {
+        return Err(PluginError::Validation(
+            "enter a full URL that starts with https:// or http://".into(),
+        ));
+    }
+    if parsed.host_str().is_none() {
+        return Err(PluginError::Validation(
+            "enter a full URL that starts with https:// or http://".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Header name → `${UPPER_SNAKE}` setting key (without the `${}`).
+fn setting_key_from_header(name: &str) -> String {
+    let mut out = String::new();
+    let mut sep = false;
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            if sep && !out.is_empty() {
+                out.push('_');
+            }
+            out.push(c.to_ascii_uppercase());
+            sep = false;
+        } else {
+            sep = true;
+        }
+    }
+    out
+}
+
+type HeaderSettingMaps = (BTreeMap<String, String>, BTreeMap<String, String>);
+
+/// Validates headers. Returns (literal header → setting key for `.mcp.json`,
+/// setting key → value for encrypted storage). Rejects empty names/values and
+/// colliding derived keys in one request.
+fn prepare_mcp_headers(headers: &BTreeMap<String, String>) -> Result<HeaderSettingMaps, PluginError> {
+    let mut file_headers = BTreeMap::new();
+    let mut setting_values = BTreeMap::new();
+    for (name, value) in headers {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(PluginError::Validation("header name is required".into()));
+        }
+        if value.trim().is_empty() {
+            return Err(PluginError::Validation(format!(
+                "header \"{name}\" needs a value"
+            )));
+        }
+        let key = setting_key_from_header(name);
+        if key.is_empty() {
+            return Err(PluginError::Validation(format!(
+                "header \"{name}\" does not produce a setting key"
+            )));
+        }
+        if setting_values.contains_key(&key) {
+            return Err(PluginError::Validation(format!(
+                "headers produce the same setting key {key}; use distinct names"
+            )));
+        }
+        file_headers.insert(name.to_string(), key.clone());
+        setting_values.insert(key, value.clone());
+    }
+    Ok((file_headers, setting_values))
+}
+
+fn write_mcp_plugin_tree(
+    staging: &Path,
+    name: &str,
+    url: &str,
+    placeholders: &BTreeMap<String, String>,
+) -> Result<(), PluginError> {
+    std::fs::create_dir(staging)?;
+    let meta = staging.join(".claude-plugin");
+    std::fs::create_dir(&meta)?;
+    let plugin_json = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&serde_json::json!({ "name": name }))
+            .expect("plugin.json serializes")
+    );
+    std::fs::write(meta.join("plugin.json"), plugin_json)?;
+    let mut header_obj = serde_json::Map::new();
+    for (header, key) in placeholders {
+        header_obj.insert(
+            header.clone(),
+            serde_json::Value::String(format!("${{{key}}}")),
+        );
+    }
+    let mut server = serde_json::Map::new();
+    server.insert("type".into(), "http".into());
+    server.insert("url".into(), url.into());
+    if !header_obj.is_empty() {
+        server.insert("headers".into(), serde_json::Value::Object(header_obj));
+    }
+    let mcp = serde_json::json!({ "mcpServers": { name: server } });
+    let mcp_json = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&mcp).expect(".mcp.json serializes")
+    );
+    std::fs::write(staging.join(".mcp.json"), mcp_json)?;
+    Ok(())
+}
+
+fn remove_plugin_path_quietly(path: &Path) {
+    let result = match path.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
+        Ok(_) => std::fs::remove_file(path),
+        Err(_) => return,
+    };
+    if let Err(err) = result {
+        tracing::warn!(path = %path.display(), error = %err, "failed to remove mcp-server create leftovers");
+    }
+}
+
 pub(crate) async fn lock_plugin_state(
     tx: &mut Transaction<'_, Postgres>,
 ) -> Result<(), sqlx::Error> {
@@ -1640,5 +1887,23 @@ mod tests {
             default_agent_access(&manifest(PluginLayout::Plugin, Vec::new())),
             "explicit"
         );
+    }
+
+    #[test]
+    fn mcp_slug_and_header_key_rules() {
+        assert!(validate_mcp_plugin_slug("composio").is_ok());
+        assert!(validate_mcp_plugin_slug("linear-mcp").is_ok());
+        assert!(validate_mcp_plugin_slug("Linear").is_err());
+        assert!(validate_mcp_plugin_slug("-bad").is_err());
+        assert!(validate_mcp_plugin_slug("bad-").is_err());
+        assert_eq!(
+            setting_key_from_header("x-consumer-api-key"),
+            "X_CONSUMER_API_KEY"
+        );
+        assert_eq!(setting_key_from_header("Authorization"), "AUTHORIZATION");
+        let mut headers = BTreeMap::new();
+        headers.insert("Authorization".into(), "a".into());
+        headers.insert("authorization".into(), "b".into());
+        assert!(prepare_mcp_headers(&headers).is_err());
     }
 }

@@ -6,7 +6,15 @@ import { Combobox } from '../../components/ui/combobox';
 import { parseApiErrorMessage } from '../../lib/api';
 import { isDesktopShell, pickDirectory } from '../../lib/desktop';
 import type { Plugin, PluginDir, PluginInstall } from '../../lib/schemas/plugin';
-import { PLUGIN_FORMAT_DOCS_URL } from './copy';
+import {
+  AddMcpServerDialog,
+  type AddMcpServerMode,
+} from './AddMcpServerDialog';
+import {
+  COMPOSIO_MCP_PRESET,
+  MCP_SERVER_COPY,
+  PLUGIN_FORMAT_DOCS_URL,
+} from './copy';
 import {
   useAddPluginDir,
   useInstallPlugin,
@@ -379,6 +387,7 @@ interface CustomPluginsSectionProps {
   gitUrl: string;
   onGitUrlChange: (url: string) => void;
   sectionRef: RefObject<HTMLElement | null>;
+  onMcpEnabled: (pluginName: string, agentNames: string[]) => void;
 }
 
 export function CustomPluginsSection({
@@ -387,15 +396,53 @@ export function CustomPluginsSection({
   gitUrl,
   onGitUrlChange,
   sectionRef,
+  onMcpEnabled,
 }: CustomPluginsSectionProps) {
+  const [dialogMode, setDialogMode] = useState<AddMcpServerMode | null>(null);
+
   return (
     <section className="space-y-6">
       <div>
         <h2 className="font-display text-lg font-semibold text-bark-900">Custom plugins</h2>
         <p className="mt-1 font-body text-sm text-text-secondary">
-          Install a plugin from git or scan a folder on your computer.
+          {MCP_SERVER_COPY.customIntro}
         </p>
       </div>
+
+      <div className="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-surface-raised p-4 shadow-card">
+        <div
+          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-moss-100 font-display text-xl font-semibold text-moss-800"
+          aria-hidden="true"
+        >
+          C
+        </div>
+        <div className="min-w-0 flex-1">
+          <h3 className="font-display text-base font-semibold text-bark-900">
+            {COMPOSIO_MCP_PRESET.cardTitle}
+          </h3>
+          <p className="mt-0.5 font-body text-sm text-text-secondary">
+            {COMPOSIO_MCP_PRESET.cardBody}
+          </p>
+        </div>
+        <Button type="button" onClick={() => setDialogMode('composio')}>
+          {COMPOSIO_MCP_PRESET.connectButton}
+        </Button>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-raised p-4 shadow-card">
+        <div>
+          <h3 className="font-display text-base font-semibold text-bark-900">
+            {MCP_SERVER_COPY.addTitle}
+          </h3>
+          <p className="mt-0.5 font-body text-sm text-text-secondary">
+            {MCP_SERVER_COPY.addBody}
+          </p>
+        </div>
+        <Button type="button" variant="secondary" onClick={() => setDialogMode('generic')}>
+          {MCP_SERVER_COPY.addButton}
+        </Button>
+      </div>
+
       <InstallSection
         dirs={dirs}
         plugins={plugins}
@@ -404,6 +451,15 @@ export function CustomPluginsSection({
         sectionRef={sectionRef}
       />
       <PluginDirsSection dirs={dirs} />
+
+      {dialogMode && (
+        <AddMcpServerDialog
+          open
+          mode={dialogMode}
+          onClose={() => setDialogMode(null)}
+          onEnabled={onMcpEnabled}
+        />
+      )}
     </section>
   );
 }

@@ -28,7 +28,7 @@ The agent must name a **recommended** option (and a one-line reason for technica
 
 ### Marketplace
 
-The Plugins page has three tabs: **Installed** (every installed plugin, whatever its origin), **Marketplace**, and **Custom** (install from git, plugin directories). The **Marketplace** tab lists plugins you can install with one click, with search, source and category filters, 24 entries at a time (**Load more** shows more). **Manage sources** opens a dialog with the source list. There are two kinds of source:
+The Plugins page has three tabs: **Installed** (every installed plugin, whatever its origin), **Marketplace**, and **Custom** (remote MCP / Composio, install from git, plugin directories). The **Marketplace** tab lists plugins you can install with one click, with search, source and category filters, 24 entries at a time (**Load more** shows more). **Manage sources** opens a dialog with the source list. There are two kinds of source:
 
 - **Coppice** (built in, always listed). The catalog lives in `server/marketplace/coppice/`. It is embedded in the server and written to the marketplace cache on every start, so it works offline. The first entry is `github`: skills for issues, pull requests, reviews and CI, plus an MCP server that needs a `GITHUB_PERSONAL_ACCESS_TOKEN` setting.
 - **Git sources** you add by URL. Coppice shallow-clones the repository, reads its `.claude-plugin/marketplace.json`, and lists its entries. Adding a source fetches it right away; if that fetch fails, the source stays registered and the dialog says so. **Refresh** (or **Retry**) pulls it again; removing a source keeps the plugins you installed from it.
@@ -68,12 +68,16 @@ Skills are found up to 3 folders deep inside each skills folder (`skills/<catego
 
 ### 1. Add a plugin
 
-On **Plugins → Custom**, either:
+On **Plugins → Custom**, you can:
 
+- **Connect Composio** (featured card): paste a Composio consumer API key from [AI Clients](https://platform.composio.dev). Coppice creates a standard remote-HTTP plugin named `composio` pointed at `https://connect.composio.dev/mcp` with the `x-consumer-api-key` header. There is no Composio SDK in Coppice.
+- **Add MCP server:** name (plugin slug), remote URL, and optional headers. Header **values** are stored as encrypted settings; `.mcp.json` keeps only `${UPPER_SNAKE}` placeholders (for example `x-consumer-api-key` → `${X_CONSUMER_API_KEY}`). The dialog runs **Connect → Test → Agents**: create the plugin (still disabled), **Test** (works while disabled), then enable and grant agents. Closing after a failed Test leaves the disabled plugin so you can fix the key later.
 - **Install from git:** paste a repository URL (and optionally a branch or tag) and pick a target directory. Coppice clones it with your computer's git credentials into `<directory>/<repo name>`. Any supported layout works; a marketplace or skills repo can produce several plugins, and the success message lists them (`Installed <repo>: 3 plugins (a, b, c)`). A repository with no plugin, skills, or marketplace is removed again and the install fails. Git-installed plugins get an **Update** button.
 - **Add a plugin directory:** a folder on your computer, such as `~/coppice-plugins`. If the folder itself is a plugin, skills repo, or marketplace, it is read as that. Otherwise each direct subfolder that is one becomes a plugin. For the directory itself, `<name>/SKILL.md` subfolders do not count (only a root `SKILL.md` or skills in `skills/`, `.agents/skills/`, … do), so a directory holding several single-skill clones lists each clone as its own plugin. Deeper folders are ignored, and so are folders whose name starts with `.` (Coppice uses those for in-progress marketplace installs). Press **Rescan** after changing files. **Browse…** opens a folder picker.
 
 Directories are scanned in order. If two plugins have the same name, the one in the earlier directory is used and the other is marked `shadowed`. Use the arrows to reorder.
+
+`${VAR}` placeholders still fall back to the Coppice server environment when a setting is missing. Prefer distinctive keys such as `X_CONSUMER_API_KEY` for remote MCP headers so a host env var does not silently win.
 
 To try the flow, add the [`examples/plugins`](https://github.com/fertile-org/coppice/tree/main/examples/plugins) folder from GitHub. It contains `hello-coppice`, which has one skill and one tool. It needs `node` on your computer's PATH.
 

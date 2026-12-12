@@ -21,7 +21,7 @@ The **Plugins** page has three tabs:
 
 - **Installed**: every plugin you have, wherever it came from.
 - **Marketplace**: the quickest way to add one.
-- **Custom**: install from git or a folder.
+- **Custom**: connect a remote MCP server (including Composio), install from git, or scan a folder.
 
 <a id="from-the-marketplace"></a>
 
@@ -79,6 +79,19 @@ Click **Manage sources** to see each source and its last refresh.
 4. Enable it and pick the agents that can use it.
 
 This token is separate from the GitHub token in **Settings** that Coppice uses for pull requests.
+
+<a id="add-mcp-server"></a>
+
+### Add an MCP server
+On the **Custom** tab you can connect a remote streamable-HTTP MCP server without writing plugin files by hand.
+
+1. Click **Add MCP server**, or **Connect Composio** for the Composio Connect endpoint.
+2. Enter a name (lowercase letters, numbers and dashes), the server URL, and any headers. For Composio, paste only your consumer API key from AI Clients in the Composio dashboard; the name, URL and header are pre-filled.
+3. Click **Connect and test**. Coppice writes a normal plugin under your default plugin directory, stores header values as encrypted settings (never as plaintext in `.mcp.json`), and lists tools. The plugin stays off until you finish.
+4. If the test fails, fix the key in the dialog and try again, or choose **Close, fix later** and leave the disabled plugin on **Installed**.
+5. After a passing test, pick which agents can use it and click **Enable plugin**.
+
+There is no Composio SDK in Coppice: the card creates the same kind of remote MCP plugin as **Add MCP server**.
 
 <a id="from-git"></a>
 
