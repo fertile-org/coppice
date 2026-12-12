@@ -1,10 +1,11 @@
-//! Ordered auto-start for a ticket split at Plan Review.
+//! Dependency-driven auto-start for a ticket split at Plan Review.
 //!
-//! The parent keeps `child_order` and `auto_start` on `ticket_plan_splits`.
-//! Approving the plan starts child 1. A recorded merge starts the next queued
-//! child, and the last merge starts parent verification. Pause, a blocked
-//! child, or an archived child change that: pause and blocked stop the
-//! automatic step, archive is skipped, and Resume or Start next continues.
+//! The parent keeps `child_order` (display / progress) and `auto_start` on
+//! `ticket_plan_splits`. Approving the plan starts every Backlog child whose
+//! dependencies are met. A recorded merge, Resume, or Start next does the
+//! same. Pause stops automatic starts; blocked children are skipped only for
+//! themselves; independent siblings still start. Parent verification waits
+//! until every live child is finished.
 use crate::domain::Id;
 
 use std::collections::HashMap;
@@ -14,6 +15,7 @@ use sqlx::Row;
 use crate::domain::substatus::{Substatus, TicketStatus};
 use crate::domain::ticket::{status_from_str, status_to_str, substatus_from_str};
 use crate::domain::workflow::JOB_TYPE_VERIFY_PARENT;
+use crate::services::dependency_service::DependencyService;
 use crate::services::human_review_service::{HumanReviewError, HumanReviewService};
 use crate::services::planning_service::{PlanError, PlanningService};
 use crate::services::ticket_service::TicketService;
@@ -57,9 +59,9 @@ pub struct SplitChildProgress {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AdvanceMode {
-    /// Merge, resume, and plan approval. Honors pause and a blocked child.
+    /// Merge, resume, and plan approval. Honors pause; skips blocked children.
     Auto,
-    /// Start next. Skips a blocked child and starts the following queued one.
+    /// Start next. Skips blocked children; starts every dep-met Backlog child.
     Manual,
 }
 
@@ -92,7 +94,7 @@ impl<'a> SplitAutopilot<'a> {
     }
 
     /// The plan was approved and the children exist, still in Backlog.
-    /// The parent becomes the running tracker and child 1 leaves Backlog.
+    /// The parent becomes the running tracker; every dep-met child leaves Backlog.
     pub async fn on_split_approved(&self, parent_id: Id) -> Result<(), PlanError> {
         self.move_parent_to_running(parent_id).await?;
         self.advance(parent_id, AdvanceMode::Auto).await
@@ -192,15 +194,16 @@ impl<'a> SplitAutopilot<'a> {
         let Some(family) = self.load_family(parent_id).await? else {
             return Err(PlanError::Validation(NOT_A_SPLIT.into()));
         };
-        if mode == AdvanceMode::Auto && (!family.auto_start || any_needs_human(&family.children)) {
+        if mode == AdvanceMode::Auto && !family.auto_start {
             return Ok(());
         }
-        let next = match mode {
-            AdvanceMode::Auto => next_in_order(&family.children),
-            AdvanceMode::Manual => next_manual(&family.children),
-        };
-        if let Some(child) = next {
-            return self.start_child(child.id).await;
+        let starters = self.eligible_backlog_children(&family.children).await?;
+        let started_any = !starters.is_empty();
+        for child_id in starters {
+            self.start_child(child_id).await?;
+        }
+        if started_any {
+            return Ok(());
         }
         if ready_to_verify(&family.children) {
             return self.start_parent_verification(parent_id, mode).await;
@@ -209,6 +212,36 @@ impl<'a> SplitAutopilot<'a> {
             return Err(PlanError::Validation(NOTHING_TO_START.into()));
         }
         Ok(())
+    }
+
+    /// Backlog children whose unmet deps are empty. Auto and Manual both skip
+    /// needs_human children; an in-flight sibling does not block others.
+    async fn eligible_backlog_children(&self, children: &[ChildSnap]) -> Result<Vec<Id>, PlanError> {
+        let candidates: Vec<Id> = children
+            .iter()
+            .filter(|child| {
+                !child.archived
+                    && child.status == TicketStatus::Backlog
+                    && !child_needs_human(child)
+            })
+            .map(|child| child.id)
+            .collect();
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let waiting = DependencyService::new(self.pool)
+            .waiting_on_many(&candidates)
+            .await
+            .map_err(|err| match err {
+                crate::services::dependency_service::DependencyError::Database(e) => {
+                    PlanError::Database(e)
+                }
+                other => PlanError::Validation(other.to_string()),
+            })?;
+        Ok(candidates
+            .into_iter()
+            .filter(|id| waiting.get(id).map_or(true, |w| w.is_empty()))
+            .collect())
     }
 
     async fn move_parent_to_running(&self, parent_id: Id) -> Result<(), PlanError> {
@@ -398,41 +431,6 @@ fn child_needs_human(child: &ChildSnap) -> bool {
         .is_some_and(Substatus::needs_human)
 }
 
-fn any_needs_human(children: &[ChildSnap]) -> bool {
-    children
-        .iter()
-        .any(|child| !child.archived && child_needs_human(child))
-}
-
-/// The next Backlog child, only when every child before it is finished.
-fn next_in_order(children: &[ChildSnap]) -> Option<&ChildSnap> {
-    for child in children {
-        if finished(child) {
-            continue;
-        }
-        if child.status == TicketStatus::Backlog {
-            return Some(child);
-        }
-        return None;
-    }
-    None
-}
-
-/// Like [`next_in_order`], but a blocked child is skipped so Start next can
-/// continue past it. An in-flight child still holds the line.
-fn next_manual(children: &[ChildSnap]) -> Option<&ChildSnap> {
-    for child in children {
-        if finished(child) || child_needs_human(child) {
-            continue;
-        }
-        if child.status == TicketStatus::Backlog {
-            return Some(child);
-        }
-        return None;
-    }
-    None
-}
-
 fn ready_to_verify(children: &[ChildSnap]) -> bool {
     let mut live = 0;
     for child in children {
@@ -495,29 +493,39 @@ mod tests {
         child
     }
 
-    #[test]
-    fn auto_stops_at_an_open_child_and_skips_archived() {
-        let children = vec![
-            child(TicketStatus::Done, false, true),
-            child(TicketStatus::Backlog, true, false),
-            child(TicketStatus::Backlog, false, false),
-        ];
-        let next = next_in_order(&children).expect("queued child");
-        assert!(!next.archived);
-        assert_eq!(next.status, TicketStatus::Backlog);
-        assert!(!any_needs_human(&children));
+    fn eligible_without_deps(children: &[ChildSnap]) -> Vec<&ChildSnap> {
+        children
+            .iter()
+            .filter(|child| {
+                !child.archived
+                    && child.status == TicketStatus::Backlog
+                    && !child_needs_human(child)
+            })
+            .collect()
+    }
 
-        let held = vec![
-            child(TicketStatus::Done, false, true),
-            blocked_child(TicketStatus::Ready),
+    #[test]
+    fn in_flight_sibling_does_not_block_independent_backlog() {
+        let children = vec![
+            child(TicketStatus::Ready, false, false),
+            child(TicketStatus::Backlog, false, false),
+            child(TicketStatus::Backlog, true, false),
+        ];
+        let eligible = eligible_without_deps(&children);
+        assert_eq!(eligible.len(), 1);
+        assert_eq!(eligible[0].status, TicketStatus::Backlog);
+        assert!(!eligible[0].archived);
+    }
+
+    #[test]
+    fn blocked_backlog_child_is_skipped_not_family_wide() {
+        let children = vec![
+            blocked_child(TicketStatus::Backlog),
             child(TicketStatus::Backlog, false, false),
         ];
-        assert!(next_in_order(&held).is_none());
-        assert_eq!(
-            next_manual(&held).map(|c| c.status),
-            Some(TicketStatus::Backlog)
-        );
-        assert!(any_needs_human(&held));
+        let eligible = eligible_without_deps(&children);
+        assert_eq!(eligible.len(), 1);
+        assert!(!child_needs_human(eligible[0]));
     }
 
     #[test]
@@ -540,20 +548,7 @@ mod tests {
             ],
         };
         assert_eq!(next_actor(&family), ACTOR_YOU);
-        assert!(any_needs_human(&family.children));
-        assert_eq!(
-            next_manual(&family.children).map(|c| c.status),
-            Some(TicketStatus::Backlog)
-        );
-    }
-
-    #[test]
-    fn manual_does_not_pass_an_in_flight_child() {
-        let children = vec![
-            child(TicketStatus::Ready, false, false),
-            child(TicketStatus::Backlog, false, false),
-        ];
-        assert!(next_manual(&children).is_none());
+        assert_eq!(eligible_without_deps(&family.children).len(), 1);
     }
 
     #[test]

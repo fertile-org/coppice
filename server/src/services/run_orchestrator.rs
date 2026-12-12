@@ -2334,6 +2334,7 @@ mod tests {
                     acceptance_criteria: Some("- A is done".into()),
                     assign_to: Some("backend_engineer".into()),
                     steps: Vec::new(),
+                    depends_on: None,
                 },
                 crate::domain::workflow::SplitTicketSpec {
                     title: "Child B".into(),
@@ -2341,6 +2342,7 @@ mod tests {
                     acceptance_criteria: None,
                     assign_to: None,
                     steps: Vec::new(),
+                    depends_on: None,
                 },
             ],
             knowledge_candidates: Vec::new(),
@@ -3996,6 +3998,7 @@ mod tests {
                 acceptance_criteria: None,
                 assign_to: None,
                 steps: Vec::new(),
+                depends_on: None,
             }],
             knowledge_candidates: Vec::new(),
             how_it_works: None,

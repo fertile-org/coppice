@@ -57,7 +57,7 @@ pub struct BoardAgentInfo {
     pub created_at: OffsetDateTime,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SplitTicketSpec {
     pub title: String,
@@ -69,6 +69,11 @@ pub struct SplitTicketSpec {
     /// Short plan steps for the child, when proposed at Plan Review.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<String>,
+    /// 1-based indices of earlier siblings this child depends on.
+    /// Omit/`None` → depend on the previous child (first has none).
+    /// `Some([])` → independent. `Some([…])` → explicit earlier indices only.
+    #[serde(default, rename = "dependsOn", skip_serializing_if = "Option::is_none")]
+    pub depends_on: Option<Vec<u32>>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

@@ -65,5 +65,6 @@ mod integration_wiki;
 mod integration_worktree_admin;
 mod migration_id_varchar;
 mod migration_skills_and_plugin_access;
+mod migration_split_dependency_chain;
 mod migration_ticket_branch_name;
 mod migration_ticket_plans;

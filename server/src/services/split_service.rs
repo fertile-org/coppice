@@ -7,6 +7,7 @@ use crate::domain::slug::slugify;
 use crate::domain::ticket::{status_to_str, Ticket};
 use crate::domain::workflow::{PendingRecommendation, PendingSplitRecommendation, SplitTicketSpec};
 use crate::services::agent_service::{AgentError, AgentService};
+use crate::services::dependency_service::DependencyService;
 use crate::services::planning_service::{PlanError, PlanningService};
 use crate::services::result_contract::merge_ticket_description;
 use crate::services::ticket_service::TicketWithDisplay;
@@ -176,7 +177,44 @@ impl<'a> SplitService<'a> {
             children.push(child);
         }
 
+        self.link_split_dependencies(&children, splits).await?;
         Ok(children)
+    }
+
+    /// Write `ticket_dependencies` from each child's `dependsOn` (or the
+    /// serial default when the field is omitted).
+    async fn link_split_dependencies(
+        &self,
+        children: &[Ticket],
+        splits: &[SplitTicketSpec],
+    ) -> Result<(), SplitError> {
+        let deps = DependencyService::new(self.pool);
+        for (i, spec) in splits.iter().enumerate() {
+            let targets: Vec<usize> = match &spec.depends_on {
+                None => {
+                    if i == 0 {
+                        continue;
+                    }
+                    vec![i - 1]
+                }
+                Some(indices) if indices.is_empty() => continue,
+                Some(indices) => indices
+                    .iter()
+                    .map(|&raw| (raw as usize).saturating_sub(1))
+                    .collect(),
+            };
+            for idx in targets {
+                if idx >= children.len() || idx >= i {
+                    return Err(SplitError::Validation(
+                        crate::copy::plan::SPLIT_DEPENDS_ON_INVALID.into(),
+                    ));
+                }
+                deps.add(children[i].id, children[idx].id)
+                    .await
+                    .map_err(TicketError::from)?;
+            }
+        }
+        Ok(())
     }
 
     pub async fn approve_splits(&self, ticket_id: Id) -> Result<Vec<Ticket>, SplitError> {
@@ -344,6 +382,7 @@ mod tests {
                 acceptance_criteria: Some("- Done when A works".into()),
                 assign_to: None,
                 steps: Vec::new(),
+                depends_on: None,
             },
             SplitTicketSpec {
                 title: "Child B".into(),
@@ -351,6 +390,7 @@ mod tests {
                 acceptance_criteria: None,
                 assign_to: Some("pm".into()),
                 steps: Vec::new(),
+                depends_on: None,
             },
         ];
 
@@ -444,6 +484,7 @@ mod tests {
                 acceptance_criteria: None,
                 assign_to: None,
                 steps: Vec::new(),
+                depends_on: None,
             },
             SplitTicketSpec {
                 title: "Child B".into(),
@@ -451,6 +492,7 @@ mod tests {
                 acceptance_criteria: None,
                 assign_to: None,
                 steps: Vec::new(),
+                depends_on: None,
             },
         ];
 
@@ -582,6 +624,7 @@ mod tests {
             acceptance_criteria: Some("- Retries up to 3 times".into()),
             assign_to: Some("backend_engineer".into()),
             steps: Vec::new(),
+            depends_on: None,
         }];
 
         let children = SplitService::new(&pool, &workflow)
@@ -679,6 +722,7 @@ mod tests {
             acceptance_criteria: None,
             assign_to: Some("  ".into()),
             steps: Vec::new(),
+            depends_on: None,
         }];
 
         let children = SplitService::new(&pool, &workflow)

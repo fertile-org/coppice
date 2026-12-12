@@ -353,6 +353,11 @@ fn result_submit_properties() -> Value {
                     "description": { "type": "string" },
                     "acceptanceCriteria": { "type": "string" },
                     "assignTo": { "type": "string" },
+                    "dependsOn": {
+                        "type": "array",
+                        "items": { "type": "integer", "minimum": 1 },
+                        "description": "1-based indices of earlier children. Omit to chain on the previous child; [] for independent.",
+                    },
                 },
                 "required": ["title", "description"],
             },

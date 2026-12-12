@@ -147,7 +147,10 @@ pub const PLAN_SPLIT_TOO_SMALL: &str =
 pub const PLAN_MUST_FINISH: &str =
     "A planning run finishes with status `done` and the plan in `summary`.";
 
-pub const PLAN_SPLIT_INSTRUCTION: &str = "If the work is too big for one ticket, you may also propose 2 or more sub-tickets in `splitTickets`, each with a title, a description, acceptance criteria, and short one-line `steps`. They are created only when the plan is approved, each with its own approved plan. Then write this plan as the umbrella plan for the whole ticket.";
+pub const PLAN_SPLIT_INSTRUCTION: &str = "If the work is too big for one ticket, you may also propose 2 or more sub-tickets in `splitTickets`, each with a title, a description, acceptance criteria, and short one-line `steps`. Optional `dependsOn` is a list of 1-based indices of earlier children (omit to chain on the previous child; `[]` for independent). They are created only when the plan is approved, each with its own approved plan. Then write this plan as the umbrella plan for the whole ticket.";
+
+pub const SPLIT_DEPENDS_ON_INVALID: &str =
+    "splitTickets dependsOn must list earlier children only (1-based indices, no zero, self, duplicates, or forward refs).";
 
 /// System note when approving a plan creates its sub-tickets.
 pub fn split_approved_note(count: usize) -> String {
