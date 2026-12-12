@@ -143,6 +143,36 @@ describe('BrowserPage', () => {
     await waitFor(() => expect(bridge.show).toHaveBeenCalled());
   });
 
+  it('opens Manage logins filled from the active tab origin', async () => {
+    const { bridge } = mockBridge({
+      activeTabId: 'tab-1',
+      tabs: [
+        {
+          id: 'tab-1',
+          title: 'x.com',
+          url: 'https://x.com/home',
+          loading: false,
+          error: null,
+          canGoBack: false,
+          canGoForward: false,
+        },
+      ],
+      holder: null,
+      paused: false,
+    });
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: bridge,
+    };
+    renderBrowser();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage logins' }));
+    expect(screen.getByTestId('agent-browser-clear')).toBeInTheDocument();
+    expect(screen.getByLabelText('Site URL or origin')).toHaveValue('https://x.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByTestId('agent-browser-clear')).not.toBeInTheDocument();
+  });
+
   it('opens a site from the empty state and shows a load error', async () => {
     const { bridge, setState } = mockBridge();
     window.coppiceDesktop = {
@@ -179,7 +209,7 @@ describe('BrowserPage', () => {
     expect(error).toBeInTheDocument();
     expect(screen.getByText(/This page didn't load/)).toBeInTheDocument();
     expect(screen.getByText(/ERR_NAME_NOT_RESOLVED/)).toBeInTheDocument();
-    expect(screen.getByText(/Clear logins in Settings → Browser/)).toBeInTheDocument();
+    expect(screen.getByText(/Clear logins with Manage logins/)).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('browser-error-reload'));
     expect(bridge.reload).toHaveBeenCalledWith('tab-1');
   });

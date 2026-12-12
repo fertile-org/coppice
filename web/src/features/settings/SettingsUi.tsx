@@ -37,14 +37,13 @@ import {
 
 type RowStatus = { kind: 'saved' | 'error'; text: string };
 
-export function SettingsUi() {
+export function SettingsUi({ search }: { search: string }) {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: SETTINGS_UI_QUERY_KEY,
     queryFn: readConfigUi,
     refetchInterval: 2000,
   });
-  const [search, setSearch] = useState('');
   const [statuses, setStatuses] = useState<Record<string, RowStatus>>({});
   const [saving, setSaving] = useState<string | null>(null);
 
@@ -138,14 +137,6 @@ export function SettingsUi() {
           {SETTINGS_UI_COPY.fileError(data.fileError)}
         </p>
       )}
-      <Input
-        type="search"
-        aria-label={SETTINGS_UI_COPY.search}
-        placeholder={SETTINGS_UI_COPY.search}
-        value={search}
-        onChange={(event) => setSearch(event.target.value)}
-        className="max-w-md"
-      />
       {groups.length === 0 ? (
         <p className="font-body text-sm text-text-muted">{SETTINGS_UI_COPY.noMatches}</p>
       ) : (

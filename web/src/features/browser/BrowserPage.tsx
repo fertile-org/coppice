@@ -9,6 +9,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { notifyBrowserHandBack, refreshAfterSignIn, rememberSignInTakeover } from './BrowserSignInCard';
+import { ManageLoginsPanel, tabOrigin } from './ManageLoginsPanel';
 import { hostsDiffer, signInOpenUrl } from './signInUrl';
 import { useToast } from '../../components/ToastProvider';
 import { Button } from '../../components/ui/button';
@@ -40,6 +41,7 @@ export function BrowserPage() {
   const [state, setState] = useState<AgentBrowserState>(EMPTY_STATE);
   const [address, setAddress] = useState('');
   const [helpOpen, setHelpOpen] = useState(false);
+  const [loginsOpen, setLoginsOpen] = useState(false);
   const [params] = useSearchParams();
   const contentRef = useRef<HTMLDivElement>(null);
   const submitting = useRef(false);
@@ -124,7 +126,7 @@ export function BrowserPage() {
       observer.disconnect();
       window.removeEventListener('resize', pushBounds);
     };
-  }, [bridge, state.tabs.length, state.activeTabId, state.holder, state.paused]);
+  }, [bridge, state.tabs.length, state.activeTabId, state.holder, state.paused, loginsOpen]);
 
   if (!desktop || !bridge) {
     return <Navigate to="/boards" replace />;
@@ -241,11 +243,31 @@ export function BrowserPage() {
         </form>
         <button
           type="button"
+          aria-expanded={loginsOpen}
+          aria-controls="browser-manage-logins"
+          className={cn(
+            'inline-flex h-11 shrink-0 items-center rounded-lg border px-3 font-body text-sm',
+            loginsOpen
+              ? 'border-accent bg-accent-muted text-accent'
+              : 'border-border bg-surface-raised text-text-primary hover:bg-paper-200',
+          )}
+          onClick={() => {
+            setHelpOpen(false);
+            setLoginsOpen((open) => !open);
+          }}
+        >
+          Manage logins
+        </button>
+        <button
+          type="button"
           aria-label="About this browser"
           aria-expanded={helpOpen}
           aria-controls="browser-help"
           className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-raised font-body text-base text-text-primary hover:bg-paper-200"
-          onClick={() => setHelpOpen((open) => !open)}
+          onClick={() => {
+            setLoginsOpen(false);
+            setHelpOpen((open) => !open);
+          }}
         >
           <CircleHelp className="h-4 w-4" aria-hidden />
         </button>
@@ -336,46 +358,59 @@ export function BrowserPage() {
         </div>
       )}
 
-      <div
-        ref={contentRef}
-        className="relative min-h-0 flex-1 bg-surface-raised"
-        data-testid="browser-content"
-      >
-        {empty && (
-          <div
-            className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center"
-            data-testid="browser-empty"
-          >
-            <Globe className="h-8 w-8 text-text-muted" aria-hidden />
-            <p className="font-body text-sm font-semibold text-text-primary">
-              Sign in once, and agents can read these sites.
-            </p>
-            <p className="max-w-md font-body text-sm text-text-secondary">
-              Type an address above and sign in. Logins stay here after a restart and are kept
-              apart from your own browser.
-            </p>
-          </div>
-        )}
-        {showError && tab && (
-          <div
-            className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 px-6 text-center"
-            data-testid="browser-error"
-          >
-            <p className="font-body text-sm font-semibold text-danger">This page didn&apos;t load.</p>
-            <p className="max-w-md font-body text-sm text-text-secondary">
-              The site couldn&apos;t be reached ({tab.error}). Check your connection, then reload.
-            </p>
-            <Button
-              type="button"
-              variant="secondary"
-              data-testid="browser-error-reload"
-              onClick={() => void bridge.reload(tab.id)}
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <div
+          ref={contentRef}
+          className="relative min-h-0 min-w-0 flex-1 bg-surface-raised"
+          data-testid="browser-content"
+        >
+          {empty && (
+            <div
+              className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center"
+              data-testid="browser-empty"
             >
-              Reload
-            </Button>
-            <p className="mt-4 font-body text-xs text-text-muted">
-              Clear logins in Settings → Browser.
-            </p>
+              <Globe className="h-8 w-8 text-text-muted" aria-hidden />
+              <p className="font-body text-sm font-semibold text-text-primary">
+                Sign in once, and agents can read these sites.
+              </p>
+              <p className="max-w-md font-body text-sm text-text-secondary">
+                Type an address above and sign in. Logins stay here after a restart and are kept
+                apart from your own browser.
+              </p>
+            </div>
+          )}
+          {showError && tab && (
+            <div
+              className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 px-6 text-center"
+              data-testid="browser-error"
+            >
+              <p className="font-body text-sm font-semibold text-danger">
+                This page didn&apos;t load.
+              </p>
+              <p className="max-w-md font-body text-sm text-text-secondary">
+                The site couldn&apos;t be reached ({tab.error}). Check your connection, then reload.
+              </p>
+              <Button
+                type="button"
+                variant="secondary"
+                data-testid="browser-error-reload"
+                onClick={() => void bridge.reload(tab.id)}
+              >
+                Reload
+              </Button>
+              <p className="mt-4 font-body text-xs text-text-muted">
+                Clear logins with Manage logins.
+              </p>
+            </div>
+          )}
+        </div>
+        {loginsOpen && (
+          <div id="browser-manage-logins" className="flex min-h-0 shrink-0 md:h-full">
+            <ManageLoginsPanel
+              bridge={bridge}
+              initialOrigin={tabOrigin(tab?.url)}
+              onClose={() => setLoginsOpen(false)}
+            />
           </div>
         )}
       </div>
