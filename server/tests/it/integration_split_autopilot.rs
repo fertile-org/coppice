@@ -287,7 +287,7 @@ async fn approving_a_split_plan_starts_child_one_and_reports_progress() {
 }
 
 #[tokio::test]
-async fn pause_blocked_and_merged_elsewhere_control_auto_start() {
+async fn pause_and_merged_elsewhere_control_auto_start() {
     let _guard = common::DB_TEST_LOCK.lock().await;
     if !common::db_available().await {
         return;
@@ -344,7 +344,107 @@ async fn pause_blocked_and_merged_elsewhere_control_auto_start() {
     .await;
     assert_eq!(resumed.status(), StatusCode::OK);
     assert_eq!(child_status(&split, split.children[1]).await, "ready");
+    // Serial chain: Three still waits on Two.
+    assert_eq!(child_status(&split, split.children[2]).await, "backlog");
+}
 
+async fn approved_split_specs(splits: Vec<Value>) -> Split {
+    let prepared = prepare_plan_split(splits).await;
+    let approved = approve_prepared(&prepared).await;
+    assert_eq!(approved.status(), StatusCode::OK, "approve plan");
+    let children = load_split_children(&prepared.pool, prepared.parent_id).await;
+    Split {
+        state: prepared.state,
+        app: prepared.app,
+        cookie: prepared.cookie,
+        csrf: prepared.csrf,
+        board_id: prepared.board_id,
+        parent_id: prepared.parent_id,
+        children,
+    }
+}
+
+async fn dependency_links(pool: &sqlx::PgPool, child: Id) -> Vec<Id> {
+    sqlx::query_scalar(
+        r#"
+        SELECT depends_on_ticket_id
+        FROM ticket_dependencies
+        WHERE ticket_id = $1
+        ORDER BY depends_on_ticket_id
+        "#,
+    )
+    .bind(child)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn default_split_chains_links_empty_depends_on_is_independent() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let chained = approved_split(&["One", "Two", "Three"]).await;
+    let pool = chained.state.db.clone().unwrap();
+    assert!(dependency_links(&pool, chained.children[0]).await.is_empty());
+    assert_eq!(
+        dependency_links(&pool, chained.children[1]).await,
+        vec![chained.children[0]]
+    );
+    assert_eq!(
+        dependency_links(&pool, chained.children[2]).await,
+        vec![chained.children[1]]
+    );
+    assert_eq!(child_status(&chained, chained.children[0]).await, "ready");
+    assert_eq!(child_status(&chained, chained.children[1]).await, "backlog");
+
+    let independent = approved_split_specs(vec![
+        json!({ "title": "A", "description": "One.", "dependsOn": [] }),
+        json!({ "title": "B", "description": "Two.", "dependsOn": [] }),
+        json!({ "title": "C", "description": "Three.", "dependsOn": [] }),
+    ])
+    .await;
+    let pool = independent.state.db.clone().unwrap();
+    for child in &independent.children {
+        assert!(
+            dependency_links(&pool, *child).await.is_empty(),
+            "independent child has no links"
+        );
+    }
+    assert_eq!(
+        child_status(&independent, independent.children[0]).await,
+        "ready"
+    );
+    assert_eq!(
+        child_status(&independent, independent.children[1]).await,
+        "ready"
+    );
+    assert_eq!(
+        child_status(&independent, independent.children[2]).await,
+        "ready"
+    );
+}
+
+#[tokio::test]
+async fn dependent_child_starts_after_blocker_merges_and_start_next_starts_all_eligible() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    // A and B independent; C waits on A. On approve A+B start; C stays backlog.
+    let split = approved_split_specs(vec![
+        json!({ "title": "A", "description": "First.", "dependsOn": [] }),
+        json!({ "title": "B", "description": "Second.", "dependsOn": [] }),
+        json!({ "title": "C", "description": "Third.", "dependsOn": [1] }),
+    ])
+    .await;
+    assert_eq!(child_status(&split, split.children[0]).await, "ready");
+    assert_eq!(child_status(&split, split.children[1]).await, "ready");
+    assert_eq!(child_status(&split, split.children[2]).await, "backlog");
+
+    let pool = split.state.db.clone().unwrap();
+    // Block B (in-flight). That must not freeze A→C unlock or Resume/Start next.
     let blocked = split
         .app
         .clone()
@@ -357,11 +457,32 @@ async fn pause_blocked_and_merged_elsewhere_control_auto_start() {
         ))
         .await
         .unwrap();
-    assert_eq!(blocked.status(), StatusCode::OK, "block child 2");
+    assert_eq!(blocked.status(), StatusCode::OK, "block B");
+
+    mark_accepted(&split, split.children[0]).await;
     HumanReviewService::new(&pool)
         .record_merge(split.children[0], "abc123", "main")
         .await
         .unwrap();
+    assert_eq!(child_status(&split, split.children[2]).await, "ready");
+
+    // Put a fresh independent child back to Backlog and prove Start next
+    // starts every eligible waiter even while B stays blocked.
+    sqlx::query("UPDATE tickets SET status = 'backlog', substatus = NULL WHERE id = $1")
+        .bind(split.children[2])
+        .execute(&pool)
+        .await
+        .unwrap();
+    let parent = split.parent_id;
+    let paused = post(
+        &split.app,
+        &format!("/api/tickets/{parent}/split/pause"),
+        "{}",
+        &split.cookie,
+        &split.csrf,
+    )
+    .await;
+    assert_eq!(paused.status(), StatusCode::OK);
     assert_eq!(child_status(&split, split.children[2]).await, "backlog");
 
     let started = post(
@@ -374,7 +495,6 @@ async fn pause_blocked_and_merged_elsewhere_control_auto_start() {
     .await;
     assert_eq!(started.status(), StatusCode::OK, "start next");
     assert_eq!(child_status(&split, split.children[2]).await, "ready");
-    assert_eq!(child_status(&split, split.children[1]).await, "ready");
     let blocked_id = split.children[1].to_string();
     let child = common::get_ticket(&split.app, &blocked_id, &split.cookie, &split.csrf).await;
     assert_eq!(child["substatus"], "blocked_by_error");
@@ -681,7 +801,8 @@ async fn approving_a_split_plan_leaves_every_child_plan_current_and_movable() {
         .await;
         assert_eq!(child["planApproved"], true, "{child}");
 
-        // Child 1 is already Ready from autopilot; later children start in Backlog.
+        // Child 1 is already Ready from autopilot; later chain children stay in
+        // Backlog until deps are met — force past the guard to check the plan.
         if child["status"] == "backlog" {
             let ready = prepared
                 .app
@@ -689,7 +810,7 @@ async fn approving_a_split_plan_leaves_every_child_plan_current_and_movable() {
                 .oneshot(common::json_request(
                     "PATCH",
                     &format!("/api/tickets/{child_id}/status"),
-                    r#"{"status":"ready"}"#,
+                    r#"{"status":"ready","force":true}"#,
                     &prepared.cookie,
                     &prepared.csrf,
                 ))
@@ -704,7 +825,7 @@ async fn approving_a_split_plan_leaves_every_child_plan_current_and_movable() {
             .oneshot(common::json_request(
                 "PATCH",
                 &format!("/api/tickets/{child_id}/status"),
-                r#"{"status":"in_progress"}"#,
+                r#"{"status":"in_progress","force":true}"#,
                 &prepared.cookie,
                 &prepared.csrf,
             ))
@@ -873,6 +994,7 @@ async fn ready_parent_stuck_without_split_row_can_be_repaired() {
                 acceptance_criteria: None,
                 assign_to: None,
                 steps: Vec::new(),
+                depends_on: None,
             },
             coppice_server::domain::workflow::SplitTicketSpec {
                 title: "Two".into(),
@@ -880,6 +1002,7 @@ async fn ready_parent_stuck_without_split_row_can_be_repaired() {
                 acceptance_criteria: None,
                 assign_to: None,
                 steps: Vec::new(),
+                depends_on: None,
             },
         ],
         recommended_by,

@@ -1627,6 +1627,7 @@ async fn asking_for_changes_drops_the_split_proposed_with_the_plan() {
         acceptance_criteria: None,
         assign_to: None,
         steps: Vec::new(),
+        depends_on: None,
     };
     coppice_server::services::split_service::SplitService::new(pool, &state.config.workflow)
         .propose_from_plan(&ticket.ticket, &[spec("A"), spec("B")], pm)

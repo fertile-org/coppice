@@ -259,7 +259,15 @@ pub fn validate_for_profile(
         ContextProfile::Full if job_type == "respond_to_mention" => {
             apply_consultation_result(result).map(|_| ())
         }
-        ContextProfile::Full | ContextProfile::HumanAgent => apply_agent_result(result).map(|_| ()),
+        ContextProfile::Full | ContextProfile::HumanAgent => {
+            if let AgentRunResult::Done {
+                split_tickets, ..
+            } = result
+            {
+                validate_split_depends_on(split_tickets)?;
+            }
+            apply_agent_result(result).map(|_| ())
+        }
         ContextProfile::HumanChat | ContextProfile::Conversation => {
             let has = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.trim().is_empty());
             match result {
@@ -352,6 +360,7 @@ fn validate_plan_result(result: &AgentRunResult) -> Result<(), String> {
             if split_tickets.len() == 1 {
                 return Err(PLAN_SPLIT_TOO_SMALL.into());
             }
+            validate_split_depends_on(split_tickets)?;
             // Questions stand in for the plan; any summary is ignored then.
             if summary.trim().is_empty() && plan_questions.is_empty() {
                 return Err(PLAN_MUST_FINISH.into());
@@ -360,6 +369,29 @@ fn validate_plan_result(result: &AgentRunResult) -> Result<(), String> {
         }
         _ => Err(PLAN_MUST_FINISH.into()),
     }
+}
+
+/// Reject invalid `dependsOn` indices on split specs (1-based, earlier only).
+pub fn validate_split_depends_on(
+    splits: &[crate::domain::workflow::SplitTicketSpec],
+) -> Result<(), String> {
+    use crate::copy::plan::SPLIT_DEPENDS_ON_INVALID;
+    for (i, spec) in splits.iter().enumerate() {
+        let Some(deps) = spec.depends_on.as_ref() else {
+            continue;
+        };
+        let mut seen = std::collections::HashSet::new();
+        for &raw in deps {
+            if raw == 0 {
+                return Err(SPLIT_DEPENDS_ON_INVALID.into());
+            }
+            let idx = (raw as usize).saturating_sub(1);
+            if idx >= i || !seen.insert(raw) {
+                return Err(SPLIT_DEPENDS_ON_INVALID.into());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn validate_plugin_plan_result(result: &AgentRunResult) -> Result<(), String> {
@@ -975,6 +1007,7 @@ mod tests {
                 acceptance_criteria: None,
                 assign_to: None,
                 steps: Vec::new(),
+                depends_on: None,
             }],
             knowledge_candidates: Vec::new(),
             how_it_works: None,
@@ -1159,6 +1192,7 @@ mod tests {
                         acceptance_criteria: None,
                         assign_to: None,
                         steps: Vec::new(),
+                        depends_on: None,
                     });
                 }
             }),
@@ -1453,5 +1487,95 @@ mod tests {
     fn refinement_without_an_approved_plan_replaces_the_body() {
         let merged = merge_refined_description("Old body.", Some("New body."), None).unwrap();
         assert_eq!(merged, "New body.");
+    }
+
+    fn split_spec(title: &str, depends_on: Option<Vec<u32>>) -> crate::domain::workflow::SplitTicketSpec {
+        crate::domain::workflow::SplitTicketSpec {
+            title: title.into(),
+            description: "d".into(),
+            depends_on,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn validate_split_depends_on_rejects_forward_zero_self_and_out_of_range() {
+        assert!(validate_split_depends_on(&[
+            split_spec("A", None),
+            split_spec("B", Some(vec![1])),
+            split_spec("C", Some(vec![1, 2])),
+        ])
+        .is_ok());
+        assert!(validate_split_depends_on(&[
+            split_spec("A", Some(vec![])),
+            split_spec("B", Some(vec![])),
+        ])
+        .is_ok());
+
+        let cases: &[(&[crate::domain::workflow::SplitTicketSpec], &str)] = &[
+            (
+                &[
+                    split_spec("A", None),
+                    split_spec("B", Some(vec![2])), // forward
+                ],
+                "forward",
+            ),
+            (
+                &[
+                    split_spec("A", None),
+                    split_spec("B", Some(vec![0])), // zero
+                ],
+                "zero",
+            ),
+            (
+                &[split_spec("A", Some(vec![1]))], // self (index 1 on position 1)
+                "self",
+            ),
+            (
+                &[
+                    split_spec("A", None),
+                    split_spec("B", Some(vec![3])), // out of range / forward
+                ],
+                "out of range",
+            ),
+            (
+                &[
+                    split_spec("A", None),
+                    split_spec("B", Some(vec![1, 1])), // duplicate
+                ],
+                "duplicate",
+            ),
+        ];
+        for (splits, label) in cases {
+            let err = validate_split_depends_on(splits).expect_err(label);
+            assert!(
+                err.contains("dependsOn"),
+                "{label}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn plan_result_rejects_invalid_depends_on() {
+        let mut result = done_result();
+        if let AgentRunResult::Done {
+            summary,
+            split_tickets,
+            ..
+        } = &mut result
+        {
+            *summary = "Umbrella plan.".into();
+            *split_tickets = vec![
+                split_spec("A", None),
+                split_spec("B", Some(vec![2])),
+            ];
+        }
+        let err = validate_for_profile(
+            &result,
+            ContextProfile::Full,
+            crate::domain::workflow::JOB_TYPE_PLAN_TICKET,
+        )
+        .expect_err("invalid dependsOn");
+        assert!(err.contains("dependsOn"), "{err}");
     }
 }

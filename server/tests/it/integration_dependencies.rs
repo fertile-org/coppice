@@ -483,6 +483,7 @@ async fn approve_waiting_ticket_returns_400_without_stamping_or_splitting() {
                     acceptance_criteria: None,
                     assign_to: None,
                     steps: Vec::new(),
+                    depends_on: None,
                 }],
                 from_plan: true,
             },

@@ -35,6 +35,7 @@ async fn approve_splits_creates_children() {
             acceptance_criteria: None,
             assign_to: None,
             steps: Vec::new(),
+            depends_on: None,
         },
         SplitTicketSpec {
             title: "Child B".into(),
@@ -42,6 +43,7 @@ async fn approve_splits_creates_children() {
             acceptance_criteria: None,
             assign_to: None,
             steps: Vec::new(),
+            depends_on: None,
         },
     ];
 
@@ -231,6 +233,7 @@ async fn approved_split_children_can_start_without_skip_planning() {
             acceptance_criteria: Some("- A works".into()),
             assign_to: None,
             steps: Vec::new(),
+            depends_on: None,
         },
         SplitTicketSpec {
             title: "Child B".into(),
@@ -238,6 +241,7 @@ async fn approved_split_children_can_start_without_skip_planning() {
             acceptance_criteria: None,
             assign_to: Some(String::new()),
             steps: Vec::new(),
+            depends_on: None,
         },
     ];
 
@@ -333,6 +337,7 @@ async fn split_children_do_not_inherit_skip_flag() {
         acceptance_criteria: None,
         assign_to: None,
         steps: Vec::new(),
+        depends_on: None,
     }];
     SplitService::new(pool, &state.config.workflow)
         .apply_splits(&parent.ticket, &splits, pm_uuid, false)

@@ -80,6 +80,8 @@ export const splitTicketSpecSchema = z.object({
   acceptanceCriteria: z.string().optional(),
   assignTo: z.string().optional(),
   steps: z.array(z.string()).optional(),
+  /** 1-based earlier-child indices; omit to chain; [] for independent. */
+  dependsOn: z.array(z.number().int().positive()).optional(),
 });
 
 export type SplitTicketSpec = z.infer<typeof splitTicketSpecSchema>;
