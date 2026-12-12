@@ -125,6 +125,7 @@ export const ticketSchema = z.object({
     .object({
       label: z.string(),
       detail: z.string().optional(),
+      tone: z.enum(['waiting', 'blocked', 'failed']),
     })
     .optional(),
   pendingAssignRecommendation: pendingRecommendationSchema.nullable().optional(),

@@ -27,16 +27,37 @@ pub enum Substatus {
     BlockedByError,
 }
 
+/// Shown when a Failed ticket has no recorded reason.
+pub const FAILED_FALLBACK_REASON: &str = "The run stopped before it finished.";
+
 impl Substatus {
+    /// Waiting on a person or missing input — not a failed run.
     pub fn is_blocked(self) -> bool {
         matches!(
             self,
             Self::BlockedByMissingCapability
                 | Self::BlockedByMissingSecret
                 | Self::BlockedByPermission
-                | Self::BlockedByError
         )
     }
+
+    /// A run stopped with an error; display as Failed.
+    pub fn is_failed(self) -> bool {
+        matches!(self, Self::BlockedByError)
+    }
+
+    /// Split autopilot and similar: stop auto-advance until a person acts.
+    pub fn needs_human(self) -> bool {
+        self.is_blocked() || self.is_failed()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubstatusTone {
+    Waiting,
+    Blocked,
+    Failed,
 }
 
 pub fn substatus_label(s: Substatus) -> &'static str {
@@ -48,7 +69,17 @@ pub fn substatus_label(s: Substatus) -> &'static str {
         Substatus::BlockedByMissingCapability => "Blocked — capability",
         Substatus::BlockedByMissingSecret => "Blocked — secret",
         Substatus::BlockedByPermission => "Blocked — permission",
-        Substatus::BlockedByError => "Blocked — error",
+        Substatus::BlockedByError => "Failed",
+    }
+}
+
+pub fn substatus_tone(s: Substatus) -> SubstatusTone {
+    if s.is_failed() {
+        SubstatusTone::Failed
+    } else if s.is_blocked() {
+        SubstatusTone::Blocked
+    } else {
+        SubstatusTone::Waiting
     }
 }
 
@@ -116,6 +147,7 @@ pub struct SubstatusDisplay {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    pub tone: SubstatusTone,
 }
 
 pub fn build_substatus_display(
@@ -156,6 +188,15 @@ pub fn build_substatus_display(
             .and_then(|m| m.get("capability"))
             .and_then(|v| v.as_str())
             .map(String::from),
+        Substatus::BlockedByError => Some(
+            metadata
+                .as_ref()
+                .and_then(|m| m.get("reason"))
+                .and_then(|v| v.as_str())
+                .filter(|r| !r.is_empty())
+                .unwrap_or(FAILED_FALLBACK_REASON)
+                .to_string(),
+        ),
         Substatus::WaitingForHuman | Substatus::WaitingForOwner => {
             if ended {
                 None
@@ -169,7 +210,11 @@ pub fn build_substatus_display(
         }
         _ => None,
     };
-    Some(SubstatusDisplay { label, detail })
+    Some(SubstatusDisplay {
+        label,
+        detail,
+        tone: substatus_tone(s),
+    })
 }
 
 #[cfg(test)]
@@ -240,5 +285,45 @@ mod tests {
         .unwrap();
         assert_eq!(display.label, "Sign-in expired");
         assert!(display.detail.is_none());
+        assert_eq!(display.tone, SubstatusTone::Waiting);
+    }
+
+    #[test]
+    fn blocked_by_error_displays_as_failed_with_reason() {
+        let display = build_substatus_display(
+            Some(Substatus::BlockedByError),
+            &Some(serde_json::json!({ "reason": "Tests failed: 3 of 41" })),
+            None,
+        )
+        .unwrap();
+        assert_eq!(display.label, "Failed");
+        assert_eq!(display.detail.as_deref(), Some("Tests failed: 3 of 41"));
+        assert_eq!(display.tone, SubstatusTone::Failed);
+        assert!(!Substatus::BlockedByError.is_blocked());
+        assert!(Substatus::BlockedByError.is_failed());
+        assert!(Substatus::BlockedByError.needs_human());
+    }
+
+    #[test]
+    fn blocked_by_error_falls_back_when_reason_missing() {
+        let display = build_substatus_display(Some(Substatus::BlockedByError), &None, None).unwrap();
+        assert_eq!(display.label, "Failed");
+        assert_eq!(display.detail.as_deref(), Some(FAILED_FALLBACK_REASON));
+        assert_eq!(display.tone, SubstatusTone::Failed);
+    }
+
+    #[test]
+    fn secret_blocker_stays_blocked_amber() {
+        let display = build_substatus_display(
+            Some(Substatus::BlockedByMissingSecret),
+            &Some(serde_json::json!({ "secretKey": "SLACK_TOKEN" })),
+            None,
+        )
+        .unwrap();
+        assert_eq!(display.label, "Blocked — secret");
+        assert_eq!(display.detail.as_deref(), Some("SLACK_TOKEN"));
+        assert_eq!(display.tone, SubstatusTone::Blocked);
+        assert!(Substatus::BlockedByMissingSecret.is_blocked());
+        assert!(!Substatus::BlockedByMissingSecret.is_failed());
     }
 }

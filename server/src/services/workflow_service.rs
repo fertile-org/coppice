@@ -191,7 +191,11 @@ impl WorkflowService {
                 // is wrong or names an agent not on the board (e.g. frontend_engineer).
                 if unknown_assign_to_blocks_ticket(ctx.current_status, &ctx.agent_role) {
                     action.substatus = Some(Some(Substatus::BlockedByError));
-                    action.substatus_metadata = Some(None);
+                    action.substatus_metadata = Some(Some(serde_json::json!({
+                        "reason": format!(
+                            "Assignee `{assign_key}` is not on this board"
+                        )
+                    })));
                     action.system_comments.push(unknown_assign_to_notice(
                         &assign_key,
                         &ctx.board_agent_keys,
@@ -1234,6 +1238,12 @@ mod tests {
         .expect("resolve");
         assert!(action.new_status.is_none());
         assert_eq!(action.substatus, Some(Some(Substatus::BlockedByError)));
+        assert_eq!(
+            action.substatus_metadata,
+            Some(Some(serde_json::json!({
+                "reason": "Assignee `frontend_engineer` is not on this board"
+            })))
+        );
         assert_eq!(action.system_comments.len(), 1);
         assert!(action.system_comments[0].contains("frontend_engineer"));
         assert!(action.system_comments[0].contains("Workflow blocked"));

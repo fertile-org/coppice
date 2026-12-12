@@ -182,6 +182,21 @@ async fn assert_blocked_with_comment(
         status_to_str(ticket.ticket.status)
     );
     assert_eq!(ticket.ticket.substatus, Some(Substatus::BlockedByError));
+    let reason = ticket
+        .ticket
+        .substatus_metadata
+        .as_ref()
+        .and_then(|m| m.get("reason"))
+        .and_then(|v| v.as_str());
+    assert!(
+        reason.is_some_and(|r| !r.is_empty()),
+        "Failed tickets need a one-line reason, got {:?}",
+        ticket.ticket.substatus_metadata
+    );
+    assert_eq!(
+        ticket.substatus_display.as_ref().map(|d| d.label.as_str()),
+        Some("Failed")
+    );
 
     let comments = CommentService::new(pool)
         .list_by_ticket(ticket_id)

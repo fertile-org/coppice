@@ -192,7 +192,7 @@ impl<'a> SplitAutopilot<'a> {
         let Some(family) = self.load_family(parent_id).await? else {
             return Err(PlanError::Validation(NOT_A_SPLIT.into()));
         };
-        if mode == AdvanceMode::Auto && (!family.auto_start || any_blocked(&family.children)) {
+        if mode == AdvanceMode::Auto && (!family.auto_start || any_needs_human(&family.children)) {
             return Ok(());
         }
         let next = match mode {
@@ -392,16 +392,16 @@ fn active_child(children: &[ChildSnap]) -> Option<&ChildSnap> {
     children.iter().find(|child| !finished(child))
 }
 
-fn child_is_blocked(child: &ChildSnap) -> bool {
+fn child_needs_human(child: &ChildSnap) -> bool {
     child
         .substatus
-        .is_some_and(Substatus::is_blocked)
+        .is_some_and(Substatus::needs_human)
 }
 
-fn any_blocked(children: &[ChildSnap]) -> bool {
+fn any_needs_human(children: &[ChildSnap]) -> bool {
     children
         .iter()
-        .any(|child| !child.archived && child_is_blocked(child))
+        .any(|child| !child.archived && child_needs_human(child))
 }
 
 /// The next Backlog child, only when every child before it is finished.
@@ -422,7 +422,7 @@ fn next_in_order(children: &[ChildSnap]) -> Option<&ChildSnap> {
 /// continue past it. An in-flight child still holds the line.
 fn next_manual(children: &[ChildSnap]) -> Option<&ChildSnap> {
     for child in children {
-        if finished(child) || child_is_blocked(child) {
+        if finished(child) || child_needs_human(child) {
             continue;
         }
         if child.status == TicketStatus::Backlog {
@@ -457,7 +457,7 @@ fn next_actor(family: &Family) -> &'static str {
             _ => ACTOR_NONE,
         };
     };
-    if child_is_blocked(active) {
+    if child_needs_human(active) {
         return ACTOR_YOU;
     }
     match active.status {
@@ -505,7 +505,7 @@ mod tests {
         let next = next_in_order(&children).expect("queued child");
         assert!(!next.archived);
         assert_eq!(next.status, TicketStatus::Backlog);
-        assert!(!any_blocked(&children));
+        assert!(!any_needs_human(&children));
 
         let held = vec![
             child(TicketStatus::Done, false, true),
@@ -517,7 +517,34 @@ mod tests {
             next_manual(&held).map(|c| c.status),
             Some(TicketStatus::Backlog)
         );
-        assert!(any_blocked(&held));
+        assert!(any_needs_human(&held));
+    }
+
+    #[test]
+    fn failed_child_still_needs_a_person() {
+        let failed = blocked_child(TicketStatus::InProgress);
+        assert!(failed.substatus.is_some_and(Substatus::is_failed));
+        assert!(!failed.substatus.is_some_and(Substatus::is_blocked));
+        assert!(child_needs_human(&failed));
+
+        let family = Family {
+            parent_id: Id::nil(),
+            parent_title: String::new(),
+            parent_status: TicketStatus::InProgress,
+            auto_start: true,
+            verifying: false,
+            children: vec![
+                child(TicketStatus::Done, false, true),
+                failed,
+                child(TicketStatus::Backlog, false, false),
+            ],
+        };
+        assert_eq!(next_actor(&family), ACTOR_YOU);
+        assert!(any_needs_human(&family.children));
+        assert_eq!(
+            next_manual(&family.children).map(|c| c.status),
+            Some(TicketStatus::Backlog)
+        );
     }
 
     #[test]

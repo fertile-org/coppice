@@ -284,7 +284,19 @@ export function TicketDetailPanel({
       ) : null}
 
       {ticket.substatus === 'blocked_by_error' && !isArchived && (
-        <RestartChoice ticketId={ticket.id} boardId={ticket.boardId} />
+        <div className="space-y-3">
+          <div
+            role="status"
+            className="rounded-md border border-danger-muted bg-danger-muted/40 px-3 py-2 font-body text-sm text-danger"
+          >
+            <p className="font-semibold">The last run failed</p>
+            <p className="mt-1 text-danger/90">
+              {ticket.substatusDisplay?.detail ??
+                'The run stopped before it finished.'}
+            </p>
+          </div>
+          <RestartChoice ticketId={ticket.id} boardId={ticket.boardId} />
+        </div>
       )}
 
       {ticket.status === 'plan_review' && !isArchived && (

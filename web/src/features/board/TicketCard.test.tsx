@@ -150,6 +150,7 @@ describe('TicketCard assignee and priority', () => {
       substatusDisplay: {
         label: 'Needs you',
         detail: 'Waiting for you to sign in to substack.com',
+        tone: 'waiting',
       },
     });
     const pill = screen.getByText('Needs you · Sign in');
@@ -161,12 +162,34 @@ describe('TicketCard assignee and priority', () => {
     expect(screen.queryByText(/Waiting for you to sign in/)).toBeNull();
   });
 
-  it('styles substatus pills', () => {
+  it('styles a failed run as Failed in red with the reason', () => {
     renderCard(undefined, {
       substatus: 'blocked_by_error',
-      substatusDisplay: { label: 'Blocked — error' },
+      substatusDisplay: {
+        label: 'Failed',
+        detail: 'Tests failed: 3 of 41',
+        tone: 'failed',
+      },
     });
-    expect(screen.getByText('Blocked — error').parentElement).toHaveClass('text-danger');
+    const pill = screen.getByText('Failed').parentElement;
+    expect(pill).toHaveClass('text-danger');
+    expect(screen.getByText('· Tests failed: 3 of 41')).toBeVisible();
+    expect(pill).toHaveAttribute('title', 'Tests failed: 3 of 41');
+    expect(screen.queryByText('Blocked')).toBeNull();
+  });
+
+  it('styles secret blockers as Blocked in amber', () => {
+    renderCard(undefined, {
+      substatus: 'blocked_by_missing_secret',
+      substatusDisplay: {
+        label: 'Blocked — secret',
+        detail: 'SLACK_TOKEN',
+        tone: 'blocked',
+      },
+    });
+    expect(screen.getByText('Blocked — secret').parentElement).toHaveClass(
+      'text-warning',
+    );
   });
 });
 

@@ -263,7 +263,7 @@ That matches the install doc's warning about CLI paths under `/mnt/c`.
 
 When limits are missing for one connector instead of the whole machine (a CLI older than the adapter's floor, or Kilo before its live check), the run still starts and is **not enforced**. The agent card and the Connectors line say so. The top banner covers only the whole-machine case.
 
-**Pause agents when limits can't be applied** (`[sandbox] pause_when_unenforced`, off by default) is for strict users. When it is on, runs that would start unenforced wait instead. The ticket shows `Blocked — error` with: "This computer can't limit what agents do yet. Agents wait until it can. Fix it, or turn off Pause agents in Settings."
+**Pause agents when limits can't be applied** (`[sandbox] pause_when_unenforced`, off by default) is for strict users. When it is on, runs that would start unenforced wait instead. The ticket shows `Failed` with: "This computer can't limit what agents do yet. Agents wait until it can. Fix it, or turn off Pause agents in Settings."
 
 Coppice does not wrap a process whose adapter already owns a Seatbelt or bubblewrap sandbox. Nested `bwrap` fails with "Operation not permitted", and Claude would then skip the sandbox unless `failIfUnavailable` is set. The adapter sets that flag when the machine check passed, so a native sandbox can't silently fall back to running wide open. If it fails anyway, Coppice runs the check again. If the check now fails, the banner appears and the run restarts through the resume path without limits, or waits if Pause is on.
 
@@ -575,7 +575,7 @@ On the ticket, above the comment field, while a request is pending:
 
 ### Blocked ticket
 
-The board column is the existing Blocked column. The card is the same approval card, with the extra actions from the table above when the kind needs them. Substatus text stays the existing labels (`Blocked — permission`, `Blocked — secret`, `Blocked — capability`, `Blocked — error`).
+The board column is the existing Blocked column. The card is the same approval card, with the extra actions from the table above when the kind needs them. Substatus text stays the existing labels (`Blocked — permission`, `Blocked — secret`, `Blocked — capability`); a failed run shows `Failed` instead of a Blocked label.
 
 ### Settings → Access
 
