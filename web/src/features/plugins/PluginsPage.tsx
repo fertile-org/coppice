@@ -375,6 +375,20 @@ export function PluginsPage() {
                 gitUrl={gitUrl}
                 onGitUrlChange={setGitUrl}
                 sectionRef={installRef}
+                onMcpEnabled={(pluginName, agentNames) => {
+                  const agents =
+                    agentNames.length === 0
+                      ? ''
+                      : agentNames.length === 1
+                        ? agentNames[0]
+                        : `${agentNames.slice(0, -1).join(', ')} and ${agentNames.at(-1)}`;
+                  setNotice(
+                    agents
+                      ? `${pluginName} is enabled for ${agents}.`
+                      : `${pluginName} is enabled.`,
+                  );
+                  setTab('installed');
+                }}
               />
             </div>
           )}

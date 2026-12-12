@@ -37,6 +37,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/plugins", get(list_plugins))
         .route("/api/plugins/rescan", post(rescan))
         .route("/api/plugins/install", post(install))
+        .route("/api/plugins/mcp-servers", post(create_mcp_server))
         .route(
             "/api/plugins/{plugin_id}",
             get(get_plugin).patch(set_enabled),
@@ -180,6 +181,15 @@ struct InstallBody {
     #[serde(rename = "ref")]
     git_ref: Option<String>,
     plugin_dir_id: Id,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateMcpServerBody {
+    name: String,
+    url: String,
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -547,6 +557,21 @@ fn folder_name(path: &std::path::Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+async fn create_mcp_server(
+    State(state): State<Arc<AppState>>,
+    AdminUser(_): AdminUser,
+    Json(body): Json<CreateMcpServerBody>,
+) -> Result<(StatusCode, Json<PluginResponse>), ApiError> {
+    let pool = pool_from_state(&state)?;
+    let service = PluginService::new(pool);
+    let plugin = service
+        .create_mcp_server(&state.secret_store, &body.name, &body.url, body.headers)
+        .await?;
+    sync_plugins(&service, &state).await;
+    let Json(response) = single_response(&state, pool, plugin).await?;
+    Ok((StatusCode::CREATED, Json(response)))
 }
 
 async fn install(

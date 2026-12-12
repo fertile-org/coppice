@@ -4288,3 +4288,151 @@ async fn marketplace_list_entries_uses_commit_cache() {
         "{after:?}"
     );
 }
+
+#[tokio::test]
+async fn create_mcp_server_writes_placeholders_and_encrypts_settings() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    require_db!();
+    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
+    let pool = state.db.clone().unwrap();
+    let secret = "sk-composio-secret-value";
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/plugins/mcp-servers",
+        json!({
+            "name": "composio",
+            "url": "https://connect.composio.dev/mcp",
+            "headers": { "x-consumer-api-key": secret },
+        }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["name"], "composio");
+    assert_eq!(body["enabled"], false);
+    assert_eq!(body["agentAccess"], "explicit");
+    assert_eq!(body["agentIds"], json!([]));
+    assert_eq!(body["status"], "ok");
+    let plugin_id = body["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        body["settings"],
+        json!([{
+            "key": "X_CONSUMER_API_KEY",
+            "configured": true,
+            "needsReentry": false,
+            "source": "setting",
+        }])
+    );
+
+    let folder = Path::new(&state.config.plugins.dir).join("composio");
+    let plugin_json = std::fs::read_to_string(folder.join(".claude-plugin/plugin.json")).unwrap();
+    let mcp_json = std::fs::read_to_string(folder.join(".mcp.json")).unwrap();
+    assert!(!plugin_json.contains(secret));
+    assert!(!mcp_json.contains(secret));
+    assert!(mcp_json.contains("${X_CONSUMER_API_KEY}"));
+    assert!(mcp_json.contains("\"x-consumer-api-key\""));
+    assert!(mcp_json.contains("https://connect.composio.dev/mcp"));
+
+    let secret_name = format!("plugin-setting-{plugin_id}-X_CONSUMER_API_KEY");
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM secrets WHERE name = $1", &secret_name).await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn create_mcp_server_rejects_invalid_and_duplicate_without_folder() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    require_db!();
+    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
+    let default_dir = PathBuf::from(&state.config.plugins.dir);
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/plugins/mcp-servers",
+        json!({
+            "name": "Bad Name",
+            "url": "https://example.com/mcp",
+            "headers": {},
+        }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("lowercase"));
+    assert!(!default_dir.join("Bad Name").exists());
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/plugins/mcp-servers",
+        json!({
+            "name": "linear-mcp",
+            "url": "mcp.linear.app",
+            "headers": {},
+        }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("https://") || body["error"].as_str().unwrap().contains("http://"));
+    assert!(!default_dir.join("linear-mcp").exists());
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/plugins/mcp-servers",
+        json!({
+            "name": "clash-headers",
+            "url": "https://example.com/mcp",
+            "headers": {
+                "Authorization": "a",
+                "authorization": "b",
+            },
+        }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("setting key"));
+    assert!(!default_dir.join("clash-headers").exists());
+
+    let (status, first) = send(
+        &app,
+        "POST",
+        "/api/plugins/mcp-servers",
+        json!({
+            "name": "dup-mcp",
+            "url": "https://example.com/mcp",
+            "headers": { "Authorization": "tok" },
+        }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    assert!(default_dir.join("dup-mcp").is_dir());
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/plugins/mcp-servers",
+        json!({
+            "name": "dup-mcp",
+            "url": "https://example.com/other",
+            "headers": { "Authorization": "other" },
+        }),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("already exists"));
+}

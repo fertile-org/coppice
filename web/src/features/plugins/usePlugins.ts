@@ -305,11 +305,63 @@ export function useSetPluginSettings(pluginId: string) {
   });
 }
 
+/** Settings update when the plugin id is not known until after create. */
+export function useSetPluginSettingsById() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, values }: { id: string; values: Record<string, string> }) =>
+      setPluginSettings(id, values),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: PLUGINS_QUERY_KEY });
+    },
+  });
+}
+
 export function useTestPlugin(pluginId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => testPlugin(pluginId),
     onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: PLUGINS_QUERY_KEY });
+    },
+  });
+}
+
+/** Test when the plugin id comes from a prior create step. */
+export function useTestPluginById() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (pluginId: string) => testPlugin(pluginId),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: PLUGINS_QUERY_KEY });
+    },
+  });
+}
+
+export type CreateMcpServerInput = {
+  name: string;
+  url: string;
+  headers?: Record<string, string>;
+};
+
+async function createMcpServer(input: CreateMcpServerInput): Promise<Plugin> {
+  const res = await apiFetch('/api/plugins/mcp-servers', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({
+      name: input.name,
+      url: input.url,
+      headers: input.headers ?? {},
+    }),
+  });
+  return pluginSchema.parse(await res.json());
+}
+
+export function useCreateMcpServer() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: createMcpServer,
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: PLUGINS_QUERY_KEY });
     },
   });

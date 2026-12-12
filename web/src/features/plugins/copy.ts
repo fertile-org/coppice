@@ -56,7 +56,57 @@ export const PLUGIN_SETTING_HELP: Record<string, PluginSettingHelp> = {
     tokenUrl: 'https://github.com/settings/personal-access-tokens/new',
     tokenLinkLabel: 'Create a token on GitHub',
   },
+  X_CONSUMER_API_KEY: {
+    label: 'Composio API key',
+    help: 'Consumer API key from Composio AI Clients. Stored encrypted; Coppice never shows it again. Prefer this setting over a host environment variable of the same name.',
+    tokenUrl: 'https://platform.composio.dev',
+    tokenLinkLabel: 'Open the Composio dashboard',
+  },
 };
+
+/** Featured Composio Connect MCP preset for the Custom tab. */
+export const COMPOSIO_MCP_PRESET = {
+  name: 'composio',
+  url: 'https://connect.composio.dev/mcp',
+  headerName: 'x-consumer-api-key',
+  settingKey: 'X_CONSUMER_API_KEY',
+  cardTitle: 'Composio',
+  cardBody:
+    'Connect 500+ apps like Gmail, Slack and Linear through Composio, with your own API key.',
+  connectButton: 'Connect Composio',
+  dialogTitle: 'Connect Composio',
+  keyLabel: 'Composio API key',
+  keyHelp:
+    'Copy your consumer API key from AI Clients in the Composio dashboard',
+  dashboardUrl: 'https://platform.composio.dev',
+} as const;
+
+export const MCP_SERVER_COPY = {
+  addTitle: 'Add MCP server',
+  addBody: 'Paste a remote MCP URL. Keys are stored encrypted, never in plugin files.',
+  addButton: 'Add MCP server',
+  customIntro:
+    'Connect a remote MCP server, install a plugin from git, or scan a folder on your computer.',
+  nameHelp: 'Becomes the plugin name. Lowercase letters, numbers and dashes.',
+  invalidName: 'Use lowercase letters, numbers and dashes (e.g. linear-mcp).',
+  invalidUrl: 'Enter a full URL that starts with https:// or http://.',
+  headerNameRequired: 'Header name is required.',
+  headerValueRequired: 'Enter a value for each header.',
+  keyRequired: 'Paste your Composio API key.',
+  connectAndTest: 'Connect and test',
+  saveAndTest: 'Save and test again',
+  closeFixLater: 'Close, fix later',
+  enablePlugin: 'Enable plugin',
+  listingTools: (name: string) => `Listing tools from ${name}…`,
+  connected: (count: number) =>
+    count === 1 ? 'Connected. 1 tool found.' : `Connected. ${count} tools found.`,
+  stepConnect: '1 Connect',
+  stepTest: '2 Test',
+  stepAgents: '3 Agents',
+  whichAgents: 'Which agents can use it?',
+  enabledNotice: (name: string, agents: string) =>
+    agents ? `${name} is enabled for ${agents}.` : `${name} is enabled.`,
+} as const;
 
 export function missingSettingsNotice(keys: string[]): string {
   return keys.length === 1
