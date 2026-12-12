@@ -10,6 +10,10 @@ import { GitStatusRow } from '../tickets/GitStatusRow';
 import { useTicketGitInfo } from '../tickets/useTicket';
 import { splitChildLabel } from './swimlanes';
 import type { TicketHierarchy } from './ticketHierarchy';
+import {
+  waitingOnPillText,
+  waitingOnPillTitle,
+} from '../tickets/dependencyWait';
 import type { Ticket } from './useTickets';
 
 const PRIORITY_LEVELS = new Set(['low', 'medium', 'high', 'critical']);
@@ -204,8 +208,20 @@ export const TicketCard = memo(function TicketCard({
         </div>
       )}
 
-      {(ticket.substatusDisplay || ticket.priority) && (
+      {(ticket.waitingOn?.length ||
+        ticket.substatusDisplay ||
+        ticket.priority) && (
         <div className="mt-2 flex flex-wrap gap-1.5">
+          {ticket.waitingOn && ticket.waitingOn.length > 0 && (
+            <span
+              className="inline-flex max-w-full items-center gap-1 rounded-full border border-info-muted bg-info-muted px-2 py-0.5 font-body text-xs text-info"
+              title={waitingOnPillTitle(ticket.waitingOn)}
+            >
+              <span className="truncate">
+                {waitingOnPillText(ticket.waitingOn)}
+              </span>
+            </span>
+          )}
           {ticket.substatusDisplay && (
             <span
               className={[

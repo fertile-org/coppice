@@ -8,6 +8,18 @@ import type {
 import type { TicketStatus } from './columns';
 import type { TicketGitState } from '../tickets/gitStateCopy';
 
+/** Mirrors server `status_requires_clear_deps` (Ready+ / work columns). */
+function statusRequiresClearDeps(status: TicketStatus): boolean {
+  return (
+    status === 'ready' ||
+    status === 'in_progress' ||
+    status === 'in_review' ||
+    status === 'in_qa' ||
+    status === 'wait_for_final_review' ||
+    status === 'done'
+  );
+}
+
 export type SubstatusTone = 'waiting' | 'blocked' | 'failed';
 
 export interface SubstatusDisplay {
@@ -111,6 +123,12 @@ export interface SplitProgress {
   children: SplitChildProgress[];
 }
 
+/** Unmet dependency shown on board cards and ticket detail. */
+export interface WaitingOnTicket {
+  id: string;
+  title: string;
+}
+
 export interface Ticket {
   id: string;
   boardId: string;
@@ -122,6 +140,8 @@ export interface Ticket {
   substatus?: string;
   substatusMetadata?: Record<string, unknown>;
   priority?: string;
+  /** Unmet dependencies only; omitted or empty when clear. */
+  waitingOn?: WaitingOnTicket[];
   assigneeAgentId?: string;
   /** PM offered on an unassigned Backlog ticket. Absent once anyone is assigned. */
   suggestedAssignee?: { id: string; name: string } | null;
@@ -222,11 +242,14 @@ async function createTicket(
 async function patchTicketStatus(
   ticketId: string,
   status: TicketStatus,
+  force = false,
 ): Promise<Ticket> {
+  const body: { status: TicketStatus; force?: boolean } = { status };
+  if (force) body.force = true;
   const res = await apiFetch(`/api/tickets/${ticketId}/status`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ status }),
+    body: JSON.stringify(body),
   });
   return res.json() as Promise<Ticket>;
 }
@@ -285,19 +308,29 @@ export function useUpdateTicketStatus(
     mutationFn: ({
       ticketId,
       status,
+      force,
     }: {
       ticketId: string;
       status: TicketStatus;
-    }) => patchTicketStatus(ticketId, status),
-    onMutate: async ({ ticketId, status }) => {
+      force?: boolean;
+    }) => patchTicketStatus(ticketId, status, force),
+    onMutate: async ({ ticketId, status, force }) => {
       await queryClient.cancelQueries({ queryKey: ticketsQueryKey(boardId) });
       const previous = queryClient.getQueryData<Ticket[]>(listKey);
-      const updatedAt = new Date().toISOString();
-      queryClient.setQueryData<Ticket[]>(listKey, (old) =>
-        old?.map((ticket) =>
-          ticket.id === ticketId ? { ...ticket, status, updatedAt } : ticket,
-        ),
-      );
+      const current = previous?.find((ticket) => ticket.id === ticketId);
+      // Skip optimistic paint when unmet deps may trigger the Force-start dialog.
+      const mayForceDialog =
+        !force &&
+        Boolean(current?.waitingOn?.length) &&
+        statusRequiresClearDeps(status);
+      if (!mayForceDialog) {
+        const updatedAt = new Date().toISOString();
+        queryClient.setQueryData<Ticket[]>(listKey, (old) =>
+          old?.map((ticket) =>
+            ticket.id === ticketId ? { ...ticket, status, updatedAt } : ticket,
+          ),
+        );
+      }
       return { previous };
     },
     onError: (_error, _variables, context) => {

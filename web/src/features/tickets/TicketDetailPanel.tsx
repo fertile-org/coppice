@@ -29,6 +29,7 @@ import { CommentAttachments } from './CommentAttachments';
 import { TicketStatusBadge } from './TicketStatusBadge';
 import { RestartChoice } from './RestartChoice';
 import { TicketCommentsTab } from './TicketCommentsTab';
+import { TicketDependenciesSection } from './TicketDependenciesSection';
 import { isActiveRunStatus, useAgentRuns } from './useAgentRuns';
 import { useTicketChildren, useUpdateTicket, useUploadAttachment } from './useTicket';
 
@@ -409,6 +410,8 @@ export function TicketDetailPanel({
           </ul>
         </section>
       )}
+
+      <TicketDependenciesSection ticket={ticket} />
 
       <section className="border-t border-border pt-6">
         <h3 className="mb-4 font-display text-base font-semibold tracking-tight text-text-primary">

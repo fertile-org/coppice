@@ -42,7 +42,7 @@ describe('run-starting mutations refresh the runs list', () => {
     });
 
     await act(async () => {
-      await result.current.mutateAsync().catch(() => undefined);
+      await result.current.mutateAsync({}).catch(() => undefined);
     });
 
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['agent-runs', TICKET_ID] });
@@ -59,7 +59,7 @@ describe('run-starting mutations refresh the runs list', () => {
     });
 
     await act(async () => {
-      await result.current.mutateAsync().catch(() => undefined);
+      await result.current.mutateAsync({}).catch(() => undefined);
     });
 
     expect(invalidate).not.toHaveBeenCalled();

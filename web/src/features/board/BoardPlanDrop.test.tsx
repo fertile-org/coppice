@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../components/ToastProvider';
+import { ConfirmProvider } from '../../components/ui/confirm-dialog';
 import { ApiError } from '../../lib/api';
 import { PLAN_COPY } from '../plan/copy';
 import { BoardPage } from './BoardPage';
@@ -124,9 +125,11 @@ describe('BoardPage drop on In Progress', () => {
       <MemoryRouter initialEntries={['/boards/board-1']}>
         <QueryClientProvider client={client}>
           <ToastProvider>
-            <Routes>
-              <Route path="/boards/:boardId" element={<BoardPage />} />
-            </Routes>
+            <ConfirmProvider>
+              <Routes>
+                <Route path="/boards/:boardId" element={<BoardPage />} />
+              </Routes>
+            </ConfirmProvider>
           </ToastProvider>
         </QueryClientProvider>
       </MemoryRouter>,

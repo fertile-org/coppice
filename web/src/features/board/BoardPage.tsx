@@ -13,6 +13,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useToast } from '../../components/ToastProvider';
 import { Button } from '../../components/ui/button';
 import { useStableCallback } from '../../lib/useStableCallback';
+import { useConfirm } from '../../components/ui/confirm-dialog';
 import { apiErrorToastMessage, parseApiErrorMessage } from '../../lib/api';
 import { useAgents } from '../agents/useAgents';
 import { codeReviewHref } from '../code/codeReviewHref';
@@ -22,6 +23,10 @@ import { approveTicketPlan } from '../plan/approvePlan';
 import { PLAN_COPY } from '../plan/copy';
 import { useRepos } from '../repos/useRepos';
 import { AcceptTicketDialog } from '../tickets/AcceptTicketDialog';
+import {
+  forceStartDialogCopy,
+  isDependencyWaitMessage,
+} from '../tickets/dependencyWait';
 import { TicketDrawer } from '../tickets/TicketDrawer';
 import { commentsQueryKey, ticketQueryKey, useAssignSuggested } from '../tickets/useTicket';
 import { BoardSwitcher } from '../boards/BoardSwitcher';
@@ -121,6 +126,7 @@ export function BoardPage() {
   const { data: agents } = useAgents();
   const { data: repos } = useRepos();
   const toast = useToast();
+  const confirm = useConfirm();
   const navigate = useNavigate();
   const createTicket = useCreateTicket(boardId ?? '');
   const updateStatus = useUpdateTicketStatus(boardId ?? '', includeArchived);
@@ -331,19 +337,44 @@ export function BoardPage() {
     onOpenTicket: openTicket,
   });
 
-  function commitStatus(ticketId: string, targetStatus: TicketStatus) {
+  function commitStatus(
+    ticketId: string,
+    targetStatus: TicketStatus,
+    force = false,
+  ) {
     const columnLabel = BOARD_COLUMNS.find((column) => column.status === targetStatus)
       ?.label;
     void updateStatus
-      .mutateAsync({ ticketId, status: targetStatus })
+      .mutateAsync({ ticketId, status: targetStatus, force: force || undefined })
       .then((updated) => {
         if (updated) {
           queryClient.setQueryData(ticketQueryKey(ticketId), updated);
         }
         if (columnLabel) setMoveAnnouncement(movedToColumnAnnouncement(columnLabel));
       })
-      .catch((err: unknown) => {
-        toast.error(apiErrorToastMessage(parseApiErrorMessage(err)));
+      .catch(async (err: unknown) => {
+        const message = parseApiErrorMessage(err);
+        if (!force && isDependencyWaitMessage(message)) {
+          const waitingOn =
+            ticketsById.get(ticketId)?.waitingOn ??
+            (queryClient.getQueryData<Ticket>(ticketQueryKey(ticketId))
+              ?.waitingOn ??
+              []);
+          const copy = forceStartDialogCopy(waitingOn);
+          const ok = await confirm({
+            title: copy.title,
+            description: copy.description,
+            confirmLabel: 'Force start',
+            cancelLabel: 'Keep waiting',
+            danger: true,
+          });
+          if (ok) {
+            commitStatus(ticketId, targetStatus, true);
+            return;
+          }
+          return;
+        }
+        toast.error(apiErrorToastMessage(message));
       });
   }
 

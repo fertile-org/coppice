@@ -21,6 +21,15 @@ pub struct WaitingOnTicket {
     pub title: String,
 }
 
+/// Every dependency link for the Depends-on editor (met and unmet).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DependencyLink {
+    pub id: Id,
+    pub title: String,
+    pub met: bool,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum DependencyError {
     #[error("{0}")]
@@ -118,12 +127,19 @@ impl<'a> DependencyService<'a> {
     pub async fn list_all(
         &self,
         ticket_id: Id,
-    ) -> Result<Vec<WaitingOnTicket>, DependencyError> {
+    ) -> Result<Vec<DependencyLink>, DependencyError> {
         let rows = sqlx::query(
             r#"
-            SELECT blocker.id, blocker.title
+            SELECT
+                blocker.id,
+                blocker.title,
+                blocker.repo_id IS NOT NULL AS has_repo,
+                blocker.status AS blocker_status,
+                blocker.archived_at IS NOT NULL AS archived,
+                review.merged_at IS NOT NULL AS merged
             FROM ticket_dependencies dep
             JOIN tickets blocker ON blocker.id = dep.depends_on_ticket_id
+            LEFT JOIN ticket_human_reviews review ON review.ticket_id = blocker.id
             WHERE dep.ticket_id = $1
             ORDER BY blocker.created_at, blocker.id
             "#,
@@ -133,9 +149,17 @@ impl<'a> DependencyService<'a> {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|row| WaitingOnTicket {
-                id: row.get("id"),
-                title: row.get("title"),
+            .map(|row| {
+                let has_repo: bool = row.get("has_repo");
+                let archived: bool = row.get("archived");
+                let merged: bool = row.get("merged");
+                let status_raw: String = row.get("blocker_status");
+                let status = status_from_str(&status_raw).unwrap_or(TicketStatus::Backlog);
+                DependencyLink {
+                    id: row.get("id"),
+                    title: row.get("title"),
+                    met: dependency_is_met(has_repo, status, archived, merged),
+                }
             })
             .collect())
     }

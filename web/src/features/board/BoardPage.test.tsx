@@ -4,6 +4,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../components/ToastProvider';
+import { ConfirmProvider } from '../../components/ui/confirm-dialog';
+import { ApiError } from '../../lib/api';
 import { selectComboboxOption } from '../../test/combobox';
 import { BoardPage } from './BoardPage';
 
@@ -85,6 +87,17 @@ vi.mock('@dnd-kit/core', () => ({
         }
       >
         Drop family child on Ready
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          onDragEnd?.({
+            active: { id: 'waiter' },
+            over: { id: 'ready' },
+          })
+        }
+      >
+        Drop waiter on Ready
       </button>
       {children}
     </div>
@@ -210,9 +223,11 @@ function renderBoard(initialEntry = '/boards/board-1') {
     <MemoryRouter initialEntries={[initialEntry]}>
       <QueryClientProvider client={client}>
         <ToastProvider>
-          <Routes>
-            <Route path="/boards/:boardId" element={<BoardPage />} />
-          </Routes>
+          <ConfirmProvider>
+            <Routes>
+              <Route path="/boards/:boardId" element={<BoardPage />} />
+            </Routes>
+          </ConfirmProvider>
         </ToastProvider>
       </QueryClientProvider>
     </MemoryRouter>,
@@ -728,6 +743,87 @@ describe('BoardPage family swimlanes', () => {
         status: 'ready',
       });
     });
+  });
+});
+
+describe('BoardPage Force start on unmet deps', () => {
+  beforeEach(() => {
+    updateTicketStatus.mockReset();
+    ticketsState.lastIncludeArchived = false;
+    ticketsState.archived = [];
+    ticketsState.active = [
+      makeTicket({
+        id: 'waiter',
+        title: 'Board indicator and detail editor',
+        status: 'backlog',
+        waitingOn: [
+          { id: 'k3f9abcd1234', title: 'Dependency table, API and cycle check' },
+        ],
+      }),
+    ];
+  });
+
+  it('opens Force start on a refused Ready move and retries with force', async () => {
+    updateTicketStatus
+      .mockRejectedValueOnce(
+        new ApiError(
+          400,
+          JSON.stringify({
+            message: 'This ticket is waiting on #k3f9 Dependency table.',
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        makeTicket({
+          id: 'waiter',
+          title: 'Board indicator and detail editor',
+          status: 'ready',
+        }),
+      );
+
+    renderBoard();
+    fireEvent.click(screen.getByRole('button', { name: 'Drop waiter on Ready' }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'Start before #k3f9 merges?' }),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Keep waiting' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Force start' }));
+
+    await waitFor(() => {
+      expect(updateTicketStatus).toHaveBeenLastCalledWith({
+        ticketId: 'waiter',
+        status: 'ready',
+        force: true,
+      });
+    });
+  });
+
+  it('keeps waiting when Force start is cancelled', async () => {
+    updateTicketStatus.mockRejectedValueOnce(
+      new ApiError(
+        400,
+        JSON.stringify({
+          message: 'This ticket is waiting on #k3f9 Dependency table.',
+        }),
+      ),
+    );
+
+    renderBoard();
+    fireEvent.click(screen.getByRole('button', { name: 'Drop waiter on Ready' }));
+    expect(
+      await screen.findByRole('heading', { name: 'Start before #k3f9 merges?' }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep waiting' }));
+
+    await waitFor(() => {
+      expect(updateTicketStatus).toHaveBeenCalledTimes(1);
+    });
+    expect(updateTicketStatus).toHaveBeenCalledWith({
+      ticketId: 'waiter',
+      status: 'ready',
+    });
+    expect(screen.queryByRole('heading', { name: 'Start before #k3f9 merges?' })).toBeNull();
   });
 });
 

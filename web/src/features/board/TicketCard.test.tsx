@@ -122,6 +122,36 @@ describe('TicketCard hierarchy cues', () => {
   });
 });
 
+describe('TicketCard waiting-on pill', () => {
+  it('shows an info pill with short ids when waitingOn is set', () => {
+    renderCard(undefined, {
+      waitingOn: [
+        { id: 'k3f9abcd1234', title: 'Dependency table, API and cycle check' },
+        { id: 'p2adzzzz9999', title: 'Board indicator' },
+      ],
+      priority: 'high',
+    });
+    const pill = screen.getByText('Waiting on #k3f9, #p2ad');
+    expect(pill).toBeVisible();
+    expect(pill.parentElement).toHaveClass('text-info');
+    expect(pill.parentElement).toHaveAttribute(
+      'title',
+      '#k3f9 Dependency table, API and cycle check\n#p2ad Board indicator',
+    );
+  });
+
+  it('hides the dependency pill when waitingOn is empty or absent', () => {
+    const { rerender } = renderCard(undefined, { waitingOn: [] });
+    expect(screen.queryByText(/Waiting on/)).toBeNull();
+    rerender(
+      <DndContext>
+        <TicketCard ticket={ticket} onOpen={vi.fn()} />
+      </DndContext>,
+    );
+    expect(screen.queryByText(/Waiting on/)).toBeNull();
+  });
+});
+
 describe('TicketCard assignee and priority', () => {
   it('shows the assignee name when provided and omits it when unset', () => {
     const { rerender } = renderCard(undefined, {}, vi.fn(), 'Frontend Engineer');

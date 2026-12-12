@@ -24,6 +24,7 @@ import {
 } from './useAgentRuns';
 import { TicketStatusBadge } from './TicketStatusBadge';
 import { Button } from '../../components/ui/button';
+import { useConfirm } from '../../components/ui/confirm-dialog';
 import { Sheet, SheetContent, SheetTitle } from '../../components/ui/sheet';
 import { acceptShortcutEnabled } from '../board/ticketShortcutRules';
 import {
@@ -37,6 +38,10 @@ import {
 } from '../keyboard/useKeyboard';
 import { parseApiErrorMessage } from '../../lib/api';
 import { AcceptTicketDialog } from './AcceptTicketDialog';
+import {
+  forceStartDialogCopy,
+  isDependencyWaitMessage,
+} from './dependencyWait';
 import {
   useArchiveTicket,
   ticketQueryKey,
@@ -201,6 +206,7 @@ function TicketDrawerPanel({
   const queryClient = useQueryClient();
   const { data: connectors } = useConnectors();
   const { data: agents } = useAgents();
+  const confirm = useConfirm();
   const runAgent = useRunAgent(ticketId);
   const stopRun = useStopRun(ticketId);
   const archiveTicket = useArchiveTicket(ticketId);
@@ -316,14 +322,30 @@ function TicketDrawerPanel({
     },
   });
 
-  async function handleRunAgent() {
+  async function handleRunAgent(force = false) {
     if (!canRunAgent || hasActiveRun || signInWaiting) return;
     setActionError(null);
     try {
-      await runAgent.mutateAsync();
+      await runAgent.mutateAsync(force ? { force: true } : {});
       setTab('live');
     } catch (err) {
-      setActionError(parseApiErrorMessage(err, 'Unable to start agent run.'));
+      const message = parseApiErrorMessage(err, 'Unable to start agent run.');
+      if (!force && isDependencyWaitMessage(message)) {
+        const copy = forceStartDialogCopy(ticket?.waitingOn ?? []);
+        const ok = await confirm({
+          title: copy.title,
+          description: copy.description,
+          confirmLabel: 'Force start',
+          cancelLabel: 'Keep waiting',
+          danger: true,
+        });
+        if (ok) {
+          await handleRunAgent(true);
+          return;
+        }
+        return;
+      }
+      setActionError(message);
     }
   }
 
