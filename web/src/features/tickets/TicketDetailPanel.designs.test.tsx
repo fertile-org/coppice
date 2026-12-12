@@ -39,6 +39,10 @@ vi.mock('./useAgentRuns', () => ({
   useAgentRuns: () => ({ data: [] }),
 }));
 
+vi.mock('./TicketDependenciesSection', () => ({
+  TicketDependenciesSection: () => null,
+}));
+
 const ticket: Ticket = {
   id: '00000000-0000-0000-0000-000000000001',
   boardId: '00000000-0000-0000-0000-000000000002',

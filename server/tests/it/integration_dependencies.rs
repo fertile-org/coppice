@@ -92,6 +92,7 @@ async fn dependency_crud_and_validation_errors() {
     let deps: serde_json::Value = common::json_body(listed).await;
     assert_eq!(deps.as_array().unwrap().len(), 1);
     assert_eq!(deps[0]["id"], b);
+    assert_eq!(deps[0]["met"], false);
 
     let ticket = common::get_ticket(&app, &a, &cookie, &csrf).await;
     assert_eq!(ticket["waitingOn"].as_array().unwrap().len(), 1);

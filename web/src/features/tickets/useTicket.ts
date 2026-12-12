@@ -599,6 +599,9 @@ export function useUpdateTicketStatus(ticketId: string) {
     mutationFn: (body: UpdateStatusInput) => patchTicketStatus(ticketId, body),
     onSuccess: (ticket) => {
       queryClient.setQueryData(ticketQueryKey(ticketId), ticket);
+      void queryClient.invalidateQueries({
+        queryKey: ticketsQueryKey(ticket.boardId),
+      });
       // Entering Ready can start the Tech Lead.
       void queryClient.invalidateQueries({
         queryKey: agentRunsQueryKey(ticketId),

@@ -190,6 +190,10 @@ vi.mock('./TicketCommentsTab', () => ({
   TicketCommentsTab: () => <div>Comments</div>,
 }));
 
+vi.mock('./TicketDependenciesSection', () => ({
+  TicketDependenciesSection: () => null,
+}));
+
 vi.mock('./TicketTokens', () => ({
   TicketTokens: ({ onViewRuns }: { onViewRuns?: () => void }) => (
     <button type="button" onClick={onViewRuns}>
@@ -691,6 +695,40 @@ describe('TicketDrawer', () => {
 
     expect(await screen.findByText(message)).toBeVisible();
     expect(screen.queryByText('Unable to start agent run.')).toBeNull();
+  });
+
+  it('opens Force start when Run Agent is refused for unmet deps', async () => {
+    ticketState.ticket = {
+      ...ticketState.ticket,
+      status: 'ready',
+      assigneeAgentId: '00000000-0000-0000-0000-000000000010',
+      repoId: '00000000-0000-0000-0000-000000000011',
+      waitingOn: [
+        { id: 'k3f9abcd1234', title: 'Dependency table, API and cycle check' },
+      ],
+    };
+    runMocks.runAgent
+      .mockRejectedValueOnce(
+        new ApiError(
+          400,
+          JSON.stringify({
+            message: 'Cannot start work while waiting on #k3f9 Dependency table.',
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(undefined);
+
+    renderDrawer();
+    fireEvent.click(screen.getByRole('button', { name: 'Run Agent' }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'Start before #k3f9 merges?' }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Force start' }));
+
+    await waitFor(() => {
+      expect(runMocks.runAgent).toHaveBeenLastCalledWith({ force: true });
+    });
   });
 });
 

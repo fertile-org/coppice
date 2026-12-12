@@ -25,6 +25,10 @@ import { useRegisterShortcut } from '../keyboard/useKeyboard';
 import { PLAN_COPY } from '../plan/copy';
 import { useRepos } from '../repos/useRepos';
 import { openAssigneeCombobox, subscribeAssigneeOpen } from './assigneeShortcut';
+import {
+  forceStartDialogCopy,
+  isDependencyWaitMessage,
+} from './dependencyWait';
 import { useAgentRuns } from './useAgentRuns';
 import { TicketStatusBadge } from './TicketStatusBadge';
 import { TicketGitActions } from './TicketGitActions';
@@ -179,11 +183,38 @@ export function TicketMetadataPanel({ ticket, onViewRuns }: TicketMetadataPanelP
         await assignAgent.mutateAsync(nextAssigneeId);
       }
 
-      await updateStatus.mutateAsync({
-        status,
-        substatus: substatus || null,
-        substatusMetadata: substatus ? metadata : undefined,
-      });
+      const saveStatus = async (force = false) => {
+        await updateStatus.mutateAsync({
+          status,
+          substatus: substatus || null,
+          substatusMetadata: substatus ? metadata : undefined,
+          ...(force ? { force: true } : {}),
+        });
+      };
+
+      try {
+        await saveStatus(false);
+      } catch (err) {
+        const message = parseApiErrorMessage(err, '');
+        if (isDependencyWaitMessage(message)) {
+          const copy = forceStartDialogCopy(ticket.waitingOn ?? []);
+          const ok = await confirm({
+            title: copy.title,
+            description: copy.description,
+            confirmLabel: 'Force start',
+            cancelLabel: 'Keep waiting',
+            danger: true,
+          });
+          if (!ok) {
+            setAssigneeId(ticket.assigneeAgentId ?? '');
+            setStatus(ticket.status);
+            return;
+          }
+          await saveStatus(true);
+        } else {
+          throw err;
+        }
+      }
 
       const nextRepoId = repoId || null;
       const repoChanged = nextRepoId !== (ticket.repoId ?? null);

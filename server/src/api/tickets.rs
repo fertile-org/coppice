@@ -20,7 +20,7 @@ use crate::services::agent_service::{AgentError, AgentService};
 use crate::services::comment_service::{CommentError, CommentService};
 use crate::services::conflict_resolve::{self, ConflictResolveError, GitConflictHttp};
 use crate::services::dependency_service::{
-    DependencyError, DependencyService, WaitingOnTicket,
+    DependencyError, DependencyLink, DependencyService, WaitingOnTicket,
 };
 use crate::services::git_flow::{self, Actor};
 use crate::services::git_state_service::{state_from_review, GitStateService};
@@ -1350,7 +1350,7 @@ async fn list_dependencies(
     State(state): State<Arc<AppState>>,
     AuthUser { .. }: AuthUser,
     Path(ticket_id): Path<Id>,
-) -> Result<Json<Vec<WaitingOnTicket>>, StatusCode> {
+) -> Result<Json<Vec<DependencyLink>>, StatusCode> {
     let pool = pool_from_state(&state)?;
     let list = DependencyService::new(pool)
         .list_all(ticket_id)

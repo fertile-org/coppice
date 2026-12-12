@@ -36,6 +36,8 @@ export const updateStatusSchema = z.object({
   status: ticketStatusSchema,
   substatus: substatusSchema.optional().nullable(),
   substatusMetadata: z.record(z.unknown()).optional(),
+  /** Bypass unmet dependency wait (posts a system warning comment). */
+  force: z.boolean().optional(),
 });
 
 export type UpdateStatusInput = z.infer<typeof updateStatusSchema>;

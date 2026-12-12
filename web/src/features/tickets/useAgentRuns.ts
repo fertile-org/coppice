@@ -31,9 +31,14 @@ async function fetchAgentRuns(ticketId: string): Promise<AgentRun[]> {
   return data.runs;
 }
 
-async function postRunAgent(ticketId: string): Promise<AgentRun> {
+async function postRunAgent(
+  ticketId: string,
+  options: { force?: boolean } = {},
+): Promise<AgentRun> {
   const res = await apiFetch(`/api/tickets/${ticketId}/run-agent`, {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options.force ? { force: true } : {}),
   });
   const data = singleRunSchema.parse(await res.json());
   return data.run;
@@ -144,7 +149,8 @@ export function useRunAgent(ticketId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: () => postRunAgent(ticketId),
+    mutationFn: (options: { force?: boolean } = {}) =>
+      postRunAgent(ticketId, options),
     onSuccess: (run) => {
       upsertAgentRunInCache(queryClient, ticketId, run);
       invalidateRunRelated(queryClient, ticketId);

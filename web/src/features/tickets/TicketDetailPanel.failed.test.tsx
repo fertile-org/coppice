@@ -38,6 +38,10 @@ vi.mock('./RestartChoice', () => ({
   RestartChoice: () => <div data-testid="restart-choice">Restart</div>,
 }));
 
+vi.mock('./TicketDependenciesSection', () => ({
+  TicketDependenciesSection: () => null,
+}));
+
 const baseTicket: Ticket = {
   id: '00000000-0000-0000-0000-000000000001',
   boardId: '00000000-0000-0000-0000-000000000002',
