@@ -171,3 +171,123 @@ async fn reconcile_archives_duplicates_and_remaps_live_refs() {
         .unwrap();
     assert_eq!(live2, 8);
 }
+
+#[tokio::test]
+async fn stage_owner_never_picks_archived_tech_lead_or_qc() {
+    use coppice_server::domain::substatus::TicketStatus;
+    use coppice_server::domain::workflow::{stage_owner_for, BoardAgentInfo};
+    use coppice_server::services::agent_service::AgentService;
+
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
+    let pool = state.db.as_ref().unwrap();
+
+    let live_tl =
+        common::create_agent_with_preset_key(&app, "tech_lead", "Live TL", &cookie, &csrf).await;
+    let live_qc = common::create_agent_with_preset_key(&app, "qc", "Live QC", &cookie, &csrf).await;
+    let live_tl_id = Id::parse_str(&live_tl).unwrap();
+    let live_qc_id = Id::parse_str(&live_qc).unwrap();
+
+    // Older archived duplicates that would win on created_at if list_agents leaked them.
+    let archived_tl = Id::new();
+    let archived_qc = Id::new();
+    sqlx::query(
+        r#"
+        INSERT INTO agents (
+            id, name, role, responsibilities, system_prompt, connector, enabled,
+            preset_source, created_at, archived_at
+        ) VALUES
+          ($1, 'Old TL', 'Technical Lead', '{}', 'p', 'mock', true, NULL,
+           now() - interval '10 days', now() - interval '1 day'),
+          ($2, 'Old QC', 'QC', '{}', 'p', 'mock', true, NULL,
+           now() - interval '10 days', now() - interval '1 day')
+        "#,
+    )
+    .bind(archived_tl)
+    .bind(archived_qc)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let agents = AgentService::new(pool).list_agents().await.unwrap();
+    assert!(agents.iter().all(|a| a.id != archived_tl && a.id != archived_qc));
+
+    let board: Vec<BoardAgentInfo> = agents
+        .iter()
+        .filter(|a| a.enabled)
+        .map(|a| BoardAgentInfo {
+            key: a.preset_source.clone().unwrap_or_default(),
+            id: a.id,
+            role: a.role.clone(),
+            created_at: a.created_at,
+        })
+        .collect();
+
+    let review_owner = stage_owner_for(TicketStatus::InReview, &board, None).unwrap();
+    assert_eq!(review_owner.id, live_tl_id);
+    let qa_owner = stage_owner_for(TicketStatus::InQa, &board, None).unwrap();
+    assert_eq!(qa_owner.id, live_qc_id);
+}
+
+#[tokio::test]
+async fn api_refuses_patch_on_archived_agent() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
+    let pool = state.db.as_ref().unwrap();
+
+    let archived = Id::new();
+    sqlx::query(
+        r#"
+        INSERT INTO agents (
+            id, name, role, responsibilities, system_prompt, connector, enabled, archived_at
+        ) VALUES ($1, 'Archived', 'Ops', '{}', 'p', 'mock', false, now())
+        "#,
+    )
+    .bind(archived)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let list = app
+        .clone()
+        .oneshot(common::json_request(
+            "GET",
+            "/api/agents",
+            "",
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(list.status(), StatusCode::OK);
+    let body: serde_json::Value = common::json_body(list).await;
+    assert!(body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|a| a["id"].as_str() != Some(&archived.to_string())));
+    assert!(body["archived"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["id"].as_str() == Some(&archived.to_string())));
+
+    let patch = app
+        .clone()
+        .oneshot(common::json_request(
+            "PATCH",
+            &format!("/api/agents/{archived}"),
+            r#"{"name":"Nope"}"#,
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(patch.status(), StatusCode::FORBIDDEN);
+}
