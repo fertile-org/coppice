@@ -10,7 +10,7 @@ async fn fresh_reconcile_seeds_eight_live_roster_agents() {
     if !common::db_available().await {
         return;
     }
-    let (app, cookie, csrf) = common::bootstrap_and_login().await;
+    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
     let res = app
         .clone()
         .oneshot(common::json_request(
@@ -44,6 +44,20 @@ async fn fresh_reconcile_seeds_eight_live_roster_agents() {
             "content_writer",
         ]
     );
+
+    let pool = state.db.as_ref().unwrap();
+    let index_exists: bool = sqlx::query_scalar(
+        r#"
+        SELECT EXISTS(
+            SELECT 1 FROM pg_indexes
+            WHERE indexname = 'agents_live_preset_source_uidx'
+        )
+        "#,
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert!(index_exists);
 }
 
 #[tokio::test]
@@ -58,7 +72,10 @@ async fn reconcile_archives_duplicates_and_remaps_live_refs() {
     let pm = common::create_agent_with_preset_key(&app, "pm", "PM Keep", &cookie, &csrf).await;
     let board_id = common::create_test_board(&app, &cookie, &csrf).await;
 
-    // Simulate a pre-roster DB: allow duplicate live preset_source briefly.
+    // Upgrade path: migration 092 does not create the unique index, so an
+    // existing DB can still hold duplicate live preset_source rows until
+    // reconcile archives losers. Drop any index left by the prior bootstrap
+    // reconcile so we can insert that migrate-shaped state.
     sqlx::query("DROP INDEX IF EXISTS agents_live_preset_source_uidx")
         .execute(pool)
         .await
@@ -112,18 +129,23 @@ async fn reconcile_archives_duplicates_and_remaps_live_refs() {
     };
     reconcile_agent_roster(pool, &templates, &mock_primary())
         .await
-        .expect("reconcile");
+        .expect("reconcile with duplicate live presets");
 
-    sqlx::query(
+    let index_exists: bool = sqlx::query_scalar(
         r#"
-        CREATE UNIQUE INDEX IF NOT EXISTS agents_live_preset_source_uidx
-          ON agents (preset_source)
-          WHERE archived_at IS NULL AND preset_source IS NOT NULL
+        SELECT EXISTS(
+            SELECT 1 FROM pg_indexes
+            WHERE indexname = 'agents_live_preset_source_uidx'
+        )
         "#,
     )
-    .execute(pool)
+    .fetch_one(pool)
     .await
     .unwrap();
+    assert!(
+        index_exists,
+        "reconcile must create agents_live_preset_source_uidx after dedupe"
+    );
 
     let live: i64 = sqlx::query_scalar("SELECT count(*) FROM agents WHERE archived_at IS NULL")
         .fetch_one(pool)
@@ -161,7 +183,7 @@ async fn reconcile_archives_duplicates_and_remaps_live_refs() {
             .unwrap();
     assert!(kept_pm.is_none());
 
-    // Idempotent second pass.
+    // Idempotent second pass (index already present).
     reconcile_agent_roster(pool, &templates, &mock_primary())
         .await
         .expect("second reconcile");

@@ -170,6 +170,19 @@ pub async fn reconcile_agent_roster(
         keepers.insert(*key, created);
     }
 
+    // After dedupe + create: enforce one live agent per roster preset_source.
+    // Not in the migration — existing DBs may still have duplicate live rows
+    // until this reconcile finishes.
+    sqlx::query(
+        r#"
+        CREATE UNIQUE INDEX IF NOT EXISTS agents_live_preset_source_uidx
+          ON agents (preset_source)
+          WHERE archived_at IS NULL AND preset_source IS NOT NULL
+        "#,
+    )
+    .execute(&mut *tx)
+    .await?;
+
     tx.commit().await?;
 
     // Preset default plugins after commit (needs plugins table, best-effort).
@@ -406,12 +419,24 @@ async fn cancel_open_runs(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     agent_id: Id,
 ) -> Result<(), RosterError> {
+    // Cancel open runs and their pending jobs in one statement so workers
+    // cannot claim a job whose run just became cancelled.
     sqlx::query(
         r#"
-        UPDATE agent_runs
-        SET status = 'cancelled', ended_at = now(),
-            error_message = COALESCE(error_message, 'cancelled: agent archived by roster reconcile')
-        WHERE agent_id = $1 AND status IN ('queued', 'running')
+        WITH cancelled AS (
+            UPDATE agent_runs
+            SET status = 'cancelled', ended_at = now(),
+                error_message = COALESCE(
+                    error_message,
+                    'cancelled: agent archived by roster reconcile'
+                )
+            WHERE agent_id = $1 AND status IN ('queued', 'running')
+            RETURNING id
+        )
+        UPDATE agent_jobs
+        SET status = 'cancelled'
+        WHERE status = 'pending'
+          AND run_id IN (SELECT id FROM cancelled)
         "#,
     )
     .bind(agent_id)

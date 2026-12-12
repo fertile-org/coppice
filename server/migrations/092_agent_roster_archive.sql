@@ -25,6 +25,6 @@ VALUES (
 )
 ON CONFLICT (key) DO NOTHING;
 
-CREATE UNIQUE INDEX agents_live_preset_source_uidx
-  ON agents (preset_source)
-  WHERE archived_at IS NULL AND preset_source IS NOT NULL;
+-- Partial unique on live preset_source is created at the end of
+-- reconcile_agent_roster (after duplicates are archived). Creating it here
+-- would fail migrate on existing DBs that still have two live `pm` rows.
