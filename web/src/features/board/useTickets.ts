@@ -8,9 +8,12 @@ import type {
 import type { TicketStatus } from './columns';
 import type { TicketGitState } from '../tickets/gitStateCopy';
 
+export type SubstatusTone = 'waiting' | 'blocked' | 'failed';
+
 export interface SubstatusDisplay {
   label: string;
   detail?: string;
+  tone: SubstatusTone;
 }
 
 export interface HumanReview {

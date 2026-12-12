@@ -6,8 +6,12 @@ import { useOpenTicket } from './useOpenTicket';
 import { isModifiedClick } from './inAppNavigate';
 import { ticketDeepLinkPath } from './ticketIdReference';
 
-function statusDotClass(status: string, substatus?: string): string {
-  if (substatus?.startsWith('blocked_by_')) return 'bg-warning';
+function statusDotClass(
+  status: string,
+  tone?: 'waiting' | 'blocked' | 'failed',
+): string {
+  if (tone === 'failed') return 'bg-danger';
+  if (tone === 'blocked') return 'bg-warning';
   if (status === 'ready') return 'bg-accent';
   return 'bg-text-muted';
 }
@@ -30,13 +34,13 @@ function ResolvedTicketChip({
   ticketId,
   title,
   status,
-  substatus,
+  tone,
   statusTitle,
 }: {
   ticketId: string;
   title: string;
   status: string;
-  substatus?: string;
+  tone?: 'waiting' | 'blocked' | 'failed';
   statusTitle: string;
 }) {
   const openTicket = useOpenTicket();
@@ -62,7 +66,7 @@ function ResolvedTicketChip({
       <span
         className={cn(
           'size-[7px] shrink-0 rounded-full',
-          statusDotClass(status, substatus),
+          statusDotClass(status, tone),
         )}
         aria-hidden
       />
@@ -91,7 +95,7 @@ export function TicketReferenceChip({
       ticketId={ticketId}
       title={data.title}
       status={data.status}
-      substatus={data.substatus}
+      tone={data.substatusDisplay?.tone}
       statusTitle={data.substatusDisplay?.label ?? statusLabel(data.status)}
     />
   );

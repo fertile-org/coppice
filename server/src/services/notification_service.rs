@@ -64,14 +64,20 @@ impl<'a> NotificationService<'a> {
                 .fetch_optional(self.pool)
                 .await?;
 
-        let ticket_title: Option<String> =
-            sqlx::query_scalar("SELECT title FROM tickets WHERE id = $1")
+        let ticket_row: Option<(String, Option<String>)> =
+            sqlx::query_as("SELECT title, substatus FROM tickets WHERE id = $1")
                 .bind(ticket_id)
                 .fetch_optional(self.pool)
                 .await?;
 
+        let (ticket_title, ticket_substatus) = match ticket_row {
+            Some((title, substatus)) => (Some(title), substatus),
+            None => (None, None),
+        };
+
         let agent_label = agent_name.as_deref().unwrap_or("Agent").to_string();
-        let title = format!("{agent_label} run {status}");
+        let wording = run_finished_wording(status, ticket_substatus.as_deref());
+        let title = format!("{agent_label} run {wording}");
         let body = ticket_title;
 
         let source_key = format!("agent_run_finished:{run_id}");
@@ -511,9 +517,34 @@ fn row_to_notification(row: &sqlx::postgres::PgRow) -> Notification {
     }
 }
 
+/// Prefer the ticket outcome over the run status string when a blocked run
+/// left the ticket Failed (`blocked_by_error`).
+fn run_finished_wording<'a>(status: &'a str, ticket_substatus: Option<&str>) -> &'a str {
+    if status == "blocked" && ticket_substatus == Some("blocked_by_error") {
+        "failed"
+    } else {
+        status
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocked_by_error_notifies_as_failed() {
+        assert_eq!(
+            run_finished_wording("blocked", Some("blocked_by_error")),
+            "failed"
+        );
+        assert_eq!(
+            run_finished_wording("blocked", Some("blocked_by_missing_secret")),
+            "blocked"
+        );
+        assert_eq!(run_finished_wording("blocked", None), "blocked");
+        assert_eq!(run_finished_wording("failed", Some("blocked_by_error")), "failed");
+        assert_eq!(run_finished_wording("succeeded", None), "succeeded");
+    }
 
     #[test]
     fn cursor_roundtrip() {

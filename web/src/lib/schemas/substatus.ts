@@ -24,7 +24,7 @@ export const SUBSTATUS_LABELS: Record<Substatus, string> = {
   blocked_by_missing_capability: 'Blocked — capability',
   blocked_by_missing_secret: 'Blocked — secret',
   blocked_by_permission: 'Blocked — permission',
-  blocked_by_error: 'Blocked — error',
+  blocked_by_error: 'Failed',
 };
 
 export const substatusMetadataSchema = z

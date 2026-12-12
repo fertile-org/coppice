@@ -125,14 +125,16 @@ impl<'a> RestartService<'a> {
                         ticket_id,
                         column,
                         Some(Some(Substatus::BlockedByError)),
-                        Some(None),
+                        Some(Some(serde_json::json!({
+                            "reason": "The run could not resume"
+                        }))),
                     )
                     .await
                 {
                     tracing::warn!(
                         error = %rollback_err,
                         %ticket_id,
-                        "failed to restore blocked substatus after resume failed"
+                        "failed to restore failed substatus after resume failed"
                     );
                 }
                 return Err(err.into());

@@ -210,9 +210,11 @@ export const TicketCard = memo(function TicketCard({
             <span
               className={[
                 'inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 font-body text-xs',
-                ticket.substatus?.startsWith('blocked_by_')
+                ticket.substatusDisplay.tone === 'failed'
                   ? 'border-danger-muted bg-danger-muted text-danger'
-                  : 'border-info-muted bg-info-muted text-info',
+                  : ticket.substatusDisplay.tone === 'blocked'
+                    ? 'border-warning-muted bg-warning-muted text-warning'
+                    : 'border-info-muted bg-info-muted text-info',
               ].join(' ')}
               title={
                 ticket.substatusMetadata?.kind === 'browser_sign_in'

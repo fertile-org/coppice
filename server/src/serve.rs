@@ -18,8 +18,18 @@ use crate::{AppConfig, AppState};
 /// a crash discovered on the next launch.
 pub const RUN_STOPPED_BECAUSE_QUIT: &str = "This run was stopped because Coppice quit.";
 
+/// One-line Failed reason when Coppice quit mid-run.
+pub const QUIT_FAILED_REASON: &str = "The run stopped when Coppice quit";
+
+/// One-line Failed reason when the server process restarted mid-run.
+pub const RESTART_FAILED_REASON: &str = "The run stopped when the server restarted";
+
 /// Stored as `interrupted: Coppice quit` on a graceful SIGTERM/SIGINT shutdown.
 pub const GRACEFUL_QUIT_REASON: &str = "Coppice quit";
+
+fn failed_reason_metadata(reason: &str) -> serde_json::Value {
+    serde_json::json!({ "reason": reason })
+}
 
 #[derive(Default)]
 pub struct ServeOptions {
@@ -75,7 +85,7 @@ async fn block_working_ticket(state: &AppState, run: &crate::domain::run::AgentR
                     ticket_id,
                     ticket.ticket.status,
                     Some(Some(Substatus::BlockedByError)),
-                    Some(None),
+                    Some(Some(failed_reason_metadata(QUIT_FAILED_REASON))),
                 )
                 .await
             {
@@ -85,7 +95,7 @@ async fn block_working_ticket(state: &AppState, run: &crate::domain::run::AgentR
                         error = %err,
                         %ticket_id,
                         run_id = %run.id,
-                        "failed to flag interrupted run's ticket as blocked"
+                        "failed to flag interrupted run's ticket as failed"
                     );
                 }
             }
@@ -217,7 +227,7 @@ async fn note_restart(
                 ticket_id,
                 previous,
                 Some(Some(Substatus::BlockedByError)),
-                Some(None),
+                Some(Some(failed_reason_metadata(RESTART_FAILED_REASON))),
             )
             .await
         {
@@ -230,7 +240,7 @@ async fn note_restart(
                     error = %err,
                     %ticket_id,
                     run_id = %run.id,
-                    "failed to flag restarted run's ticket as blocked"
+                    "failed to flag restarted run's ticket as failed"
                 );
                 false
             }
