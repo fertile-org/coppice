@@ -1,8 +1,11 @@
 use crate::domain::Id;
 use crate::domain::agent::{
-    compare_agents_for_board, is_roster_preset, Agent, AgentPreset, ThinkingLevel,
+    compare_agents_for_board, Agent, AgentPreset, ThinkingLevel,
 };
 use crate::domain::browser_host;
+#[cfg(feature = "mock-provider")]
+use crate::domain::agent::is_roster_preset;
+#[cfg(feature = "mock-provider")]
 use crate::services::plugin_service::PluginService;
 use sqlx::PgPool;
 use sqlx::Row;
@@ -134,7 +137,7 @@ impl<'a> AgentService<'a> {
                 thinking_level,
                 enabled,
             );
-            return Err(AgentError::CreateForbidden);
+            Err(AgentError::CreateForbidden)
         }
         #[cfg(feature = "mock-provider")]
         {
@@ -223,7 +226,7 @@ impl<'a> AgentService<'a> {
                 thinking_level,
                 enabled,
             );
-            return Err(AgentError::CreateForbidden);
+            Err(AgentError::CreateForbidden)
         }
         #[cfg(feature = "mock-provider")]
         {
