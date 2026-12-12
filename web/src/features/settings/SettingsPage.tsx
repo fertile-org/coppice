@@ -3,15 +3,15 @@ import { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { z } from 'zod';
 import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
 import { Switch } from '../../components/ui/switch';
 import { ApiError, apiFetch, parseApiErrorMessage } from '../../lib/api';
 import { isDesktopShell, revealFileInFolder, revealFileLabel } from '../../lib/desktop';
 import { useSession } from '../auth/useSession';
 import { publishKeybindings, readKeybindings } from '../keyboard/keybindings';
-import { AgentBrowserClearSection } from './AgentBrowserClearSection';
 import { AppearanceSection } from './AppearanceSection';
 import { SettingsUi } from './SettingsUi';
-import { SETTINGS_UI_QUERY_KEY } from './settingsUiModel';
+import { SETTINGS_UI_COPY, SETTINGS_UI_QUERY_KEY } from './settingsUiModel';
 import { TomlEditor } from './TomlEditor';
 
 const SAVED = 'Saved.';
@@ -95,6 +95,7 @@ export function SettingsPage() {
   const [desktop] = useState(isDesktopShell);
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<SettingsMode>(storedMode);
+  const [search, setSearch] = useState('');
   const configQuery = useQuery({
     queryKey: CONFIG_QUERY_KEY,
     queryFn: readConfig,
@@ -305,41 +306,49 @@ export function SettingsPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="font-display text-2xl font-semibold text-text-primary">Settings</h1>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <h1 className="font-display text-2xl font-semibold text-text-primary">Settings</h1>
+        {mode === 'ui' && (
+          <Input
+            type="search"
+            aria-label={SETTINGS_UI_COPY.search}
+            placeholder={SETTINGS_UI_COPY.search}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            className="max-w-md flex-1"
+          />
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          <Switch
+            id="settings-toml-mode"
+            checked={mode === 'toml'}
+            onCheckedChange={(checked) => void changeMode(checked ? 'toml' : 'ui')}
+          />
+          <label
+            htmlFor="settings-toml-mode"
+            className="font-body text-sm font-medium text-text-secondary"
+          >
+            Edit as TOML
+          </label>
+        </div>
+      </div>
 
       <AppearanceSection />
 
-      <AgentBrowserClearSection />
-
       <header className="border-b border-border pb-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="font-body text-sm text-text-secondary">
-            {mode === 'ui' ? (
-              <>
-                Every setting in your <code className="font-mono text-[0.95em]">config.toml</code>.
-                A change is saved right away; Reset goes back to the default.
-              </>
-            ) : (
-              <>
-                This is your <code className="font-mono text-[0.95em]">config.toml</code>. Comments
-                are kept.
-              </>
-            )}
-          </p>
-          <div className="flex items-center gap-2">
-            <Switch
-              id="settings-toml-mode"
-              checked={mode === 'toml'}
-              onCheckedChange={(checked) => void changeMode(checked ? 'toml' : 'ui')}
-            />
-            <label
-              htmlFor="settings-toml-mode"
-              className="font-body text-sm font-medium text-text-secondary"
-            >
-              Edit as TOML
-            </label>
-          </div>
-        </div>
+        <p className="font-body text-sm text-text-secondary">
+          {mode === 'ui' ? (
+            <>
+              Every setting in your <code className="font-mono text-[0.95em]">config.toml</code>. A
+              change is saved right away; Reset goes back to the default.
+            </>
+          ) : (
+            <>
+              This is your <code className="font-mono text-[0.95em]">config.toml</code>. Comments are
+              kept.
+            </>
+          )}
+        </p>
       </header>
 
       {disk && (
@@ -365,7 +374,7 @@ export function SettingsPage() {
       )}
 
       {mode === 'ui' ? (
-        <SettingsUi />
+        <SettingsUi search={search} />
       ) : text == null && configQuery.isLoading ? (
         <p className="font-body text-sm text-text-muted">Loading…</p>
       ) : text == null && configQuery.isError ? (

@@ -147,6 +147,7 @@ describe('Settings UI mode', () => {
   });
 
   afterEach(() => {
+    delete window.coppiceDesktop;
     localStorage.clear();
   });
 
@@ -163,6 +164,22 @@ describe('Settings UI mode', () => {
     expect(screen.getByRole('switch', { name: 'Edit as TOML' })).not.toBeChecked();
     expect(screen.queryByRole('textbox', { name: 'config.toml' })).not.toBeInTheDocument();
     expect(screen.getByTestId('config-path')).toHaveTextContent(disk.path);
+  });
+
+  it('puts search in the Settings title row and has no Browser clear section', async () => {
+    window.coppiceDesktop = {
+      pickDirectory: async () => null,
+      agentBrowser: { clearData: vi.fn() } as never,
+    };
+    renderPage();
+
+    const heading = await screen.findByRole('heading', { name: 'Settings' });
+    const search = screen.getByRole('searchbox', { name: 'Search settings' });
+    const toml = screen.getByRole('switch', { name: 'Edit as TOML' });
+    expect(heading.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(search.compareDocumentPosition(toml) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByTestId('agent-browser-clear')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Browser' })).not.toBeInTheDocument();
   });
 
   it('shows the Appearance text size control and updates it right away', async () => {
