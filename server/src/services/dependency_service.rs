@@ -114,6 +114,32 @@ impl<'a> DependencyService<'a> {
         Ok(())
     }
 
+    /// Every linked dependency (met and unmet) for the Depends-on editor.
+    pub async fn list_all(
+        &self,
+        ticket_id: Id,
+    ) -> Result<Vec<WaitingOnTicket>, DependencyError> {
+        let rows = sqlx::query(
+            r#"
+            SELECT blocker.id, blocker.title
+            FROM ticket_dependencies dep
+            JOIN tickets blocker ON blocker.id = dep.depends_on_ticket_id
+            WHERE dep.ticket_id = $1
+            ORDER BY blocker.created_at, blocker.id
+            "#,
+        )
+        .bind(ticket_id)
+        .fetch_all(self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| WaitingOnTicket {
+                id: row.get("id"),
+                title: row.get("title"),
+            })
+            .collect())
+    }
+
     /// Unmet dependencies only: id + title for a short label.
     pub async fn waiting_on(
         &self,

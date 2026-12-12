@@ -52,7 +52,6 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::Row;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1115,8 +1114,7 @@ fn map_update_status_error(err: TicketError) -> UpdateStatusError {
                 || message == READY_REQUIRES_PLAN
                 || crate::copy::review::is_ready_hold(&message)
                 || crate::copy::review::is_entry_hold(&message)
-                || message.contains("waiting on")
-                || message.contains("Forced past unmet") =>
+                || message.contains("waiting on") =>
         {
             UpdateStatusError::Message(StatusCode::BAD_REQUEST, message)
         }
@@ -1354,30 +1352,17 @@ async fn list_dependencies(
     Path(ticket_id): Path<Id>,
 ) -> Result<Json<Vec<WaitingOnTicket>>, StatusCode> {
     let pool = pool_from_state(&state)?;
-    // All links (met and unmet) for the Depends-on editor; waitingOn stays unmet-only.
-    let rows = sqlx::query(
-        r#"
-        SELECT blocker.id, blocker.title
-        FROM ticket_dependencies dep
-        JOIN tickets blocker ON blocker.id = dep.depends_on_ticket_id
-        WHERE dep.ticket_id = $1
-        ORDER BY blocker.created_at, blocker.id
-        "#,
-    )
-    .bind(ticket_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|err| {
-        tracing::warn!(error = %err, "list dependencies failed");
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
-    let list = rows
-        .into_iter()
-        .map(|row| WaitingOnTicket {
-            id: row.get("id"),
-            title: row.get("title"),
-        })
-        .collect();
+    let list = DependencyService::new(pool)
+        .list_all(ticket_id)
+        .await
+        .map_err(|err| match err {
+            DependencyError::Database(err) => {
+                tracing::warn!(error = %err, "list dependencies failed");
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+            DependencyError::NotFound => StatusCode::NOT_FOUND,
+            DependencyError::Validation(_) => StatusCode::BAD_REQUEST,
+        })?;
     Ok(Json(list))
 }
 

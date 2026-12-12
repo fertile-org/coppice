@@ -75,6 +75,22 @@ impl From<crate::services::comment_service::CommentError> for PlanError {
     }
 }
 
+impl From<crate::services::dependency_service::DependencyError> for PlanError {
+    fn from(err: crate::services::dependency_service::DependencyError) -> Self {
+        match err {
+            crate::services::dependency_service::DependencyError::Validation(msg) => {
+                PlanError::Validation(msg)
+            }
+            crate::services::dependency_service::DependencyError::NotFound => {
+                PlanError::Validation("ticket not found".into())
+            }
+            crate::services::dependency_service::DependencyError::Database(err) => {
+                PlanError::Database(err)
+            }
+        }
+    }
+}
+
 pub struct ApprovedPlan {
     pub plan_id: Id,
     pub markdown: String,
@@ -705,6 +721,12 @@ impl<'a> PlanningService<'a> {
         self.refuse_unready_designs(ticket_id, &plan, accept_recommended)
             .await?;
 
+        // Before stamp / create_planned_children: unmet deps must not leave a
+        // stamped plan (or split children) while still stuck in Plan Review.
+        crate::services::dependency_service::DependencyService::new(self.pool)
+            .guard_status(ticket_id, TicketStatus::Ready, false)
+            .await?;
+
         let plan_split = ticket
             .ticket
             .pending_split_recommendation
@@ -853,6 +875,12 @@ impl<'a> PlanningService<'a> {
         let Some(plan) = self.latest_plan(ticket_id).await? else {
             return Err(PlanError::Validation(NO_PLAN_YET.into()));
         };
+
+        // Same pre-check as Plan Review approve: do not stamp or spawn children
+        // while unmet dependencies still block Ready work.
+        crate::services::dependency_service::DependencyService::new(self.pool)
+            .guard_status(ticket_id, TicketStatus::Ready, false)
+            .await?;
 
         let count = if let Some(pending) = pending {
             self.create_planned_children(ticket, &pending, plan.id, workflow)

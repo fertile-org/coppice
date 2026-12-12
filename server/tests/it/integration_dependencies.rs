@@ -2,7 +2,9 @@ use crate::common;
 
 use axum::http::StatusCode;
 use coppice_server::domain::Id;
+use coppice_server::domain::workflow::{PendingSplitRecommendation, SplitTicketSpec};
 use coppice_server::services::dependency_service::DependencyService;
+use coppice_server::services::planning_service::PlanningService;
 use coppice_server::services::run_service::{RunError, RunService, StartRunOptions};
 use coppice_server::services::ticket_service::TicketService;
 use http_body_util::BodyExt;
@@ -429,4 +431,106 @@ async fn waiting_on_empties_after_no_repo_done_and_repo_merge() {
         after_merge.get("waitingOn").is_none()
             || after_merge["waitingOn"].as_array().unwrap().is_empty()
     );
+}
+
+#[tokio::test]
+async fn approve_waiting_ticket_returns_400_without_stamping_or_splitting() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
+    let pool = state.db.as_ref().expect("db");
+    let board_id = common::create_test_board(&app, &cookie, &csrf).await;
+    let pm_id = common::create_agent_with_preset_key(&app, "pm", "PM", &cookie, &csrf).await;
+    let pm = Id::parse_str(&pm_id).expect("pm");
+    let waiter = common::create_unplanned_ticket(&app, &board_id, &cookie, &csrf).await;
+    let blocker = common::create_test_ticket(&app, &board_id, &cookie, &csrf).await;
+    let waiter_id = Id::parse_str(&waiter).expect("id");
+
+    let plan = "## Plan\n\n### Approach\nShip it.\n\n### Steps\n- [ ] One\n";
+    let planning = PlanningService::new(pool);
+    planning
+        .insert_plan(waiter_id, pm, plan, None, false, false)
+        .await
+        .expect("insert plan");
+    planning
+        .bind_latest_plan(waiter_id)
+        .await
+        .expect("bind plan");
+    let moved = app
+        .clone()
+        .oneshot(common::json_request(
+            "PATCH",
+            &format!("/api/tickets/{waiter}/status"),
+            r#"{"status":"plan_review"}"#,
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(moved.status(), StatusCode::OK);
+
+    TicketService::new(pool)
+        .set_pending_split_recommendation(
+            waiter_id,
+            PendingSplitRecommendation {
+                recommended_by_agent_id: pm,
+                recommended_at: "2026-01-01T00:00:00Z".into(),
+                splits: vec![SplitTicketSpec {
+                    title: "Child".into(),
+                    description: "Must not be created".into(),
+                    acceptance_criteria: None,
+                    assign_to: None,
+                    steps: Vec::new(),
+                }],
+                from_plan: true,
+            },
+        )
+        .await
+        .expect("pending split");
+
+    assert_eq!(
+        add_dep(&app, &waiter, &blocker, &cookie, &csrf)
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+
+    let approve = app
+        .clone()
+        .oneshot(common::json_request(
+            "POST",
+            &format!("/api/tickets/{waiter}/approve-plan"),
+            "",
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(approve.status(), StatusCode::BAD_REQUEST);
+    let msg = message(approve).await;
+    assert!(msg.contains("waiting on"), "{msg}");
+
+    let ticket = common::get_ticket(&app, &waiter, &cookie, &csrf).await;
+    assert_eq!(ticket["status"], "plan_review");
+    assert!(
+        ticket.get("approvedPlan").is_none() || ticket["approvedPlan"].is_null(),
+        "{ticket}"
+    );
+    let approved_id: Option<Id> =
+        sqlx::query_scalar("SELECT approved_plan_id FROM tickets WHERE id = $1")
+            .bind(waiter_id)
+            .fetch_one(pool)
+            .await
+            .expect("approved_plan_id");
+    assert!(approved_id.is_none(), "plan must not be stamped");
+
+    let child_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM tickets WHERE parent_ticket_id = $1")
+            .bind(waiter_id)
+            .fetch_one(pool)
+            .await
+            .expect("children");
+    assert_eq!(child_count, 0, "split children must not be created");
 }
