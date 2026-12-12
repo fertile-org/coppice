@@ -149,8 +149,9 @@ export function useRunAgent(ticketId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (options: { force?: boolean } = {}) =>
-      postRunAgent(ticketId, options),
+    // Optional arg so mutateAsync() / mutate() stay valid without force.
+    mutationFn: (options?: { force?: boolean }) =>
+      postRunAgent(ticketId, options ?? {}),
     onSuccess: (run) => {
       upsertAgentRunInCache(queryClient, ticketId, run);
       invalidateRunRelated(queryClient, ticketId);
