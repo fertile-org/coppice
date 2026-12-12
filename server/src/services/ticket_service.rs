@@ -29,7 +29,10 @@ pub struct PendingAcceptance {
 }
 
 enum StatusWrite {
-    Direct,
+    Direct {
+        /// Bypass unmet dependency wait (posts a system warning).
+        force: bool,
+    },
     /// Clear the blocked substatus after a crash so a run can start again.
     /// Requires an open restart decision; skips the plan gate.
     RestartResume,
@@ -857,12 +860,24 @@ impl<'a> TicketService<'a> {
         substatus: Option<Option<Substatus>>,
         substatus_metadata: Option<Option<Value>>,
     ) -> Result<TicketWithDisplay, TicketError> {
+        self.update_status_with_force(ticket_id, status, substatus, substatus_metadata, false)
+            .await
+    }
+
+    pub async fn update_status_with_force(
+        &self,
+        ticket_id: Id,
+        status: TicketStatus,
+        substatus: Option<Option<Substatus>>,
+        substatus_metadata: Option<Option<Value>>,
+        force: bool,
+    ) -> Result<TicketWithDisplay, TicketError> {
         self.write_status(
             ticket_id,
             status,
             substatus,
             substatus_metadata,
-            StatusWrite::Direct,
+            StatusWrite::Direct { force },
         )
         .await
     }
@@ -904,6 +919,9 @@ impl<'a> TicketService<'a> {
         if let Some(msg) = validate_status_substatus_combo(TicketStatus::Done, None, &None) {
             return Err(TicketError::Validation(msg.to_string()));
         }
+        crate::services::dependency_service::DependencyService::new(self.pool)
+            .guard_status(ticket_id, TicketStatus::Done, false)
+            .await?;
 
         let mut tx = self.pool.begin().await?;
         sqlx::query("SELECT id FROM tickets WHERE id = $1 FOR UPDATE")
@@ -997,7 +1015,7 @@ impl<'a> TicketService<'a> {
         let current = self.get(ticket_id).await?;
         Self::ensure_not_archived(&current.ticket)?;
         match write {
-            StatusWrite::Direct => {
+            StatusWrite::Direct { force } => {
                 let plan = self.plan_entry(&current.ticket).await?;
                 if let Some(msg) =
                     WorkflowService::direct_status_change_error(current.ticket.status, status, plan)
@@ -1010,6 +1028,9 @@ impl<'a> TicketService<'a> {
                 {
                     return Err(TicketError::Validation(message));
                 }
+                crate::services::dependency_service::DependencyService::new(self.pool)
+                    .guard_status(ticket_id, status, force)
+                    .await?;
             }
             StatusWrite::RestartResume => {
                 let pending: bool = sqlx::query_scalar(

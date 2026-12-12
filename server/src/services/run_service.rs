@@ -42,6 +42,8 @@ pub struct StartRunOptions {
     /// transaction as the queued run so a failed start leaves the ticket
     /// Done and unassigned.
     pub reopen_assignee_id: Option<Id>,
+    /// Bypass unmet dependency wait for `work_on_ticket` (posts a system warning).
+    pub force: bool,
 }
 
 impl Default for StartRunOptions {
@@ -51,6 +53,7 @@ impl Default for StartRunOptions {
             trigger_comment_id: None,
             reopen_done_after_merge_conflict: false,
             reopen_assignee_id: None,
+            force: false,
         }
     }
 }
@@ -88,6 +91,22 @@ impl From<TicketError> for RunError {
             TicketError::Validation(msg) => RunError::Validation(msg),
             TicketError::Database(e) => RunError::Database(e),
             other => RunError::Validation(other.to_string()),
+        }
+    }
+}
+
+impl From<crate::services::dependency_service::DependencyError> for RunError {
+    fn from(err: crate::services::dependency_service::DependencyError) -> Self {
+        match err {
+            crate::services::dependency_service::DependencyError::Validation(message) => {
+                RunError::Validation(message)
+            }
+            crate::services::dependency_service::DependencyError::NotFound => {
+                RunError::Validation("ticket not found".into())
+            }
+            crate::services::dependency_service::DependencyError::Database(err) => {
+                RunError::Database(err)
+            }
         }
     }
 }
@@ -193,6 +212,15 @@ impl<'a> RunService<'a> {
     }
 
     pub async fn start_run(&self, ticket_id: Id) -> Result<AgentRun, RunError> {
+        self.start_run_with_options(ticket_id, StartRunOptions::default())
+            .await
+    }
+
+    pub async fn start_run_with_options(
+        &self,
+        ticket_id: Id,
+        options: StartRunOptions,
+    ) -> Result<AgentRun, RunError> {
         match crate::services::browser_sign_in_service::BrowserSignInService::new(self.pool)
             .ticket_is_waiting(ticket_id)
             .await
@@ -218,6 +246,10 @@ impl<'a> RunService<'a> {
         {
             return self.start_assigned_planning(ticket_id).await;
         }
+
+        crate::services::dependency_service::DependencyService::new(self.pool)
+            .guard_work_start(ticket_id, options.force)
+            .await?;
 
         self.hold_if_ready_queue_is_full(ticket_id, ticket.ticket.status, JOB_TYPE_WORK_ON_TICKET)
             .await?;
@@ -649,6 +681,11 @@ impl<'a> RunService<'a> {
         options: StartRunOptions,
     ) -> Result<AgentRun, RunError> {
         let ticket = TicketService::new(self.pool).get(ticket_id).await?;
+        if job_type == JOB_TYPE_WORK_ON_TICKET {
+            crate::services::dependency_service::DependencyService::new(self.pool)
+                .guard_work_start(ticket_id, options.force)
+                .await?;
+        }
         self.hold_if_ready_queue_is_full(ticket_id, ticket.ticket.status, job_type)
             .await?;
         let (agent_key, agent_role) = self.agent_key_and_role(agent_id).await?;
