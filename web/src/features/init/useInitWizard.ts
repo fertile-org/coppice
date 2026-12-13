@@ -43,9 +43,19 @@ const confirmResultSchema = z.object({
 
 export type InitConfirmResult = z.infer<typeof confirmResultSchema>;
 
+export interface MemberOverrideInput {
+  presetKey: string;
+  connectorId?: string | null;
+  modelProvider?: string | null;
+  model?: string | null;
+}
+
 export interface InitConfirmInput {
   boardName: string;
-  connectorId: string;
+  connectorId?: string | null;
+  modelProvider?: string | null;
+  model?: string | null;
+  memberOverrides?: MemberOverrideInput[];
   repository: {
     name: string;
     localPath: string;
@@ -62,15 +72,21 @@ async function fetchPreview(): Promise<InitPreview> {
 }
 
 async function confirmInit(input: InitConfirmInput): Promise<InitConfirmResult> {
+  const body: Record<string, unknown> = {
+    presetId: 'starter',
+    boardName: input.boardName,
+    repository: input.repository,
+  };
+  if (input.connectorId) body.connectorId = input.connectorId;
+  if (input.modelProvider) body.modelProvider = input.modelProvider;
+  if (input.model) body.model = input.model;
+  if (input.memberOverrides && input.memberOverrides.length > 0) {
+    body.memberOverrides = input.memberOverrides;
+  }
   const res = await apiFetch('/api/init', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      presetId: 'starter',
-      boardName: input.boardName,
-      connectorId: input.connectorId,
-      repository: input.repository,
-    }),
+    body: JSON.stringify(body),
   });
   return confirmResultSchema.parse(await res.json());
 }

@@ -2,15 +2,25 @@
 
 export const INIT_COPY = {
   welcomeTitle: 'Welcome to Coppice',
-  welcomeIntro:
-    'This short setup gets you started. Connect a repository, create your first board, and add a starter team of agents. It takes about a minute, and you can skip it.',
+  welcomeIntro: 'A board where agents pick up tickets and you approve the work.',
+  introSlide1Title: 'Write a ticket, an agent does the work',
+  introSlide1Body:
+    'Your team of agents plans, codes, reviews and tests. You approve each plan before anything is built.',
+  introSlide2Title: 'Tickets move across the board',
+  introSlide2Body:
+    'Agents pick up work from Backlog through Done. You stay in the loop at Plan Review and when a run needs you.',
+  introSlide3Title: 'Why setup?',
+  introSlide3Body:
+    'Agents work in your git repository and run through a CLI you already have, like Claude Code or Codex. Setup connects the two. It takes about a minute.',
+  skipIntro: 'Skip intro',
+  startSetup: 'Start setup',
   title: 'Set up Coppice',
   intro:
-    'Pick a repository, name a board, and add a starter team. Nothing is created until you click Create.',
+    'Pick a repository, name a board, and choose how your team runs. Nothing is created until you click Create.',
   stepOf: 'Step {current} of 3',
   repository: 'Repository',
   board: 'Board',
-  team: 'Team',
+  team: 'Your team',
   localPath: 'Local path',
   browse: 'Browse…',
   name: 'Name',
@@ -25,12 +35,21 @@ export const INIT_COPY = {
   pathReady: 'Ready',
   inspectFailed: "Couldn't read that folder.",
   boardNameRequired: 'Enter a board name.',
-  teamHeading: 'Starter team',
+  teamHeading: 'Your team',
+  teamReadyLine:
+    '{names} are ready. Pick the CLI and model they use.',
   agentCli: 'Agent CLI',
-  teamConnector: 'They run on {connector} with its default model.',
+  model: 'Model',
+  teamApplies: 'Applies to every team member. You can change any of them later in Agents.',
+  customizePerMember: 'Customize per member',
+  sameAsTeam: 'Same as team',
+  resetOverrides: 'Reset all to team setting',
+  overrideChanged: '{count} changed',
+  modelsLoading: "Loading {connector}'s models… You can create now; the team uses {connector}'s default model.",
   teamIdle: 'Nothing runs until you click Run agent on a ticket.',
   checking: 'Checking installed CLIs…',
   noReady: 'No agent CLI is ready yet. Fix one below, then check again.',
+  noReadyLater: 'You can create the board now and pick a CLI for the team later in Agents.',
   agentClis: 'Agent CLIs',
   checkAgain: 'Check again',
   checkingAgain: 'Checking…',
@@ -43,6 +62,7 @@ export const INIT_COPY = {
   next: 'Next',
   skip: 'Skip',
   create: 'Create',
+  createWithoutCli: 'Create without a CLI',
   creating: 'Creating…',
   toolsButton: 'Set up workspace',
 } as const;
@@ -51,8 +71,16 @@ export function stepLabel(current: number): string {
   return INIT_COPY.stepOf.replaceAll('{current}', String(current));
 }
 
-export function teamConnectorLine(connectorName: string): string {
-  return INIT_COPY.teamConnector.replaceAll('{connector}', connectorName);
+export function teamReadyLine(names: string): string {
+  return INIT_COPY.teamReadyLine.replaceAll('{names}', names);
+}
+
+export function modelsLoadingLine(connectorName: string): string {
+  return INIT_COPY.modelsLoading.replaceAll('{connector}', connectorName);
+}
+
+export function overrideChangedLabel(count: number): string {
+  return INIT_COPY.overrideChanged.replaceAll('{count}', String(count));
 }
 
 export function joinNames(names: string[]): string {
