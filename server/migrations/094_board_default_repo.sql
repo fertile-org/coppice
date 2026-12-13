@@ -1,0 +1,2 @@
+ALTER TABLE boards
+    ADD COLUMN default_repo_id VARCHAR(36) REFERENCES repos(id) ON DELETE SET NULL;

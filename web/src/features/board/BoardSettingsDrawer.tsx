@@ -1,15 +1,28 @@
 import { Settings2 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
+import { Combobox } from '../../components/ui/combobox';
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { RepoDrawer } from '../repos/RepoDrawer';
+import { useBoardDefaultRepo } from './useBoardDefaultRepo';
 import { useBoardRename } from './useBoardRename';
 import type { ReviewCapacity, ReviewCapacityState } from './useReviewCapacity';
+
+const DEFAULT_REPO_HINT =
+  'New tickets on this board start with this repository. You can still change it on each ticket.';
+const NO_REPOS_HINT =
+  'No repositories yet. Add one in Settings → Repositories.';
+
+export interface BoardSettingsRepo {
+  id: string;
+  name: string;
+}
 
 export interface BoardSettingsDrawerProps {
   open: boolean;
   boardId: string;
   capacity: ReviewCapacityState;
+  repos: BoardSettingsRepo[] | undefined;
   onClose: () => void;
 }
 
@@ -17,20 +30,27 @@ export function BoardSettingsDrawer({
   open,
   boardId,
   capacity,
+  repos,
   onClose,
 }: BoardSettingsDrawerProps) {
   const { saved, draft, setDraft, error, commit, isPending } = capacity;
   const rename = useBoardRename(boardId, saved?.name);
+  const defaultRepo = useBoardDefaultRepo(boardId, saved?.defaultRepoId);
   if (!saved || !draft) return null;
+
+  const repoList = repos ?? [];
+  const noRepos = repos !== undefined && repoList.length === 0;
 
   // Escape and the backdrop can unmount the input before blur fires, so close
   // commits the draft too. A pending blur save already carries it.
-  // Cap validation stays synchronous. Rename is async: wait for it (including a
-  // blur already in flight) and only close when it succeeds.
+  // Cap validation stays synchronous. Rename and the default repository are
+  // async: wait for them (including a save already in flight) and only close
+  // when they succeed.
   async function close() {
     if (!isPending && draft && !commit(draft)) return;
     try {
       await rename.commit(rename.draft);
+      await defaultRepo.commit(defaultRepo.draft);
     } catch {
       return;
     }
@@ -38,6 +58,7 @@ export function BoardSettingsDrawer({
   }
 
   const nameId = `${boardId}-name`;
+  const repoId = `${boardId}-default-repo`;
   const capId = `${boardId}-review-cap`;
 
   return (
@@ -61,6 +82,36 @@ export function BoardSettingsDrawer({
             }}
             autoFocus
           />
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor={repoId}>Default repository</Label>
+          <Combobox
+            id={repoId}
+            value={defaultRepo.draft}
+            onValueChange={(value) => {
+              defaultRepo.setDraft(value);
+              void defaultRepo.commit(value).catch(() => undefined);
+            }}
+            disabled={noRepos || defaultRepo.isPending}
+            placeholder="None"
+            searchPlaceholder="Search repositories…"
+            clearable
+            aria-describedby={`${repoId}-hint`}
+            aria-invalid={defaultRepo.error ? true : undefined}
+            options={repoList.map((repo) => ({
+              value: repo.id,
+              label: repo.name,
+            }))}
+          />
+          <p id={`${repoId}-hint`} className="font-body text-xs text-text-muted">
+            {noRepos ? NO_REPOS_HINT : DEFAULT_REPO_HINT}
+          </p>
+          {defaultRepo.error && (
+            <p className="font-body text-sm text-danger" role="alert">
+              {defaultRepo.error}
+            </p>
+          )}
         </div>
 
         <div className="space-y-2">
