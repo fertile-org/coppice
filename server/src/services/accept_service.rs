@@ -119,16 +119,21 @@ impl<'a> AcceptService<'a> {
         Ok(updated)
     }
 
-    /// After an auto-accept with merge-after-accept off, the accepted work
-    /// waits for a person, so say so. A person who accepted already knows.
-    /// With merge-after-accept on, the chain notifies only if it stops.
+    /// After an auto-accept when neither the repo nor the ticket will merge,
+    /// the accepted work waits for a person, so say so. A person who accepted
+    /// already knows. When a merge will run, the chain notifies only if it stops.
     async fn notify_if_not_merging(&self, ticket: &TicketWithDisplay) {
         let Some(repo_id) = ticket.ticket.repo_id.filter(|_| !ticket.split_parent) else {
             return;
         };
         let ticket_id = ticket.ticket.id;
         match RepoService::new(self.pool).get(repo_id).await {
-            Ok(repo) if !repo.merge_after_accept => {
+            Ok(repo)
+                if !crate::services::git_chain::should_merge_after_accept(
+                    repo.merge_after_accept,
+                    ticket.ticket.auto_merge,
+                ) =>
+            {
                 if let Err(err) = NotificationService::new(self.pool)
                     .create_for_git_needs_action(ticket_id, TicketGitState::NotMerged, None)
                     .await

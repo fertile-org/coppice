@@ -216,4 +216,30 @@ describe('TicketMetadataPanel skip human review', () => {
       expect(updateTicket).toHaveBeenCalledWith({ skipHumanReview: false }),
     );
   });
+
+  it('turns Auto merge on when the ticket has a repo', async () => {
+    renderPanel(
+      makeTicket({
+        pendingSplitRecommendation: null,
+        repoId: '00000000-0000-0000-0000-000000000099',
+      }),
+    );
+
+    const toggle = screen.getByRole('switch', { name: PLAN_COPY.autoMerge });
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toBeEnabled();
+    fireEvent.click(toggle);
+
+    await waitFor(() =>
+      expect(updateTicket).toHaveBeenCalledWith({ autoMerge: true }),
+    );
+  });
+
+  it('disables Auto merge when the ticket has no repo', () => {
+    renderPanel(makeTicket({ pendingSplitRecommendation: null, repoId: undefined }));
+
+    const toggle = screen.getByRole('switch', { name: PLAN_COPY.autoMerge });
+    expect(toggle).toBeDisabled();
+    expect(screen.getByText(PLAN_COPY.autoMergeNeedsRepo)).toBeVisible();
+  });
 });

@@ -54,21 +54,27 @@ pub fn spawn_after_accept(state: &Arc<AppState>, ticket_id: Id) {
     });
 }
 
+/// Merge when the repo's merge-after-accept switch or the ticket's Auto merge
+/// flag is on.
+pub fn should_merge_after_accept(repo_merge_after_accept: bool, ticket_auto_merge: bool) -> bool {
+    repo_merge_after_accept || ticket_auto_merge
+}
+
 /// Merge the accepted ticket into the repo's default branch when the repo
-/// asks for it. The merge pushes afterwards when the repo asks for that too.
-/// Safe to run twice: an already merged ticket is skipped.
+/// or the ticket asks for it. The merge pushes afterwards when the repo asks
+/// for that too. Safe to run twice: an already merged ticket is skipped.
 pub async fn run_after_accept(state: &Arc<AppState>, ticket_id: Id) -> ChainOutcome {
     let Some(pool) = state.db.as_ref() else {
         return ChainOutcome::Skipped;
     };
-    let repo_id = match TicketService::new(pool).get(ticket_id).await {
-        Ok(ticket) => ticket.ticket.repo_id,
+    let ticket = match TicketService::new(pool).get(ticket_id).await {
+        Ok(ticket) => ticket.ticket,
         Err(err) => {
             tracing::warn!(%ticket_id, error = %err, "git chain: could not load ticket");
             return ChainOutcome::Skipped;
         }
     };
-    let Some(repo_id) = repo_id else {
+    let Some(repo_id) = ticket.repo_id else {
         return ChainOutcome::Skipped;
     };
     let repo = match RepoService::new(pool).get(repo_id).await {
@@ -78,7 +84,7 @@ pub async fn run_after_accept(state: &Arc<AppState>, ticket_id: Id) -> ChainOutc
             return ChainOutcome::Skipped;
         }
     };
-    if !repo.merge_after_accept {
+    if !should_merge_after_accept(repo.merge_after_accept, ticket.auto_merge) {
         return ChainOutcome::Skipped;
     }
 
@@ -227,5 +233,18 @@ fn push_failure_reason(err: &RepoGitError, push_enabled: bool, repo: &Repo) -> S
         RepoGitError::Io(_) | RepoGitError::Database(_) | RepoGitError::Secret(_) => {
             "Push failed".to_string()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_merge_after_accept;
+
+    #[test]
+    fn merges_when_repo_or_ticket_asks() {
+        assert!(!should_merge_after_accept(false, false));
+        assert!(should_merge_after_accept(true, false));
+        assert!(should_merge_after_accept(false, true));
+        assert!(should_merge_after_accept(true, true));
     }
 }

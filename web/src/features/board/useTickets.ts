@@ -160,6 +160,7 @@ export interface Ticket {
   hasActiveRun?: boolean;
   skipPlanning?: boolean;
   skipHumanReview?: boolean;
+  autoMerge?: boolean;
   planApproved?: boolean;
   latestPlanRunStatus?: string | null;
   approvedPlan?: ApprovedPlan | null;

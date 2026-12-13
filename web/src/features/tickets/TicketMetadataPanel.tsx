@@ -529,6 +529,35 @@ export function TicketMetadataPanel({ ticket, onViewRuns }: TicketMetadataPanelP
         />
       </div>
 
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <Label
+            htmlFor="ticket-auto-merge"
+            className={ticket.repoId ? undefined : 'text-text-muted'}
+          >
+            {PLAN_COPY.autoMerge}
+          </Label>
+          <p className="mt-0.5 font-body text-xs text-text-muted">
+            {ticket.repoId ? PLAN_COPY.autoMergeHelp : PLAN_COPY.autoMergeNeedsRepo}
+          </p>
+        </div>
+        <Switch
+          id="ticket-auto-merge"
+          checked={Boolean(ticket.autoMerge)}
+          disabled={formDisabled || !ticket.repoId}
+          onCheckedChange={(checked) => {
+            void updateTicket
+              .mutateAsync({ autoMerge: checked })
+              .catch((err: unknown) => {
+                toast.error(
+                  parseApiErrorMessage(err, PLAN_COPY.autoMergeFailed),
+                );
+              });
+          }}
+          className="mt-0.5"
+        />
+      </div>
+
       <div className="space-y-2">
         <Label htmlFor="ticket-priority">Priority</Label>
         <Combobox

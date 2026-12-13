@@ -202,6 +202,7 @@ pub(crate) struct TicketResponse {
     clarification_round: i32,
     skip_planning: bool,
     skip_human_review: bool,
+    auto_merge: bool,
     plan_approved: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     latest_plan_run_status: Option<String>,
@@ -314,6 +315,7 @@ struct UpdateTicketBody {
     owner_user_id: Option<Id>,
     skip_planning: Option<bool>,
     skip_human_review: Option<bool>,
+    auto_merge: Option<bool>,
     attachment_ids: Option<Vec<Id>>,
 }
 
@@ -321,6 +323,7 @@ struct UpdateTicketBody {
 #[serde(rename_all = "camelCase")]
 struct ApprovePlanBody {
     skip_human_review: Option<bool>,
+    auto_merge: Option<bool>,
     /// Accept each live plan-run set's recommended option when nothing was picked.
     accept_recommended: Option<bool>,
 }
@@ -400,6 +403,7 @@ pub(crate) fn ticket_to_response(item: TicketWithDisplay) -> TicketResponse {
         clarification_round: ticket.clarification_round,
         skip_planning: ticket.skip_planning,
         skip_human_review: ticket.skip_human_review,
+        auto_merge: ticket.auto_merge,
         plan_approved: item.plan_approved,
         latest_plan_run_status: item.latest_plan_run_status,
         approved_plan: None,
@@ -1078,6 +1082,13 @@ async fn update_ticket(
             .map_err(map_error)?,
         None => ticket,
     };
+    let ticket = match body.auto_merge {
+        Some(value) => service
+            .set_auto_merge(ticket_id, value)
+            .await
+            .map_err(map_error)?,
+        None => ticket,
+    };
     let ticket =
         store_attachment_ids(pool, &state.attachments, ticket, body.attachment_ids).await?;
     crate::events::publish_ticket_updated(&state.event_bus, &ticket);
@@ -1217,22 +1228,25 @@ async fn approve_plan(
     body: axum::body::Bytes,
 ) -> Result<Json<TicketResponse>, UpdateStatusError> {
     let pool = pool_from_state(&state).map_err(UpdateStatusError::Status)?;
-    // The body is optional: an empty one leaves skip_human_review unchanged.
-    let (skip_human_review, accept_recommended) = if body.iter().all(u8::is_ascii_whitespace) {
-        (None, false)
-    } else {
-        let parsed = serde_json::from_slice::<ApprovePlanBody>(&body)
-            .map_err(|_| UpdateStatusError::Status(StatusCode::BAD_REQUEST))?;
-        (
-            parsed.skip_human_review,
-            parsed.accept_recommended.unwrap_or(false),
-        )
-    };
+    // The body is optional: an empty one leaves the skip / auto-merge flags unchanged.
+    let (skip_human_review, auto_merge, accept_recommended) =
+        if body.iter().all(u8::is_ascii_whitespace) {
+            (None, None, false)
+        } else {
+            let parsed = serde_json::from_slice::<ApprovePlanBody>(&body)
+                .map_err(|_| UpdateStatusError::Status(StatusCode::BAD_REQUEST))?;
+            (
+                parsed.skip_human_review,
+                parsed.auto_merge,
+                parsed.accept_recommended.unwrap_or(false),
+            )
+        };
     PlanningService::new(pool)
         .approve(
             ticket_id,
             &state.config.workflow,
             skip_human_review,
+            auto_merge,
             accept_recommended,
         )
         .await

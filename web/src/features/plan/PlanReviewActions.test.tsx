@@ -125,6 +125,39 @@ describe('PlanReviewActions', () => {
     );
   });
 
+  it('sends Auto merge when the ticket has a repo', async () => {
+    wrap(
+      <PlanReviewActions
+        ticketId="t1"
+        boardId="b1"
+        plan="## Plan"
+        hasRepo
+        autoMerge
+        proposedSplits={[
+          { title: 'One', description: 'First' },
+          { title: 'Two', description: 'Second' },
+        ]}
+      />,
+    );
+    const box = screen.getByRole('checkbox', { name: PLAN_COPY.autoMerge });
+    expect(box).toBeChecked();
+    expect(screen.getByText(PLAN_COPY.autoMergeAppliesTo(2))).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: PLAN_COPY.approvePlanAndStart(2) }));
+    await waitFor(() =>
+      expect(mocks.apiFetch).toHaveBeenCalledWith(
+        '/api/tickets/t1/approve-plan',
+        expect.objectContaining({
+          body: JSON.stringify({ skipHumanReview: false, autoMerge: true }),
+        }),
+      ),
+    );
+  });
+
+  it('hides Auto merge when the ticket has no repo', () => {
+    wrap(<PlanReviewActions ticketId="t1" boardId="b1" plan="## Plan" />);
+    expect(screen.queryByRole('checkbox', { name: PLAN_COPY.autoMerge })).toBeNull();
+  });
+
   it('locks Approve while a note is unsent, and turns it back on when the box is cleared', () => {
     wrap(<PlanReviewActions ticketId="t1" boardId="b1" plan="## Plan" />);
     const box = screen.getByRole('textbox', { name: PLAN_COPY.askPlaceholder });

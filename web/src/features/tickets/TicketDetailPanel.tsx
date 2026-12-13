@@ -317,6 +317,8 @@ export function TicketDetailPanel({
           planRunActive={planRunActive}
           suggestSkipHumanReview={ticket.pendingPlan?.suggestSkipHumanReview}
           skipHumanReview={ticket.skipHumanReview}
+          autoMerge={ticket.autoMerge}
+          hasRepo={Boolean(ticket.repoId)}
         />
       )}
 

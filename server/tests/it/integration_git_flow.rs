@@ -1011,6 +1011,59 @@ async fn accept_with_switches_off_does_nothing() {
 }
 
 #[tokio::test]
+async fn ticket_auto_merge_merges_when_repo_switch_is_off() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let cf = chain_fixture(true, false, false).await;
+    let pool = cf.fx.state.db.clone().expect("pool");
+    let id = Id::parse_str(&cf.fx.ticket_id).unwrap();
+    sqlx::query("UPDATE tickets SET auto_merge = true WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let remote_before = rev(&cf.bare_path, "main");
+    accept(&cf.fx).await;
+    let outcome = run_chain(&cf.fx).await;
+    assert!(
+        matches!(outcome, ChainOutcome::Merged | ChainOutcome::Skipped),
+        "{outcome:?}"
+    );
+    wait_for_worktree_gone(&cf.fx.worktree_path).await;
+    wait_for_detail_state(&cf.fx, "merged").await;
+    assert_ne!(rev(&cf.fx.local_path, "main"), remote_before);
+    assert_eq!(rev(&cf.bare_path, "main"), remote_before);
+    assert_eq!(merge_comment_count(&cf.fx).await, 1);
+}
+
+#[tokio::test]
+async fn accepted_ticket_stays_unmerged_when_repo_and_ticket_flags_are_off() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let cf = chain_fixture(true, false, false).await;
+    let pool = cf.fx.state.db.clone().expect("pool");
+    let id = Id::parse_str(&cf.fx.ticket_id).unwrap();
+    let auto_merge: bool = sqlx::query_scalar("SELECT auto_merge FROM tickets WHERE id = $1")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!auto_merge);
+    accept(&cf.fx).await;
+    assert_eq!(run_chain(&cf.fx).await, ChainOutcome::Skipped);
+    assert_eq!(
+        detail_git_state(&cf.fx).await.as_deref(),
+        Some("not_merged")
+    );
+    assert!(cf.fx.worktree_path.exists());
+    assert_eq!(merge_comment_count(&cf.fx).await, 0);
+}
+
+#[tokio::test]
 async fn accept_merges_and_pushes() {
     let _guard = common::DB_TEST_LOCK.lock().await;
     if !common::db_available().await {

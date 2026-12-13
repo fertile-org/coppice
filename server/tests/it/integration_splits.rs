@@ -308,7 +308,7 @@ async fn approved_split_children_can_start_without_skip_planning() {
 }
 
 #[tokio::test]
-async fn split_children_do_not_inherit_skip_flag() {
+async fn split_children_inherit_skip_and_auto_merge_flags() {
     let _guard = common::DB_TEST_LOCK.lock().await;
     if !common::db_available().await {
         return;
@@ -318,18 +318,25 @@ async fn split_children_do_not_inherit_skip_flag() {
     let pool = state.db.as_ref().expect("db pool");
     let board_id = common::create_test_board(&app, &cookie, &csrf).await;
     let pm_id = common::create_agent_with_preset_key(&app, "pm", "PM Agent", &cookie, &csrf).await;
+    let (_git_dir, local_path) = common::create_temp_git_checkout();
+    let repo_id =
+        common::register_test_repo(&app, &local_path.display().to_string(), &cookie, &csrf).await;
     let ticket_id = common::create_test_ticket(&app, &board_id, &cookie, &csrf).await;
+    common::set_ticket_repo(&app, &ticket_id, &repo_id, &cookie, &csrf).await;
     let ticket_uuid = Id::parse_str(&ticket_id).expect("ticket uuid");
     let pm_uuid = Id::parse_str(&pm_id).expect("pm uuid");
-    TicketService::new(pool)
+    let tickets = TicketService::new(pool);
+    tickets
         .set_skip_human_review(ticket_uuid, true)
         .await
-        .expect("flag the parent");
-    let parent = TicketService::new(pool)
-        .get(ticket_uuid)
+        .expect("flag skip");
+    tickets
+        .set_auto_merge(ticket_uuid, true)
         .await
-        .expect("load parent");
+        .expect("flag auto merge");
+    let parent = tickets.get(ticket_uuid).await.expect("load parent");
     assert!(parent.ticket.skip_human_review);
+    assert!(parent.ticket.auto_merge);
 
     let splits = vec![SplitTicketSpec {
         title: "Child A".into(),
@@ -358,5 +365,6 @@ async fn split_children_do_not_inherit_skip_flag() {
     let created: serde_json::Value = common::json_body(approve).await;
     let children = created.as_array().expect("children array");
     assert_eq!(children.len(), 1);
-    assert_eq!(children[0]["skipHumanReview"], false);
+    assert_eq!(children[0]["skipHumanReview"], true);
+    assert_eq!(children[0]["autoMerge"], true);
 }
