@@ -2,7 +2,8 @@ use crate::domain::Id;
 use crate::api::auth::pool_from_state;
 use crate::middleware::admin::AdminUser;
 use crate::services::init_wizard::{
-    detect_connector, Detection, InitError, InitInput, InitWizardService, STARTER_PRESET_ID,
+    detect_connector, team_assignment, Detection, InitError, InitInput, InitWizardService,
+    MemberOverrideInput, STARTER_PRESET_ID,
 };
 use crate::AppState;
 use axum::{
@@ -47,8 +48,27 @@ struct MemberResponse {
 struct ConfirmBody {
     preset_id: String,
     board_name: String,
-    connector_id: String,
+    #[serde(default)]
+    connector_id: Option<String>,
+    #[serde(default)]
+    model_provider: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    member_overrides: Vec<MemberOverrideBody>,
     repository: RepositoryBody,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MemberOverrideBody {
+    preset_key: String,
+    #[serde(default)]
+    connector_id: Option<String>,
+    #[serde(default)]
+    model_provider: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -110,11 +130,17 @@ fn map_init_error(err: InitError) -> Response {
         InitError::DuplicatePath => error_response(StatusCode::CONFLICT, "duplicate_path"),
         InitError::DuplicateBoard => error_response(StatusCode::CONFLICT, "duplicate_board"),
         InitError::Validation(_) => error_response(StatusCode::BAD_REQUEST, "validation"),
-        InitError::PresetUnavailable | InitError::Database(_) => {
+        InitError::PresetUnavailable | InitError::MissingRoster | InitError::Database(_) => {
             tracing::warn!(error = %err, "init wizard failed");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
+}
+
+fn connector_id_opt(value: Option<String>) -> Option<String> {
+    value
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
 }
 
 async fn preview(
@@ -167,20 +193,45 @@ async fn confirm(
     desktop_or_hide(&state)?;
     let pool = pool_from_state(&state)?;
     let detection = detect_connector(|id| state.connector_probes.readiness(id));
-    let connector = match detection {
+    let chosen_id = connector_id_opt(body.connector_id);
+
+    let (team, response_connector_id, response_display_name) = match detection {
         Detection::Checking => return Ok(map_init_error(InitError::Checking)),
-        Detection::NoneReady => return Ok(map_init_error(InitError::NoneReady)),
-        Detection::Ready(connectors) => {
-            let chosen = body.connector_id;
-            match connectors
-                .into_iter()
-                .find(|connector| connector.id == chosen)
-            {
-                Some(connector) => connector,
-                None => return Ok(map_init_error(InitError::Validation("connector_id"))),
+        Detection::NoneReady => {
+            if chosen_id.is_some() {
+                return Ok(map_init_error(InitError::NoneReady));
             }
+            if !body.member_overrides.is_empty() {
+                return Ok(map_init_error(InitError::Validation("member_overrides")));
+            }
+            (None, String::new(), String::new())
+        }
+        Detection::Ready(connectors) => {
+            let Some(chosen) = chosen_id else {
+                return Ok(map_init_error(InitError::Validation("connector_id")));
+            };
+            let Some(connector) = connectors.iter().find(|connector| connector.id == chosen) else {
+                return Ok(map_init_error(InitError::Validation("connector_id")));
+            };
+            for item in &body.member_overrides {
+                if let Some(override_id) = connector_id_opt(item.connector_id.clone()) {
+                    if !connectors.iter().any(|c| c.id == override_id) {
+                        return Ok(map_init_error(InitError::Validation("connector_id")));
+                    }
+                }
+            }
+            let assignment = match team_assignment(&chosen, body.model_provider, body.model) {
+                Ok(assignment) => assignment,
+                Err(err) => return Ok(map_init_error(err)),
+            };
+            (
+                Some(assignment),
+                connector.id.to_string(),
+                connector.display_name.to_string(),
+            )
         }
     };
+
     let service = InitWizardService::new(pool, &state.agent_templates);
     let created = match service
         .create(
@@ -191,8 +242,21 @@ async fn confirm(
                 local_path: body.repository.local_path,
                 remote_url: body.repository.remote_url,
                 default_branch: body.repository.default_branch,
+                connector_id: team.as_ref().map(|a| a.connector_id.clone()),
+                model_provider: team.as_ref().and_then(|a| a.model_provider.clone()),
+                model: team.as_ref().and_then(|a| a.model.clone()),
+                member_overrides: body
+                    .member_overrides
+                    .into_iter()
+                    .map(|item| MemberOverrideInput {
+                        preset_key: item.preset_key,
+                        connector_id: item.connector_id,
+                        model_provider: item.model_provider,
+                        model: item.model,
+                    })
+                    .collect(),
             },
-            connector.id,
+            team.as_ref(),
         )
         .await
     {
@@ -200,21 +264,31 @@ async fn confirm(
         Err(err) => return Ok(map_init_error(err)),
     };
 
-    let connector_turned_on = match state.connectors.set_enabled(connector.id, true) {
-        Ok(change) => change.changed,
-        Err(err) => {
-            tracing::warn!(error = %err, connector = connector.id, "init wizard did not turn connector on");
-            false
+    let mut connector_turned_on = false;
+    for connector_id in &created.connectors_to_enable {
+        match state.connectors.set_enabled(connector_id, true) {
+            Ok(change) => {
+                if change.changed {
+                    connector_turned_on = true;
+                }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    connector = %connector_id,
+                    "init wizard did not turn connector on"
+                );
+            }
         }
-    };
+    }
 
     Ok((
         StatusCode::CREATED,
         Json(ConfirmResponse {
             board_id: created.board_id,
             repository_id: created.repository_id,
-            connector_id: connector.id.to_string(),
-            connector_display_name: connector.display_name.to_string(),
+            connector_id: response_connector_id,
+            connector_display_name: response_display_name,
             connector_turned_on,
             agents: created
                 .agents

@@ -1,10 +1,11 @@
-//! Init wizard. Confirm creates one repository, one board, and one starter team.
+//! Init wizard. Confirm creates one repository and one board, then assigns a
+//! CLI/model to the live roster. It never inserts agents.
 //!
 //! Connector choice reads the cached free sign-in check. This module does not
 //! spawn a CLI, send a prompt, or call a model.
 use crate::domain::Id;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use coppice_connectors::sign_in::Readiness;
@@ -65,6 +66,14 @@ pub fn detect_connector(readiness: impl Fn(&str) -> Option<Readiness>) -> Detect
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct MemberOverrideInput {
+    pub preset_key: String,
+    pub connector_id: Option<String>,
+    pub model_provider: Option<String>,
+    pub model: Option<String>,
+}
+
 #[derive(Debug)]
 pub struct InitInput {
     pub preset_id: String,
@@ -73,6 +82,11 @@ pub struct InitInput {
     pub local_path: String,
     pub remote_url: Option<String>,
     pub default_branch: String,
+    /// Team CLI. Required when detection is Ready; omit for Create without a CLI.
+    pub connector_id: Option<String>,
+    pub model_provider: Option<String>,
+    pub model: Option<String>,
+    pub member_overrides: Vec<MemberOverrideInput>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +108,8 @@ pub struct CreatedInit {
     pub board_id: Id,
     pub repository_id: Id,
     pub agents: Vec<CreatedAgent>,
+    /// Connectors that should be turned on after create (team + overrides).
+    pub connectors_to_enable: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -114,16 +130,10 @@ pub enum InitError {
     Validation(&'static str),
     #[error("starter preset is not available")]
     PresetUnavailable,
+    #[error("live roster row is missing")]
+    MissingRoster,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
-}
-
-struct LoadedMember {
-    key: String,
-    role: String,
-    responsibilities: Vec<String>,
-    default_plugins: Vec<String>,
-    system_prompt: String,
 }
 
 struct NewWorkspace<'a> {
@@ -133,40 +143,83 @@ struct NewWorkspace<'a> {
     remote_url: Option<&'a str>,
     default_branch: &'a str,
     verified: &'a VerifyResult,
-    members: &'a [LoadedMember],
-    connector_id: &'a str,
+}
+
+#[derive(Clone)]
+pub struct TeamAssignment {
+    pub connector_id: String,
+    pub model_provider: Option<String>,
+    pub model: Option<String>,
 }
 
 pub struct InitWizardService<'a> {
     pool: &'a PgPool,
-    templates: &'a HashMap<String, String>,
+    /// Kept so callers that already hold templates can construct the service
+    /// the same way; create no longer rewrites prompts from them.
+    _templates: &'a HashMap<String, String>,
 }
 
 impl<'a> InitWizardService<'a> {
     pub fn new(pool: &'a PgPool, templates: &'a HashMap<String, String>) -> Self {
-        Self { pool, templates }
+        Self {
+            pool,
+            _templates: templates,
+        }
     }
 
+    /// Live roster names/roles when present; otherwise preset role for structure.
     pub async fn team_members(&self) -> Result<Vec<TeamMemberView>, InitError> {
-        let loaded = self.load_members().await?;
-        Ok(loaded
-            .into_iter()
-            .map(|member| TeamMemberView {
-                preset_key: member.key,
-                name: member.role.clone(),
-                role: member.role,
-            })
-            .collect())
+        let mut loaded = Vec::with_capacity(STARTER_PRESET_KEYS.len());
+        for key in STARTER_PRESET_KEYS {
+            let live = sqlx::query(
+                r#"
+                SELECT name, role
+                FROM agents
+                WHERE preset_source = $1 AND archived_at IS NULL
+                "#,
+            )
+            .bind(key)
+            .fetch_optional(self.pool)
+            .await?;
+            if let Some(row) = live {
+                loaded.push(TeamMemberView {
+                    preset_key: (*key).to_string(),
+                    name: row.get("name"),
+                    role: row.get("role"),
+                });
+                continue;
+            }
+            let preset = sqlx::query(
+                r#"
+                SELECT role
+                FROM agent_presets
+                WHERE key = $1
+                "#,
+            )
+            .bind(key)
+            .fetch_optional(self.pool)
+            .await?;
+            let Some(preset) = preset else {
+                return Err(InitError::PresetUnavailable);
+            };
+            let role: String = preset.get("role");
+            loaded.push(TeamMemberView {
+                preset_key: (*key).to_string(),
+                name: role.clone(),
+                role,
+            });
+        }
+        Ok(loaded)
     }
 
-    /// Insert the board and starter agents. A new folder is registered in the
-    /// same transaction. A folder that is already registered is reused, and
-    /// that row is left unchanged. Caller has already chosen a Ready
-    /// connector. No run is queued.
+    /// Create the board (and register the folder). When `assignment` is set,
+    /// update the live roster's connector/model/enabled only — never insert
+    /// agents or rewrite names/prompts. Caller has already validated detection
+    /// and Ready connectors.
     pub async fn create(
         &self,
         input: InitInput,
-        connector_id: &str,
+        assignment: Option<&TeamAssignment>,
     ) -> Result<CreatedInit, InitError> {
         if input.preset_id != STARTER_PRESET_ID {
             return Err(InitError::UnknownPreset);
@@ -187,7 +240,7 @@ impl<'a> InitWizardService<'a> {
             return Err(InitError::NotGit);
         }
 
-        let members = self.load_members().await?;
+        let overrides = validate_overrides(&input.member_overrides)?;
         let workspace = NewWorkspace {
             board_name: &board_name,
             repo_name: &repo_name,
@@ -195,20 +248,26 @@ impl<'a> InitWizardService<'a> {
             remote_url: remote_url.as_deref(),
             default_branch: &default_branch,
             verified: &verified,
-            members: &members,
-            connector_id,
         };
-        match self.insert_board_and_team(&workspace).await {
+        match self
+            .insert_board_and_assign(&workspace, assignment, &overrides)
+            .await
+        {
             // A concurrent confirm registered the folder first. Retry once
             // and reuse the row that won.
-            Err(InitError::DuplicatePath) => self.insert_board_and_team(&workspace).await,
+            Err(InitError::DuplicatePath) => {
+                self.insert_board_and_assign(&workspace, assignment, &overrides)
+                    .await
+            }
             other => other,
         }
     }
 
-    async fn insert_board_and_team(
+    async fn insert_board_and_assign(
         &self,
         workspace: &NewWorkspace<'_>,
+        assignment: Option<&TeamAssignment>,
+        overrides: &HashMap<String, &MemberOverrideInput>,
     ) -> Result<CreatedInit, InitError> {
         let mut tx = self.pool.begin().await?;
 
@@ -262,96 +321,87 @@ impl<'a> InitWizardService<'a> {
         .await
         .map_err(map_db)?;
 
-        let mut agents = Vec::with_capacity(workspace.members.len());
-        for member in workspace.members {
-            // Reconcile may already have created the roster row. Update it
-            // instead of inserting a duplicate live preset_source.
-            let existing: Option<Id> = sqlx::query_scalar(
-                r#"
-                SELECT id FROM agents
-                WHERE preset_source = $1 AND archived_at IS NULL
-                "#,
-            )
-            .bind(&member.key)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(map_db)?;
+        let mut agents = Vec::with_capacity(STARTER_PRESET_KEYS.len());
+        let mut connectors_to_enable = Vec::new();
 
-            let agent_id = if let Some(id) = existing {
+        if let Some(team) = assignment {
+            connectors_to_enable.push(team.connector_id.clone());
+            for key in STARTER_PRESET_KEYS {
+                let member_override = overrides.get(*key).copied();
+                let resolved = resolve_assignment(team, member_override);
+                if let Some(connector) = member_override.and_then(|item| item.connector_id.as_deref())
+                {
+                    if !connectors_to_enable.iter().any(|id| id == connector) {
+                        connectors_to_enable.push(connector.to_string());
+                    }
+                }
+
+                let existing = sqlx::query(
+                    r#"
+                    SELECT id, name FROM agents
+                    WHERE preset_source = $1 AND archived_at IS NULL
+                    "#,
+                )
+                .bind(key)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(map_db)?;
+
+                let Some(row) = existing else {
+                    return Err(InitError::MissingRoster);
+                };
+                let agent_id: Id = row.get("id");
+                let name: String = row.get("name");
+
                 sqlx::query(
                     r#"
                     UPDATE agents
                     SET
-                        name = $2,
-                        role = $3,
-                        responsibilities = $4,
-                        system_prompt = $5,
-                        connector = $6,
-                        model_provider = NULL,
-                        model = NULL,
+                        connector = $2,
+                        model_provider = $3,
+                        model = $4,
                         enabled = true,
                         updated_at = now()
                     WHERE id = $1
                     "#,
                 )
-                .bind(id)
-                .bind(&member.role)
-                .bind(&member.role)
-                .bind(&member.responsibilities)
-                .bind(&member.system_prompt)
-                .bind(workspace.connector_id)
-                .execute(&mut *tx)
-                .await
-                .map_err(map_db)?;
-                id
-            } else {
-                let agent_id = Id::new();
-                sqlx::query(
-                    r#"
-                    INSERT INTO agents (
-                        id, name, role, responsibilities, system_prompt,
-                        connector, model_provider, model, enabled, preset_source
-                    )
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-                    "#,
-                )
                 .bind(agent_id)
-                .bind(&member.role)
-                .bind(&member.role)
-                .bind(&member.responsibilities)
-                .bind(&member.system_prompt)
-                .bind(workspace.connector_id)
-                .bind(None::<String>)
-                .bind(None::<String>)
-                .bind(true)
-                .bind(&member.key)
+                .bind(&resolved.connector_id)
+                .bind(&resolved.model_provider)
+                .bind(&resolved.model)
                 .execute(&mut *tx)
                 .await
                 .map_err(map_db)?;
-                agent_id
-            };
 
-            if !member.default_plugins.is_empty() {
-                sqlx::query(
-                    r#"
-                    INSERT INTO agent_plugins (agent_id, plugin_id)
-                    SELECT $1, id FROM plugins
-                    WHERE name = ANY($2) AND enabled AND status = 'ok' AND agent_access = 'explicit'
-                    ON CONFLICT DO NOTHING
-                    "#,
-                )
-                .bind(agent_id)
-                .bind(&member.default_plugins)
-                .execute(&mut *tx)
-                .await
-                .map_err(map_db)?;
+                agents.push(CreatedAgent {
+                    id: agent_id,
+                    name,
+                    preset_key: (*key).to_string(),
+                });
             }
+        } else {
+            // Create without a CLI: leave roster connector/model/enabled alone.
+            for key in STARTER_PRESET_KEYS {
+                let existing = sqlx::query(
+                    r#"
+                    SELECT id, name FROM agents
+                    WHERE preset_source = $1 AND archived_at IS NULL
+                    "#,
+                )
+                .bind(key)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(map_db)?;
 
-            agents.push(CreatedAgent {
-                id: agent_id,
-                name: member.role.clone(),
-                preset_key: member.key.clone(),
-            });
+                let Some(row) = existing else {
+                    return Err(InitError::MissingRoster);
+                };
+                agents.push(CreatedAgent {
+                    id: row.get("id"),
+                    name: row.get("name"),
+                    preset_key: (*key).to_string(),
+                });
+            }
         }
 
         tx.commit().await.map_err(map_db)?;
@@ -359,40 +409,109 @@ impl<'a> InitWizardService<'a> {
             board_id,
             repository_id,
             agents,
+            connectors_to_enable,
         })
     }
+}
 
-    async fn load_members(&self) -> Result<Vec<LoadedMember>, InitError> {
-        let mut loaded = Vec::with_capacity(STARTER_PRESET_KEYS.len());
-        for key in STARTER_PRESET_KEYS {
-            let row = sqlx::query(
-                r#"
-                SELECT role, responsibilities, default_plugins
-                FROM agent_presets
-                WHERE key = $1
-                "#,
-            )
-            .bind(key)
-            .fetch_optional(self.pool)
-            .await?;
-            let Some(row) = row else {
-                return Err(InitError::PresetUnavailable);
-            };
-            let Some(system_prompt) = self.templates.get(*key) else {
-                return Err(InitError::PresetUnavailable);
-            };
-            if system_prompt.trim().is_empty() {
-                return Err(InitError::PresetUnavailable);
-            }
-            loaded.push(LoadedMember {
-                key: (*key).to_string(),
-                role: row.get("role"),
-                responsibilities: row.get("responsibilities"),
-                default_plugins: row.get("default_plugins"),
-                system_prompt: system_prompt.clone(),
-            });
+/// Build a team assignment after the API has confirmed the connector is Ready.
+pub fn team_assignment(
+    connector_id: &str,
+    model_provider: Option<String>,
+    model: Option<String>,
+) -> Result<TeamAssignment, InitError> {
+    let (model_provider, model) = normalize_model(model_provider, model)?;
+    Ok(TeamAssignment {
+        connector_id: connector_id.to_string(),
+        model_provider,
+        model,
+    })
+}
+
+fn validate_overrides(
+    overrides: &[MemberOverrideInput],
+) -> Result<HashMap<String, &MemberOverrideInput>, InitError> {
+    let mut map = HashMap::new();
+    let mut seen = HashSet::new();
+    for item in overrides {
+        let key = item.preset_key.trim();
+        if key.is_empty() {
+            return Err(InitError::Validation("preset_key"));
         }
-        Ok(loaded)
+        if !STARTER_PRESET_KEYS.contains(&key) {
+            return Err(InitError::Validation("preset_key"));
+        }
+        if !seen.insert(key.to_string()) {
+            return Err(InitError::Validation("preset_key"));
+        }
+        normalize_model(item.model_provider.clone(), item.model.clone())?;
+        map.insert(key.to_string(), item);
+    }
+    Ok(map)
+}
+
+fn resolve_assignment(
+    team: &TeamAssignment,
+    member_override: Option<&MemberOverrideInput>,
+) -> TeamAssignment {
+    let Some(item) = member_override else {
+        return team.clone();
+    };
+    let connector_id = item
+        .connector_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(team.connector_id.as_str())
+        .to_string();
+
+    // Omitted model fields inherit the team. Explicit empty clears to CLI default.
+    let (model_provider, model) = match (&item.model_provider, &item.model) {
+        (None, None) => (team.model_provider.clone(), team.model.clone()),
+        (provider, model) => {
+            let provider = provider
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string);
+            let model = model
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string);
+            match (provider, model) {
+                (None, None) => (None, None),
+                (Some(p), Some(m)) => (Some(p), Some(m)),
+                // Partial pairs were rejected in validate_overrides; treat as CLI default.
+                _ => (None, None),
+            }
+        }
+    };
+
+    TeamAssignment {
+        connector_id,
+        model_provider,
+        model,
+    }
+}
+
+fn normalize_model(
+    model_provider: Option<String>,
+    model: Option<String>,
+) -> Result<(Option<String>, Option<String>), InitError> {
+    let provider = model_provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let model = model
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    match (&provider, &model) {
+        (None, None) | (Some(_), Some(_)) => Ok((provider, model)),
+        _ => Err(InitError::Validation("model")),
     }
 }
 
@@ -507,5 +626,43 @@ mod tests {
                 },
             ])
         );
+    }
+
+    #[test]
+    fn override_inherits_omitted_model_fields() {
+        let team = TeamAssignment {
+            connector_id: "claude-code".into(),
+            model_provider: Some("anthropic".into()),
+            model: Some("opus".into()),
+        };
+        let item = MemberOverrideInput {
+            preset_key: "qc".into(),
+            connector_id: Some("codex".into()),
+            model_provider: None,
+            model: None,
+        };
+        let resolved = resolve_assignment(&team, Some(&item));
+        assert_eq!(resolved.connector_id, "codex");
+        assert_eq!(resolved.model_provider.as_deref(), Some("anthropic"));
+        assert_eq!(resolved.model.as_deref(), Some("opus"));
+    }
+
+    #[test]
+    fn override_empty_model_clears_to_cli_default() {
+        let team = TeamAssignment {
+            connector_id: "claude-code".into(),
+            model_provider: Some("anthropic".into()),
+            model: Some("opus".into()),
+        };
+        let item = MemberOverrideInput {
+            preset_key: "qc".into(),
+            connector_id: None,
+            model_provider: Some(String::new()),
+            model: Some(String::new()),
+        };
+        let resolved = resolve_assignment(&team, Some(&item));
+        assert_eq!(resolved.connector_id, "claude-code");
+        assert!(resolved.model_provider.is_none());
+        assert!(resolved.model.is_none());
     }
 }

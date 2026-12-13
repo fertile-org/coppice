@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../components/ToastProvider';
@@ -53,32 +53,60 @@ function renderWizard() {
   return { onSkip, onCreated };
 }
 
+function defaultFetchMock(path: string, init?: RequestInit) {
+  if (path === '/api/repos/inspect-path') return jsonResponse(inspectedReady);
+  if (path === '/api/init' && init?.method === 'POST') {
+    return jsonResponse({
+      boardId: '00000000-0000-4000-8000-0000000000b1',
+      repositoryId: '00000000-0000-4000-8000-0000000000b2',
+      connectorId: 'claude-code',
+      connectorDisplayName: 'Claude Code',
+      connectorTurnedOn: true,
+      agents: [],
+    });
+  }
+  if (path === '/api/init') return jsonResponse(previewReady);
+  if (path === '/api/connectors') {
+    return jsonResponse({
+      items: [{ id: 'claude-code', displayName: 'Claude Code', readiness: 'ready', enabled: true }],
+    });
+  }
+  if (path.match(/\/api\/tools\/connectors\/[^/]+$/) && init?.method === 'PATCH') {
+    return jsonResponse({
+      id: 'claude-code',
+      displayName: 'Claude Code',
+      enabled: true,
+      cli: { found: true, path: '/usr/bin/claude', probe: { status: 'ok', detail: '1.0' } },
+      auth: { status: 'detected', envSet: [], pathsFound: [] },
+      authHint: '',
+      docsUrl: '',
+      lastRun: null,
+      lastCheck: null,
+      probedAt: '2026-10-03T10:00:00Z',
+      readiness: 'ready',
+    });
+  }
+  if (path.includes('/model-providers') && !path.includes('/models')) {
+    return jsonResponse({ items: [{ id: 'anthropic' }] });
+  }
+  if (path.includes('/models')) {
+    return jsonResponse({
+      items: [
+        { id: 'claude-opus', name: 'claude-opus' },
+        { id: 'claude-sonnet', name: 'claude-sonnet' },
+      ],
+    });
+  }
+  return jsonResponse([]);
+}
+
 describe('InitWizard', () => {
   const fetchMock = vi.fn();
 
   beforeEach(() => {
     localStorage.clear();
     fetchMock.mockReset();
-    fetchMock.mockImplementation((path: string, init?: RequestInit) => {
-      if (path === '/api/repos/inspect-path') return jsonResponse(inspectedReady);
-      if (path === '/api/init' && init?.method === 'POST') {
-        return jsonResponse({
-          boardId: '00000000-0000-4000-8000-0000000000b1',
-          repositoryId: '00000000-0000-4000-8000-0000000000b2',
-          connectorId: 'claude-code',
-          connectorDisplayName: 'Claude Code',
-          connectorTurnedOn: true,
-          agents: [],
-        });
-      }
-      if (path === '/api/init') return jsonResponse(previewReady);
-      if (path === '/api/connectors') {
-        return jsonResponse({
-          items: [{ id: 'claude-code', displayName: 'Claude Code', readiness: 'ready' }],
-        });
-      }
-      return jsonResponse([]);
-    });
+    fetchMock.mockImplementation(defaultFetchMock);
     vi.stubGlobal('fetch', fetchMock);
     window.coppiceDesktop = {
       pickDirectory: () => Promise.resolve('/tmp/demo'),
@@ -137,11 +165,47 @@ describe('InitWizard', () => {
     });
   });
 
-  it('keeps Create off while no CLI is ready and lists each CLI status', async () => {
+  it('sends apply-all model fields and a per-member override', async () => {
+    const { onCreated } = await goToTeamStep();
+    const model = await screen.findByLabelText(INIT_COPY.model);
+    await waitFor(() => expect(model).not.toBeDisabled());
+    fireEvent.change(model, {
+      target: { value: `${'anthropic'}\u001fclaude-opus` },
+    });
+
+    fireEvent.click(screen.getByText(INIT_COPY.customizePerMember));
+    const qcModel = screen.getByLabelText('QC model');
+    fireEvent.change(qcModel, {
+      target: { value: `${'anthropic'}\u001fclaude-sonnet` },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: INIT_COPY.create }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+    const body = JSON.parse(String(postCall()?.[1]?.body));
+    expect(body.connectorId).toBe('claude-code');
+    expect(body.modelProvider).toBe('anthropic');
+    expect(body.model).toBe('claude-opus');
+    expect(body.memberOverrides).toEqual([
+      {
+        presetKey: 'qc',
+        modelProvider: 'anthropic',
+        model: 'claude-sonnet',
+      },
+    ]);
+  });
+
+  it('creates without a CLI when none are ready', async () => {
     fetchMock.mockImplementation((path: string, init?: RequestInit) => {
       if (path === '/api/repos/inspect-path') return jsonResponse(inspectedReady);
       if (path === '/api/init' && init?.method === 'POST') {
-        return jsonResponse({ code: 'none_ready' }, 409);
+        return jsonResponse({
+          boardId: '00000000-0000-4000-8000-0000000000b1',
+          repositoryId: '00000000-0000-4000-8000-0000000000b2',
+          connectorId: '',
+          connectorDisplayName: '',
+          connectorTurnedOn: false,
+          agents: [],
+        });
       }
       if (path === '/api/init') {
         return jsonResponse({ ...previewReady, status: 'none', connectors: [] });
@@ -174,7 +238,7 @@ describe('InitWizard', () => {
       }
       return jsonResponse([]);
     });
-    await goToTeamStep();
+    const { onCreated } = await goToTeamStep();
     expect(await screen.findByText(INIT_COPY.noReady)).toBeInTheDocument();
     expect(screen.getByText('Found, not signed in')).toBeInTheDocument();
     expect(
@@ -191,8 +255,13 @@ describe('InitWizard', () => {
     expect(screen.queryByLabelText('Agent CLI')).not.toBeInTheDocument();
     const install = screen.getByRole('link', { name: INIT_COPY.installGuide });
     expect(install).toHaveAttribute('href', 'https://getcoppice.app/docs/providers');
-    expect(screen.getByRole('button', { name: INIT_COPY.create })).toBeDisabled();
-    expect(postCount()).toBe(0);
+    const create = screen.getByRole('button', { name: INIT_COPY.createWithoutCli });
+    expect(create).toBeEnabled();
+    fireEvent.click(create);
+    await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+    const body = JSON.parse(String(postCall()?.[1]?.body));
+    expect(body.connectorId).toBeUndefined();
+    expect(body.memberOverrides).toBeUndefined();
   });
 
   it('Check again refreshes status and enables Create once a CLI is ready', async () => {
@@ -250,6 +319,22 @@ describe('InitWizard', () => {
             found: false,
           }),
         );
+      }
+      if (path.match(/\/api\/tools\/connectors\/[^/]+$/) && init?.method === 'PATCH') {
+        return jsonResponse(
+          toolConnectorStatus({
+            id: 'claude-code',
+            displayName: 'Claude Code',
+            readiness: 'ready',
+            found: true,
+          }),
+        );
+      }
+      if (path.includes('/model-providers') && !path.includes('/models')) {
+        return jsonResponse({ items: [{ id: 'anthropic' }] });
+      }
+      if (path.includes('/models')) {
+        return jsonResponse({ items: [{ id: 'claude-opus', name: 'claude-opus' }] });
       }
       return jsonResponse([]);
     });
@@ -323,6 +408,22 @@ describe('InitWizard', () => {
         });
       }
       if (path === '/api/connectors') return jsonResponse({ items: [] });
+      if (path.match(/\/api\/tools\/connectors\/[^/]+$/) && init?.method === 'PATCH') {
+        return jsonResponse(
+          toolConnectorStatus({
+            id: 'cursor',
+            displayName: 'Cursor',
+            readiness: 'ready',
+            found: true,
+          }),
+        );
+      }
+      if (path.includes('/model-providers') && !path.includes('/models')) {
+        return jsonResponse({ items: [{ id: 'cursor' }] });
+      }
+      if (path.includes('/models')) {
+        return jsonResponse({ items: [{ id: 'composer', name: 'composer' }] });
+      }
       return jsonResponse([]);
     });
     const { onCreated } = renderWizard();
@@ -333,14 +434,25 @@ describe('InitWizard', () => {
     fireEvent.click(screen.getByRole('button', { name: INIT_COPY.next }));
     const cli = await screen.findByLabelText('Agent CLI');
     expect(cli).toHaveValue('cursor');
-    expect(screen.getByText('They run on Cursor with its default model.')).toBeInTheDocument();
+    expect(screen.getByText(INIT_COPY.teamApplies)).toBeInTheDocument();
     fireEvent.change(cli, { target: { value: 'claude-code' } });
-    expect(screen.getByText('They run on Claude Code with its default model.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: INIT_COPY.create }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
     const body = JSON.parse(String(postCall()?.[1]?.body));
     expect(body.connectorId).toBe('claude-code');
     expect(screen.queryByText('That folder is already registered.')).not.toBeInTheDocument();
+  });
+
+  it('keeps Create enabled when model listing fails', async () => {
+    fetchMock.mockImplementation((path: string, init?: RequestInit) => {
+      if (path.includes('/models')) return jsonResponse({ error: 'boom' }, 500);
+      return defaultFetchMock(path, init);
+    });
+    await goToTeamStep();
+    expect(
+      await screen.findByText("Couldn't get Claude Code's models. Using Claude Code's default for now."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: INIT_COPY.create })).toBeEnabled();
   });
 });
 
@@ -355,6 +467,7 @@ function connectorItem(overrides: {
     console: 'structured',
     caps: { readOnlyTools: false, chatResume: false },
     readiness: overrides.readiness ?? null,
+    enabled: true,
   };
 }
 
@@ -466,13 +579,15 @@ describe('InitWizardOffer', () => {
   beforeEach(() => {
     localStorage.clear();
     fetchMock.mockReset();
-    fetchMock.mockImplementation((path: string) => {
+    fetchMock.mockImplementation((path: string, init?: RequestInit) => {
       if (path === '/api/boards') return jsonResponse([]);
       if (path === '/api/repos') return jsonResponse([]);
-      if (path === '/api/agents') return jsonResponse({ items: [] });
-      if (path === '/api/init') return jsonResponse(previewReady);
-      if (path === '/api/connectors') return jsonResponse({ items: [] });
-      return jsonResponse([]);
+      if (path === '/api/agents') {
+        return jsonResponse({
+          items: [{ id: 'a1', name: 'PM', role: 'PM', presetSource: 'pm' }],
+        });
+      }
+      return defaultFetchMock(path, init);
     });
     vi.stubGlobal('fetch', fetchMock);
   });
@@ -481,27 +596,33 @@ describe('InitWizardOffer', () => {
     vi.unstubAllGlobals();
   });
 
-  it('opens as a welcome page on an empty desktop workspace', async () => {
+  it('opens as a welcome page on an empty desktop workspace even when agents exist', async () => {
     renderOffer(true);
-    expect(await screen.findByRole('heading', { name: INIT_COPY.title })).toBeInTheDocument();
+    expect(await screen.findByTestId('init-intro')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: INIT_COPY.introSlide1Title })).toBeInTheDocument();
     expect(screen.getByTestId('init-offer')).toHaveAttribute('data-open', 'yes');
     expect(screen.getByTestId('init-offer')).toHaveAttribute('data-settled', 'yes');
     expect(screen.getByTestId('init-welcome')).toBeInTheDocument();
     expect(screen.queryByTestId('init-cover')).not.toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('init-wizard-card')).not.toBeInTheDocument();
+  });
+
+  it('Skip intro lands on the repository step without setting the flag', async () => {
+    renderOffer(true);
+    fireEvent.click(await screen.findByRole('button', { name: INIT_COPY.skipIntro }));
+    expect(await screen.findByTestId('init-wizard-card')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: INIT_COPY.repository })).toBeInTheDocument();
+    expect(localStorage.getItem('coppice.initWizard')).toBeNull();
   });
 
   it('shows a cover while checks load so the home page never flashes first', async () => {
     const boards = deferredJson([]);
     const repos = deferredJson([]);
-    const agents = deferredJson({ items: [] });
-    fetchMock.mockImplementation((path: string) => {
+    fetchMock.mockImplementation((path: string, init?: RequestInit) => {
       if (path === '/api/boards') return boards.promise;
       if (path === '/api/repos') return repos.promise;
-      if (path === '/api/agents') return agents.promise;
-      if (path === '/api/init') return jsonResponse(previewReady);
-      if (path === '/api/connectors') return jsonResponse({ items: [] });
-      return jsonResponse([]);
+      return defaultFetchMock(path, init);
     });
     renderOffer(true);
     expect(screen.getByTestId('init-cover')).toBeInTheDocument();
@@ -511,16 +632,17 @@ describe('InitWizardOffer', () => {
 
     boards.resolve();
     repos.resolve();
-    agents.resolve();
     expect(await screen.findByTestId('init-welcome')).toBeInTheDocument();
     expect(screen.queryByTestId('init-cover')).not.toBeInTheDocument();
     expect(screen.getByTestId('init-offer')).toHaveAttribute('data-settled', 'yes');
     expect(screen.getByTestId('init-offer')).toHaveAttribute('data-open', 'yes');
   });
 
-  it('leaves the welcome page when setup is skipped', async () => {
+  it('leaves the welcome page when setup is skipped after the intro', async () => {
     renderOffer(true);
-    fireEvent.click(await screen.findByRole('button', { name: INIT_COPY.skip }));
+    fireEvent.click(await screen.findByRole('button', { name: INIT_COPY.skipIntro }));
+    const card = await screen.findByTestId('init-wizard-card');
+    fireEvent.click(within(card).getByRole('button', { name: INIT_COPY.skip }));
     await waitFor(() => expect(screen.queryByTestId('init-welcome')).not.toBeInTheDocument());
     expect(localStorage.getItem('coppice.initWizard')).toBe('skipped');
   });
@@ -529,7 +651,6 @@ describe('InitWizardOffer', () => {
     fetchMock.mockImplementation((path: string) => {
       if (path === '/api/boards') return jsonResponse([]);
       if (path === '/api/repos') return jsonResponse([{ id: 'repo-1' }]);
-      if (path === '/api/agents') return jsonResponse({ items: [] });
       return jsonResponse([]);
     });
     renderOffer(true);
@@ -545,7 +666,6 @@ describe('InitWizardOffer', () => {
     fetchMock.mockImplementation((path: string) => {
       if (path === '/api/boards') return jsonResponse([{ id: 'board-1', name: 'Main' }]);
       if (path === '/api/repos') return jsonResponse([]);
-      if (path === '/api/agents') return jsonResponse({ items: [] });
       return jsonResponse([]);
     });
     renderOffer(true);
@@ -561,7 +681,6 @@ describe('InitWizardOffer', () => {
     fetchMock.mockImplementation((path: string) => {
       if (path === '/api/boards') return jsonResponse([]);
       if (path === '/api/repos') return jsonResponse({ error: 'boom' }, 500);
-      if (path === '/api/agents') return jsonResponse({ items: [] });
       return jsonResponse([]);
     });
     renderOffer(true);
@@ -575,7 +694,7 @@ describe('InitWizardOffer', () => {
 
   it('stays closed outside the desktop app', () => {
     renderOffer(false);
-    expect(screen.queryByRole('heading', { name: INIT_COPY.title })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: INIT_COPY.welcomeTitle })).not.toBeInTheDocument();
     expect(screen.queryByTestId('init-offer')).not.toBeInTheDocument();
     expect(screen.queryByTestId('init-cover')).not.toBeInTheDocument();
   });
