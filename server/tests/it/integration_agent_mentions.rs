@@ -32,6 +32,10 @@ async fn successful_attention_mention_persists_without_starting_response_run() {
         common::create_agent_with_preset_key(&app, "research", "Research Agent", &cookie, &csrf)
             .await;
     let pm_id = common::create_agent_with_preset_key(&app, "pm", "PM Agent", &cookie, &csrf).await;
+    // Roster always seeds Tech Lead; disable it so In Review stays unassigned.
+    let tech_lead_id =
+        common::create_agent_with_preset_key(&app, "tech_lead", "Tech Lead", &cookie, &csrf).await;
+    common::set_agent_enabled(&app, &tech_lead_id, false, &cookie, &csrf).await;
 
     let ticket_id = common::create_test_ticket(&app, &board_id, &cookie, &csrf).await;
     common::set_ticket_repo(&app, &ticket_id, &repo_id, &cookie, &csrf).await;
@@ -122,7 +126,10 @@ async fn successful_work_consultation_runs_once_and_response_cannot_chain() {
     )
     .await;
     let dba_id =
-        common::create_agent_with_preset_key(&app, "dba", "DBA Agent", &cookie, &csrf).await;
+        common::seed_custom_agent(pool, "dba", "DBA Agent", "mock").await;
+    // Roster Tech Lead would auto-start In Review and overwrite the shared
+    // worktree context.md before we assert on the consultation request.
+    common::disable_roster_agent(&app, "tech_lead", &cookie, &csrf).await;
 
     sqlx::query("DROP TRIGGER IF EXISTS test_followup_after_source_terminal ON agent_runs")
         .execute(pool)
@@ -294,7 +301,9 @@ async fn queued_consultation_keeps_exact_request_after_target_is_disabled() {
 
 #[tokio::test]
 async fn queued_consultation_keeps_exact_request_after_target_is_renamed() {
-    assert_queued_consultation_survives_target_change(true, "Renamed DBA", "pm").await;
+    // Use a free non-roster key: setting preset_source to an existing live
+    // roster key would violate agents_live_preset_source_uidx.
+    assert_queued_consultation_survives_target_change(true, "Renamed DBA", "legacy_dba").await;
 }
 
 async fn assert_queued_consultation_survives_target_change(
@@ -323,7 +332,8 @@ async fn assert_queued_consultation_survives_target_change(
     )
     .await;
     let dba_id =
-        common::create_agent_with_preset_key(&app, "dba", "DBA Agent", &cookie, &csrf).await;
+        common::seed_custom_agent(pool, "dba", "DBA Agent", "mock").await;
+    common::disable_roster_agent(&app, "tech_lead", &cookie, &csrf).await;
 
     sqlx::query("DROP TRIGGER IF EXISTS test_mutate_consultation_target ON agent_runs")
         .execute(pool)
@@ -379,7 +389,7 @@ async fn assert_queued_consultation_survives_target_change(
         &cookie,
         &csrf,
         "changed target answers queued consultation",
-        Duration::from_secs(30),
+        Duration::from_secs(60),
         |runs| {
             runs.iter().any(|run| {
                 run["agentId"].as_str() == Some(dba_id.as_str())

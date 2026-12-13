@@ -2170,6 +2170,7 @@ mod tests {
             browser_site_allowlist: vec![],
             enabled: true,
             preset_source: preset_source.map(str::to_string),
+            archived_at: None,
             created_at: OffsetDateTime::now_utc(),
             updated_at: OffsetDateTime::now_utc(),
         }

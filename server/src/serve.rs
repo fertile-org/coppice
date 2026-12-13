@@ -406,6 +406,39 @@ pub async fn serve(
         db: Some(db),
     });
     {
+        let pool = state.db.as_ref().expect("db");
+        let fallback = crate::services::agent_roster::RosterPrimary {
+            #[cfg(feature = "mock-provider")]
+            connector: coppice_connectors::MOCK.to_string(),
+            #[cfg(not(feature = "mock-provider"))]
+            connector: coppice_connectors::all()
+                .iter()
+                .map(|d| d.id)
+                .find(|id| *id != coppice_connectors::MOCK)
+                .unwrap_or(coppice_connectors::CLAUDE_CODE)
+                .to_string(),
+            model_provider: None,
+            model: None,
+        };
+        let primary = crate::services::agent_roster::resolve_roster_primary(pool, fallback)
+            .await
+            .unwrap_or_else(|err| {
+                tracing::warn!(error = %err, "could not resolve roster primary connector");
+                crate::services::agent_roster::RosterPrimary {
+                    connector: coppice_connectors::CLAUDE_CODE.to_string(),
+                    model_provider: None,
+                    model: None,
+                }
+            });
+        crate::services::agent_roster::reconcile_agent_roster(
+            pool,
+            &state.agent_templates,
+            &primary,
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("agent roster reconcile failed: {e}"))?;
+    }
+    {
         // Runs and agent health wait for this instead of calling an
         // Automatic connector turned off (`ConnectorsRuntime::registry_for`).
         state.connectors.begin_readiness_check();

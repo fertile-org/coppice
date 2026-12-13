@@ -83,17 +83,12 @@ function settings(compactionAgent: Agent | null): KnowledgeSettings {
   };
 }
 
-function renderCard(agents: Agent[], { hash = '', onCreateAgent = vi.fn() } = {}) {
+function renderCard(agents: Agent[], { hash = '' } = {}) {
   render(
     <MemoryRouter initialEntries={[`/agents${hash}`]}>
-      <KnowledgeCompactionCard
-        agents={agents}
-        canCreateAgent
-        onCreateAgent={onCreateAgent}
-      />
+      <KnowledgeCompactionCard agents={agents} />
     </MemoryRouter>,
   );
-  return { onCreateAgent };
 }
 
 beforeEach(() => {
@@ -105,14 +100,6 @@ beforeEach(() => {
 });
 
 describe('KnowledgeCompactionCard', () => {
-  it('asks for an agent first when none exist', () => {
-    const { onCreateAgent } = renderCard([]);
-    expect(screen.getByLabelText('Compaction agent')).toBeDisabled();
-    expect(screen.getByText('Create an agent first.')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'New agent' }));
-    expect(onCreateAgent).toHaveBeenCalled();
-  });
-
   it('defaults to off and saves the chosen agent', async () => {
     renderCard([reviewer, coder]);
     const select = screen.getByLabelText('Compaction agent');

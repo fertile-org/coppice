@@ -1,25 +1,29 @@
 use crate::domain::Id;
 use std::cmp::Ordering;
 use time::OffsetDateTime;
-// Board order for preset roles. A new preset seed must be added here, or it sorts as custom.
-const PRESET_ORDER: [&str; 10] = [
+
+/// Fixed live roster keys, board order. Wizard, reconcile, and sort share this.
+pub const ROSTER_PRESET_KEYS: &[&str] = &[
     "pm",
     "tech_lead",
     "backend_engineer",
     "frontend_engineer",
     "qc",
-    "reviewer",
-    "security",
-    "dba",
-    "devops",
     "research",
+    "devops",
+    "content_writer",
 ];
-const CUSTOM_PRESET_RANK: u8 = PRESET_ORDER.len() as u8;
+
+const CUSTOM_PRESET_RANK: u8 = ROSTER_PRESET_KEYS.len() as u8;
 
 pub fn preset_rank(preset_source: Option<&str>) -> u8 {
     preset_source
-        .and_then(|key| PRESET_ORDER.iter().position(|preset| *preset == key))
+        .and_then(|key| ROSTER_PRESET_KEYS.iter().position(|preset| *preset == key))
         .map_or(CUSTOM_PRESET_RANK, |index| index as u8)
+}
+
+pub fn is_roster_preset(key: &str) -> bool {
+    ROSTER_PRESET_KEYS.contains(&key)
 }
 
 pub fn compare_agents_for_board(a: &Agent, b: &Agent) -> Ordering {
@@ -95,8 +99,15 @@ pub struct Agent {
     pub browser_site_allowlist: Vec<String>,
     pub enabled: bool,
     pub preset_source: Option<String>,
+    pub archived_at: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
+}
+
+impl Agent {
+    pub fn is_archived(&self) -> bool {
+        self.archived_at.is_some()
+    }
 }
 
 #[cfg(test)]
@@ -118,6 +129,7 @@ mod tests {
             browser_site_allowlist: vec![],
             enabled: true,
             preset_source: preset.map(str::to_string),
+            archived_at: None,
             created_at: OffsetDateTime::from_unix_timestamp(created_at).unwrap(),
             updated_at: OffsetDateTime::from_unix_timestamp(created_at).unwrap(),
         }
@@ -128,20 +140,22 @@ mod tests {
         assert_eq!(preset_rank(Some("pm")), 0);
         assert_eq!(preset_rank(Some("tech_lead")), 1);
         assert_eq!(preset_rank(Some("backend_engineer")), 2);
-        assert_eq!(preset_rank(Some("research")), 9);
+        assert_eq!(preset_rank(Some("research")), 5);
+        assert_eq!(preset_rank(Some("content_writer")), 7);
     }
 
     #[test]
     fn unknown_and_missing_presets_rank_last() {
         assert_eq!(preset_rank(Some("renamed_engineer")), CUSTOM_PRESET_RANK);
         assert_eq!(preset_rank(None), CUSTOM_PRESET_RANK);
+        assert_eq!(preset_rank(Some("reviewer")), CUSTOM_PRESET_RANK);
     }
 
     #[test]
     fn compare_orders_by_role_then_creation_then_id() {
         let mut agents = vec![
             agent(1, "Custom Zed", None, 10),
-            agent(2, "Research", Some("research"), 10),
+            agent(2, "Researcher", Some("research"), 10),
             agent(3, "Backend Engineer", Some("backend_engineer"), 30),
             agent(4, "Backend Engineer", Some("backend_engineer"), 20),
             agent(5, "PM", Some("pm"), 10),

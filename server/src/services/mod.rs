@@ -1,6 +1,7 @@
 pub mod accept_service;
 pub mod agent_health;
 pub mod agent_request;
+pub mod agent_roster;
 pub mod agent_service;
 pub mod artifact_retention;
 pub mod artifact_service;

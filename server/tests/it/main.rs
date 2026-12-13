@@ -3,6 +3,7 @@ mod common;
 mod health;
 mod integration_acp;
 mod integration_agent_mentions;
+mod integration_agent_roster;
 mod integration_agent_runs;
 mod integration_agents;
 mod integration_attachments;

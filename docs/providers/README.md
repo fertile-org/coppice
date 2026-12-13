@@ -177,7 +177,7 @@ No real agent CLI runs in CI or automated tests. Output captured from a real CLI
 | `cargo test --features embedded-test-db -p coppice-server --test it integration_acp::` | The ACP client against `fake-opencode acp` scenarios: gateway, model, read-only refusal, resume, idle, cancel, oversized lines, early exit. `COPPICE_REAL_OPENCODE=1 … real_opencode -- --ignored` runs a read-only turn on the installed OpenCode 2 |
 | `cargo test --features embedded-test-db -p coppice-server --test it integration_connector_diagnostics::` | Connectors API and Test connection |
 
-To try a real CLI, run Coppice from source or in Docker, create an agent on that connector, and use **Test connection**.
+To try a real CLI, run Coppice from source or in Docker, set a roster agent to that connector, and use **Test connection**.
 
 ## Docker (optional, for development)
 

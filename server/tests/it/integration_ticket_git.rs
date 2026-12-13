@@ -237,6 +237,7 @@ async fn rebase_branch_conflict_aborts_and_leaves_clean_worktree() {
 
     let (_git_keep, _env, app, cookie, csrf, ticket_id, local_path, worktree_path) =
         setup_repo_ticket_and_worktree().await;
+    common::disable_all_roster_agents(&app, &cookie, &csrf).await;
 
     // Divergent edits to README.md on main vs ticket branch.
     std::fs::write(local_path.join("README.md"), "# test\nmain side\n").expect("write main");
@@ -337,6 +338,7 @@ async fn merge_branch_conflict_aborts_and_leaves_branch_unchanged() {
 
     let (_git_keep, _env, app, cookie, csrf, ticket_id, local_path, worktree_path) =
         setup_repo_ticket_and_worktree().await;
+    common::disable_all_roster_agents(&app, &cookie, &csrf).await;
 
     std::fs::write(local_path.join("README.md"), "# test\nmain side\n").expect("write main");
     Command::new("git")

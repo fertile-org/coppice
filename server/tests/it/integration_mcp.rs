@@ -1034,11 +1034,10 @@ async fn boardless_chat_searches_knowledge_across_boards() {
     let url = serve(&fx).await;
     let home = fx.scope.board_id.unwrap();
     let other_board: Id = create_other_board(&fx).await.parse().unwrap();
-    let other_agent: Id =
-        common::create_test_agent_from_preset(&fx.app, "Other Agent", &fx.cookie, &fx.csrf)
-            .await
-            .parse()
-            .unwrap();
+    let other_agent: Id = common::seed_custom_agent(&fx.pool, "Research", "Other Agent", "mock")
+        .await
+        .parse()
+        .unwrap();
 
     seed_scoped_knowledge(
         &fx.pool,
@@ -1502,22 +1501,14 @@ async fn m06_smoke_fixture_logs_each_approved_revision_once() {
     let repo_id =
         common::register_test_repo(&app, &local_path.display().to_string(), &cookie, &csrf).await;
     let board_id = common::create_test_board(&app, &cookie, &csrf).await;
-    let created = app
-        .clone()
-        .oneshot(common::json_request(
-            "POST",
-            "/api/agents",
-            r#"{"name":"m06-knowledge-search-worker","role":"Research","systemPrompt":"Search project knowledge, then report.","connector":"mock"}"#,
-            &cookie,
-            &csrf,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(created.status(), 201);
-    let agent_id = common::json_body(created).await["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let pool = state.db.as_ref().unwrap();
+    let agent_id = common::seed_custom_agent(
+        pool,
+        "Research",
+        "m06-knowledge-search-worker",
+        "mock",
+    )
+    .await;
     let ticket_id = common::create_test_ticket(&app, &board_id, &cookie, &csrf).await;
     common::set_ticket_repo(&app, &ticket_id, &repo_id, &cookie, &csrf).await;
     common::assign_agent_to_ticket(&app, &ticket_id, &agent_id, &cookie, &csrf).await;

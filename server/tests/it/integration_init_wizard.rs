@@ -116,7 +116,7 @@ async fn hidden_outside_desktop_mode_and_creates_nothing() {
         .await
         .unwrap();
     assert_eq!(confirm.status(), axum::http::StatusCode::NOT_FOUND);
-    assert_eq!(counts(pool).await, (0, 0, 0, 0, 0));
+    assert_eq!(counts(pool).await, (0, 0, 8, 0, 0));
     assert_eq!(
         state.connector_probes.get(CLAUDE_CODE).unwrap().probed_at,
         OffsetDateTime::UNIX_EPOCH
@@ -158,7 +158,7 @@ async fn checking_and_not_ready_create_nothing_and_do_not_probe() {
     assert_eq!(confirm.status(), axum::http::StatusCode::CONFLICT);
     let body = common::json_body(confirm).await;
     assert_eq!(body["code"], "checking");
-    assert_eq!(counts(pool).await, (0, 0, 0, 0, 0));
+    assert_eq!(counts(pool).await, (0, 0, 8, 0, 0));
     assert!(state.connector_probes.get(CURSOR).is_none());
     assert_eq!(
         state.connector_probes.get(CLAUDE_CODE).unwrap().probed_at,
@@ -189,7 +189,7 @@ async fn checking_and_not_ready_create_nothing_and_do_not_probe() {
         .unwrap();
     assert_eq!(none.status(), axum::http::StatusCode::CONFLICT);
     assert_eq!(common::json_body(none).await["code"], "none_ready");
-    assert_eq!(counts(pool).await, (0, 0, 0, 0, 0));
+    assert_eq!(counts(pool).await, (0, 0, 8, 0, 0));
     assert_eq!(
         state.connector_probes.get(KILO_CODE).unwrap().readiness,
         Readiness::Found
@@ -229,7 +229,10 @@ async fn confirm_creates_repo_board_and_starter_team_without_a_run() {
             "tech_lead",
             "backend_engineer",
             "frontend_engineer",
-            "qc"
+            "qc",
+            "research",
+            "devops",
+            "content_writer",
         ]
     );
 
@@ -247,7 +250,7 @@ async fn confirm_creates_repo_board_and_starter_team_without_a_run() {
         .unwrap();
     assert_eq!(rejected.status(), axum::http::StatusCode::BAD_REQUEST);
     assert_eq!(common::json_body(rejected).await["code"], "not_git");
-    assert_eq!(counts(pool).await, (0, 0, 0, 0, 0));
+    assert_eq!(counts(pool).await, (0, 0, 8, 0, 0));
 
     let unknown = app
         .clone()
@@ -262,7 +265,7 @@ async fn confirm_creates_repo_board_and_starter_team_without_a_run() {
         .unwrap();
     assert_eq!(unknown.status(), axum::http::StatusCode::BAD_REQUEST);
     assert_eq!(common::json_body(unknown).await["code"], "unknown_preset");
-    assert_eq!(counts(pool).await, (0, 0, 0, 0, 0));
+    assert_eq!(counts(pool).await, (0, 0, 8, 0, 0));
 
     let created = app
         .clone()
@@ -279,8 +282,8 @@ async fn confirm_creates_repo_board_and_starter_team_without_a_run() {
     let created_json = common::json_body(created).await;
     assert_eq!(created_json["connectorId"], "claude-code");
     assert_eq!(created_json["connectorDisplayName"], "Claude Code");
-    assert_eq!(created_json["agents"].as_array().unwrap().len(), 5);
-    assert_eq!(counts(pool).await, (1, 1, 5, 0, 0));
+    assert_eq!(created_json["agents"].as_array().unwrap().len(), 8);
+    assert_eq!(counts(pool).await, (1, 1, 8, 0, 0));
     assert_eq!(
         state.connector_probes.get(CLAUDE_CODE).unwrap().probed_at,
         OffsetDateTime::UNIX_EPOCH
@@ -320,10 +323,13 @@ async fn confirm_creates_repo_board_and_starter_team_without_a_run() {
         keys,
         vec![
             "backend_engineer".to_string(),
+            "content_writer".to_string(),
+            "devops".to_string(),
             "frontend_engineer".to_string(),
             "pm".to_string(),
             "qc".to_string(),
-            "tech_lead".to_string()
+            "research".to_string(),
+            "tech_lead".to_string(),
         ]
     );
 
@@ -341,7 +347,7 @@ async fn confirm_creates_repo_board_and_starter_team_without_a_run() {
     assert_eq!(again.status(), axum::http::StatusCode::CREATED);
     let again_json = common::json_body(again).await;
     assert_eq!(again_json["repositoryId"], created_json["repositoryId"]);
-    assert_eq!(counts(pool).await, (1, 2, 10, 0, 0));
+    assert_eq!(counts(pool).await, (1, 2, 8, 0, 0));
     let stored_name: String = sqlx::query_scalar("SELECT name FROM repos")
         .fetch_one(pool)
         .await
@@ -364,7 +370,7 @@ async fn confirm_creates_repo_board_and_starter_team_without_a_run() {
         common::json_body(same_path_board).await["code"],
         "duplicate_board"
     );
-    assert_eq!(counts(pool).await, (1, 2, 10, 0, 0));
+    assert_eq!(counts(pool).await, (1, 2, 8, 0, 0));
 
     let other = git_repo();
     let duplicate_board = app
@@ -383,7 +389,7 @@ async fn confirm_creates_repo_board_and_starter_team_without_a_run() {
         common::json_body(duplicate_board).await["code"],
         "duplicate_board"
     );
-    assert_eq!(counts(pool).await, (1, 2, 10, 0, 0));
+    assert_eq!(counts(pool).await, (1, 2, 8, 0, 0));
 }
 
 #[tokio::test]
@@ -436,7 +442,7 @@ async fn picking_a_later_ready_cli_creates_the_team_on_it() {
         .unwrap();
     assert_eq!(rejected.status(), axum::http::StatusCode::BAD_REQUEST);
     assert_eq!(common::json_body(rejected).await["code"], "validation");
-    assert_eq!(counts(pool).await, (0, 0, 0, 0, 0));
+    assert_eq!(counts(pool).await, (0, 0, 8, 0, 0));
 
     let created = app
         .clone()
@@ -457,9 +463,9 @@ async fn picking_a_later_ready_cli_creates_the_team_on_it() {
         .fetch_all(pool)
         .await
         .unwrap();
-    assert_eq!(connectors.len(), 5);
+    assert_eq!(connectors.len(), 8);
     assert!(connectors
         .iter()
         .all(|connector| connector == "claude-code"));
-    assert_eq!(counts(pool).await, (1, 1, 5, 0, 0));
+    assert_eq!(counts(pool).await, (1, 1, 8, 0, 0));
 }

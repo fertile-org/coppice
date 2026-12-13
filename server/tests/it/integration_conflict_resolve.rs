@@ -295,9 +295,14 @@ async fn resolve_conflict_starts_one_run_and_ignores_a_second_request() {
     );
     assert!(conflict["conflict"]["unavailableReason"].is_null());
     assert_eq!(conflict["conflict"]["defaultAgentId"], agent_id);
-    assert_eq!(
-        conflict["conflict"]["agents"][0]["askLabel"],
-        coppice_server::copy::conflict::ask_to_resolve_label("Ada")
+    let agents = conflict["conflict"]["agents"].as_array().unwrap();
+    assert!(
+        agents.iter().any(|entry| {
+            entry["id"] == agent_id
+                && entry["askLabel"]
+                    == coppice_server::copy::conflict::ask_to_resolve_label("Ada")
+        }),
+        "Ada must appear among eligible resolvers: {agents:?}"
     );
     assert!(
         list_runs(&fx).await.is_empty(),
@@ -371,6 +376,7 @@ async fn resolve_conflict_is_refused_without_an_assignee() {
     }
 
     let fx = setup_ticket().await;
+    common::disable_all_roster_agents(&fx.app, &fx.cookie, &fx.csrf).await;
     diverge_readme(&fx.local_path, &fx.worktree_path);
     let conflict = rebase_conflict(&fx).await;
     assert_eq!(conflict["conflict"]["canAskAssignee"], false);
@@ -401,8 +407,14 @@ async fn resolve_conflict_is_refused_when_connector_is_not_ready() {
     }
 
     let fx = setup_ticket().await;
-    let agent_id = assign_ada(&fx).await;
     let pool = fx.state.db.clone().expect("pool");
+    // Researcher / FE / Tech Lead are also eligible resolvers with Ready mock.
+    common::disable_all_roster_agents(&fx.app, &fx.cookie, &fx.csrf).await;
+    // Role must contain "engineer" / "research" to be an eligible resolver.
+    let agent_id =
+        common::seed_custom_agent(&pool, "Backend Engineer", "Ada", "mock").await;
+    common::assign_agent_to_ticket(&fx.app, &fx.ticket_id, &agent_id, &fx.cookie, &fx.csrf)
+        .await;
     sqlx::query("UPDATE agents SET connector = 'cursor' WHERE id = $1")
         .bind(Id::parse_str(&agent_id).unwrap())
         .execute(&pool)
@@ -420,9 +432,14 @@ async fn resolve_conflict_is_refused_when_connector_is_not_ready() {
         conflict["conflict"]["askLabel"],
         coppice_server::copy::conflict::ask_to_resolve_label("Ada")
     );
-    assert_eq!(
-        conflict["conflict"]["agents"][0]["unavailableReason"],
-        coppice_server::copy::conflict::connector_not_ready_reason("Ada")
+    let agents = conflict["conflict"]["agents"].as_array().unwrap();
+    assert!(
+        agents.iter().any(|entry| {
+            entry["id"] == agent_id
+                && entry["unavailableReason"]
+                    == coppice_server::copy::conflict::connector_not_ready_reason("Ada")
+        }),
+        "Ada must be listed as connector-not-ready: {agents:?}"
     );
 
     let res = post_resolve(&fx).await;
@@ -1274,6 +1291,7 @@ async fn rebase_resolve_does_not_assign_the_picked_agent() {
     }
 
     let fx = setup_ticket().await;
+    common::disable_all_roster_agents(&fx.app, &fx.cookie, &fx.csrf).await;
     let frontend_id = common::create_agent_with_preset_key(
         &fx.app,
         "frontend_engineer",
@@ -1282,6 +1300,7 @@ async fn rebase_resolve_does_not_assign_the_picked_agent() {
         &fx.csrf,
     )
     .await;
+    common::set_agent_enabled(&fx.app, &frontend_id, true, &fx.cookie, &fx.csrf).await;
     diverge_readme(&fx.local_path, &fx.worktree_path);
     let conflict = rebase_conflict(&fx).await;
     assert_eq!(conflict["conflict"]["defaultAgentId"], frontend_id);

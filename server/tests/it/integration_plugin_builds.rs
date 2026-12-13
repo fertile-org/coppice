@@ -441,6 +441,7 @@ async fn plan_run_errors_when_no_ready_agent() {
     let _guard = common::DB_TEST_LOCK.lock().await;
     require_db!();
     let (_state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
+    common::disable_roster_agent(&app, "pm", &cookie, &csrf).await;
 
     let (status, created) = send(&app, "POST", "/api/plugin-builds", Value::Null, &cookie, &csrf)
         .await;
@@ -457,7 +458,7 @@ async fn plan_run_errors_when_no_ready_agent() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // No PM agent on the board.
+    // No enabled PM agent on the board.
     let (status, err) = send(
         &app,
         "POST",

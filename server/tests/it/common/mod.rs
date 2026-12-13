@@ -5,6 +5,7 @@ use axum::{
     Router,
 };
 use coppice_server::middleware::session::parse_session_cookie;
+use coppice_server::services::agent_service::AgentService;
 use coppice_server::services::connector_probe_service::ConnectorProbes;
 use coppice_server::services::worktree_admin_service::WorktreeSizeCache;
 use coppice_server::{db, AppConfig, AppState};
@@ -33,6 +34,7 @@ async fn prepare_test_pool() -> sqlx::PgPool {
         .await
         .expect("embedded test database (see docs/testing.md)");
     truncate_workspace(&pool).await;
+    reconcile_test_roster(&pool).await;
     pool
 }
 
@@ -52,6 +54,22 @@ pub async fn truncate_workspace(pool: &sqlx::PgPool) {
     db::truncate_test_workspace(pool)
         .await
         .expect("truncate workspace tables");
+}
+
+/// Seed the fixed 8-role roster after truncate (same as server startup).
+pub async fn reconcile_test_roster(pool: &sqlx::PgPool) {
+    // Prefer the repo templates so a desktop COPPICE_AGENT_TEMPLATES_DIR
+    // override (possibly missing new presets) cannot break CI/dev tests.
+    let dir = coppice_server::agent_templates::templates_dir_from(None);
+    let templates =
+        coppice_server::agent_templates::load(&dir).expect("load source agent templates");
+    coppice_server::services::agent_roster::reconcile_agent_roster(
+        pool,
+        &templates,
+        &coppice_server::services::agent_roster::mock_primary(),
+    )
+    .await
+    .expect("reconcile agent roster");
 }
 
 #[allow(dead_code)]
@@ -850,37 +868,40 @@ pub async fn create_agent_with_preset_key(
     cookie: &str,
     csrf: &str,
 ) -> String {
-    let presets_res = app
+    // Legacy reviewer fixtures map onto Tech Lead.
+    let preset_key = match preset_key {
+        "reviewer" => "tech_lead",
+        other => other,
+    };
+    let list_res = app
         .clone()
-        .oneshot(json_request("GET", "/api/agent-presets", "", cookie, csrf))
+        .oneshot(json_request("GET", "/api/agents", "", cookie, csrf))
         .await
         .unwrap();
-    assert_eq!(presets_res.status(), StatusCode::OK);
-
-    let presets: serde_json::Value = json_body(presets_res).await;
-    let preset_id = presets["items"]
+    assert_eq!(list_res.status(), StatusCode::OK);
+    let list: serde_json::Value = json_body(list_res).await;
+    let agent_id = list["items"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| item["key"].as_str() == Some(preset_key))
+        .find(|item| item["presetSource"].as_str() == Some(preset_key))
         .and_then(|item| item["id"].as_str())
-        .unwrap_or_else(|| panic!("preset {preset_key} not found"));
+        .unwrap_or_else(|| panic!("roster agent {preset_key} not found"))
+        .to_string();
 
-    let create_res = app
+    let patch_res = app
         .clone()
         .oneshot(json_request(
-            "POST",
-            "/api/agents",
-            &format!(r#"{{"name":"{name}","presetId":"{preset_id}"}}"#),
+            "PATCH",
+            &format!("/api/agents/{agent_id}"),
+            &format!(r#"{{"name":"{name}"}}"#),
             cookie,
             csrf,
         ))
         .await
         .unwrap();
-    assert_eq!(create_res.status(), StatusCode::CREATED);
-
-    let agent: serde_json::Value = json_body(create_res).await;
-    assert_eq!(agent["connector"].as_str().unwrap(), "mock");
+    assert_eq!(patch_res.status(), StatusCode::OK);
+    let agent: serde_json::Value = json_body(patch_res).await;
     agent["id"].as_str().unwrap().to_string()
 }
 
@@ -890,31 +911,100 @@ pub async fn create_test_agent_from_preset(
     cookie: &str,
     csrf: &str,
 ) -> String {
-    let presets_res = app
-        .clone()
-        .oneshot(json_request("GET", "/api/agent-presets", "", cookie, csrf))
+    // Implementer work fixtures need an engineer, not the PM.
+    create_agent_with_preset_key(app, "backend_engineer", name, cookie, csrf).await
+}
+
+/// Seed a non-roster agent (HTTP create is 403). Prefer a matching
+/// `agent_presets` row so `preset_source` / board key stay stable for fixtures.
+pub async fn seed_custom_agent(
+    pool: &sqlx::PgPool,
+    preset_or_key: &str,
+    name: &str,
+    connector: &str,
+) -> String {
+    let service = AgentService::new(pool);
+    let presets = service.list_presets().await.expect("list presets");
+    if let Some(preset) = presets.iter().find(|p| p.key == preset_or_key) {
+        let agent = service
+            .create_from_preset(
+                preset.id,
+                name,
+                "test prompt",
+                Some(connector),
+                None,
+                None,
+                None,
+                Some(true),
+            )
+            .await
+            .unwrap_or_else(|err| panic!("create_from_preset {preset_or_key}: {err}"));
+        return agent.id.to_string();
+    }
+    let agent = service
+        .create(
+            name,
+            preset_or_key,
+            &[],
+            "test prompt",
+            Some(connector),
+            None,
+            None,
+            None,
+            Some(true),
+        )
         .await
-        .unwrap();
-    assert_eq!(presets_res.status(), StatusCode::OK);
+        .unwrap_or_else(|err| panic!("create custom {preset_or_key}: {err}"));
+    agent.id.to_string()
+}
 
-    let presets: serde_json::Value = json_body(presets_res).await;
-    let preset_id = presets["items"][0]["id"].as_str().unwrap();
-
-    let create_res = app
+pub async fn set_agent_enabled(
+    app: &Router,
+    agent_id: &str,
+    enabled: bool,
+    cookie: &str,
+    csrf: &str,
+) {
+    let res = app
         .clone()
         .oneshot(json_request(
-            "POST",
-            "/api/agents",
-            &format!(r#"{{"name":"{name}","presetId":"{preset_id}"}}"#),
+            "PATCH",
+            &format!("/api/agents/{agent_id}"),
+            &format!(r#"{{"enabled":{enabled}}}"#),
             cookie,
             csrf,
         ))
         .await
         .unwrap();
-    assert_eq!(create_res.status(), StatusCode::CREATED);
+    assert_eq!(res.status(), StatusCode::OK);
+}
 
-    let agent: serde_json::Value = json_body(create_res).await;
-    agent["id"].as_str().unwrap().to_string()
+pub async fn disable_roster_agent(
+    app: &Router,
+    preset_key: &str,
+    cookie: &str,
+    csrf: &str,
+) -> String {
+    let id = create_agent_with_preset_key(app, preset_key, preset_key, cookie, csrf).await;
+    set_agent_enabled(app, &id, false, cookie, csrf).await;
+    id
+}
+
+/// Turn off every live roster agent so fixtures that need an empty board
+/// (or only custom agents) are not polluted by the fixed 8-role seed.
+pub async fn disable_all_roster_agents(app: &Router, cookie: &str, csrf: &str) {
+    for key in [
+        "pm",
+        "tech_lead",
+        "backend_engineer",
+        "frontend_engineer",
+        "qc",
+        "research",
+        "devops",
+        "content_writer",
+    ] {
+        disable_roster_agent(app, key, cookie, csrf).await;
+    }
 }
 
 pub async fn get_ticket(

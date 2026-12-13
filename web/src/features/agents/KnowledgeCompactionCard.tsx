@@ -48,12 +48,8 @@ function errorMessage(error: unknown): string {
 
 export function KnowledgeCompactionCard({
   agents,
-  canCreateAgent,
-  onCreateAgent,
 }: {
   agents: Agent[];
-  canCreateAgent: boolean;
-  onCreateAgent: () => void;
 }) {
   const { user } = useSession();
   const isAdmin = user?.role === 'admin';
@@ -180,21 +176,6 @@ export function KnowledgeCompactionCard({
               className="rounded-md bg-moss-600 px-4 py-2 font-body text-sm font-medium text-paper-50 shadow-sm transition-colors duration-fast hover:bg-moss-700 disabled:opacity-60"
             >
               {update.isPending ? 'Saving…' : 'Save'}
-            </button>
-          )}
-        </div>
-      )}
-
-      {settingsQuery.data && agents.length === 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-3">
-          <p className="font-body text-sm text-text-secondary">Create an agent first.</p>
-          {canCreateAgent && (
-            <button
-              type="button"
-              onClick={onCreateAgent}
-              className="rounded-md border border-border px-3 py-1.5 font-body text-sm font-medium text-text-secondary transition-colors duration-fast hover:text-text-primary"
-            >
-              New agent
             </button>
           )}
         </div>

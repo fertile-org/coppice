@@ -357,6 +357,7 @@ struct QuietReview {
     _git_dir: tempfile::TempDir,
     _worktrees: tempfile::TempDir,
     app: axum::Router,
+    pool: sqlx::PgPool,
     cookie: String,
     csrf: String,
     repo_id: String,
@@ -391,6 +392,7 @@ async fn setup_quiet_review(auto_start: bool) -> QuietReview {
         _git_dir: git_dir,
         _worktrees: worktrees,
         app,
+        pool: state.db.clone().expect("db"),
         cookie,
         csrf,
         repo_id,
@@ -685,14 +687,9 @@ async fn reassign_starts_a_run_only_outside_review_columns() {
         ),
     )
     .await;
-    let other_id = common::create_agent_with_preset_key(
-        &fx.app,
-        "backend_engineer",
-        "Ben",
-        &fx.cookie,
-        &fx.csrf,
-    )
-    .await;
+    common::disable_roster_agent(&fx.app, "tech_lead", &fx.cookie, &fx.csrf).await;
+    let other_id =
+        common::seed_custom_agent(&fx.pool, "Backend Engineer", "Ben", "mock").await;
     let runs_before = ticket_runs(&fx).await.len();
     let res = post_review(
         &fx,

@@ -20,21 +20,8 @@ async fn connect_ws(
     connect_async(request).await.expect("ws connect").0
 }
 
-async fn create_opencode_agent(app: &axum::Router, cookie: &str, csrf: &str) -> String {
-    let res = app
-        .clone()
-        .oneshot(common::json_request(
-            "POST",
-            "/api/agents",
-            r#"{"name":"OpenCode Bot","role":"Developer","systemPrompt":"You are a developer","connector":"opencode"}"#,
-            cookie,
-            csrf,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::CREATED);
-    let body: serde_json::Value = common::json_body(res).await;
-    body["id"].as_str().unwrap().to_string()
+async fn create_opencode_agent(pool: &sqlx::PgPool) -> String {
+    common::seed_custom_agent(pool, "Developer", "OpenCode Bot", "opencode").await
 }
 
 #[tokio::test]
@@ -48,7 +35,7 @@ async fn live_ws_replays_snapshot_when_no_registry() {
     coppice_server::workers::job_worker::spawn_workers(state.clone());
     let addr = common::spawn_test_server(app.clone()).await;
 
-    let agent_id = create_opencode_agent(&app, &cookie, &csrf).await;
+    let agent_id = create_opencode_agent(state.db.as_ref().unwrap()).await;
     let board_id = common::create_test_board(&app, &cookie, &csrf).await;
     let ticket_id = common::create_test_ticket(&app, &board_id, &cookie, &csrf).await;
     let (_git_dir, local_path) = common::create_temp_git_checkout();
@@ -128,7 +115,7 @@ async fn insert_running_opencode_run(
     cookie: &str,
     csrf: &str,
 ) -> (Id, tempfile::TempDir) {
-    let agent_id = create_opencode_agent(app, cookie, csrf).await;
+    let agent_id = create_opencode_agent(state.db.as_ref().unwrap()).await;
     let board_id = common::create_test_board(app, cookie, csrf).await;
     let ticket_id = common::create_test_ticket(app, &board_id, cookie, csrf).await;
     let (git_dir, local_path) = common::create_temp_git_checkout();

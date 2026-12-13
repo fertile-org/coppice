@@ -574,18 +574,12 @@ async fn killing_the_server_mid_run_blocks_on_the_next_launch() {
         .execute(&pool)
         .await
         .expect("board");
-    let agent_id = Id::new();
-    sqlx::query(
-        r#"
-        INSERT INTO agents (id, name, role, responsibilities, system_prompt, connector)
-        VALUES ($1, $2, 'worker', '{}', 'prompt', 'mock')
-        "#,
+    let agent_id: Id = sqlx::query_scalar(
+        "SELECT id FROM agents WHERE preset_source = 'backend_engineer' AND archived_at IS NULL LIMIT 1",
     )
-    .bind(agent_id)
-    .bind(format!("agent {agent_id}"))
-    .execute(&pool)
+    .fetch_one(&pool)
     .await
-    .expect("agent");
+    .expect("roster backend engineer");
     let ticket_id = Id::new();
     sqlx::query(
         r#"

@@ -206,7 +206,7 @@ async fn compaction_agent_accepts_a_cursor_agent() {
 }
 
 #[tokio::test]
-async fn deleting_the_compaction_agent_turns_compaction_off() {
+async fn api_delete_agent_is_forbidden_and_compaction_stays() {
     let _guard = common::DB_TEST_LOCK.lock().await;
     let (_state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
     let agent_id =
@@ -233,9 +233,11 @@ async fn deleting_the_compaction_agent_turns_compaction_off() {
         ))
         .await
         .unwrap();
-    assert!(response.status().is_success(), "{}", response.status());
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
     let settings = get_settings(&app, &cookie, &csrf).await;
-    assert!(settings["compactionAgentId"].is_null());
-    assert!(settings["compactionAgent"].is_null());
+    assert_eq!(
+        settings["compactionAgentId"].as_str().unwrap(),
+        agent_id.as_str()
+    );
 }

@@ -1397,7 +1397,11 @@ async fn detach_agent(
             .execute(&mut **tx)
             .await?;
         sqlx::query(
-            "INSERT INTO agent_plugins (agent_id, plugin_id) SELECT id, $1 FROM agents WHERE id <> $2",
+            r#"
+            INSERT INTO agent_plugins (agent_id, plugin_id)
+            SELECT id, $1 FROM agents
+            WHERE id <> $2 AND archived_at IS NULL
+            "#,
         )
         .bind(plugin_id)
         .bind(agent_id)

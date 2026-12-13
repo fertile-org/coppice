@@ -437,8 +437,8 @@ export function AgentForm({
           type="text"
           value={values.role}
           onChange={(e) => updateField('role', e.target.value)}
-          readOnly={mode === 'create'}
-          className="field-control w-full px-3 py-2 font-body text-sm"
+          readOnly
+          className="field-control w-full px-3 py-2 font-body text-sm read-only:bg-paper-100 read-only:text-text-secondary"
         />
       </div>
 

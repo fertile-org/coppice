@@ -365,20 +365,20 @@ async fn reject_run_when_agent_provider_missing_config() {
 
     let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
 
-    let create_res = app
+    let pool = state.db.as_ref().unwrap();
+    let agent_id = common::seed_custom_agent(pool, "Developer", "OpenCode Bot", "mock").await;
+    let switch = app
         .clone()
         .oneshot(common::json_request(
-            "POST",
-            "/api/agents",
-            r#"{"name":"OpenCode Bot","role":"Developer","systemPrompt":"You are a developer","connector":"opencode"}"#,
+            "PATCH",
+            &format!("/api/agents/{agent_id}"),
+            r#"{"connector":"opencode"}"#,
             &cookie,
             &csrf,
         ))
         .await
         .unwrap();
-    assert_eq!(create_res.status(), StatusCode::CREATED);
-    let agent: serde_json::Value = common::json_body(create_res).await;
-    let agent_id = agent["id"].as_str().unwrap();
+    assert_eq!(switch.status(), StatusCode::OK);
 
     let off = app
         .clone()
@@ -401,7 +401,7 @@ async fn reject_run_when_agent_provider_missing_config() {
     let repo_id =
         common::register_test_repo(&app, &local_path.display().to_string(), &cookie, &csrf).await;
     common::set_ticket_repo(&app, &ticket_id, &repo_id, &cookie, &csrf).await;
-    common::assign_agent_to_ticket(&app, &ticket_id, agent_id, &cookie, &csrf).await;
+    common::assign_agent_to_ticket(&app, &ticket_id, &agent_id, &cookie, &csrf).await;
 
     let (status, body) = post_run_agent(&app, &ticket_id, &cookie, &csrf).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -426,21 +426,9 @@ async fn reject_run_when_automatic_connector_is_signed_out() {
         config.agent.connectors.cursor.enabled = None;
     })
     .await;
-    let create_res = app
-        .clone()
-        .oneshot(common::json_request(
-            "POST",
-            "/api/agents",
-            r#"{"name":"Cursor Bot","role":"Developer","systemPrompt":"You are a developer","connector":"mock"}"#,
-            &cookie,
-            &csrf,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(create_res.status(), StatusCode::CREATED);
-    let agent: serde_json::Value = common::json_body(create_res).await;
-    let agent_id = agent["id"].as_str().unwrap();
-    let agent_uuid = Id::parse_str(agent_id).unwrap();
+    let pool = state.db.as_ref().unwrap();
+    let agent_id = common::seed_custom_agent(pool, "Developer", "Cursor Bot", "mock").await;
+    let agent_uuid = Id::parse_str(&agent_id).unwrap();
     sqlx::query("UPDATE agents SET connector = 'cursor' WHERE id = $1")
         .bind(agent_uuid)
         .execute(state.db.as_ref().unwrap())
@@ -462,7 +450,7 @@ async fn reject_run_when_automatic_connector_is_signed_out() {
     let repo_id =
         common::register_test_repo(&app, &local_path.display().to_string(), &cookie, &csrf).await;
     common::set_ticket_repo(&app, &ticket_id, &repo_id, &cookie, &csrf).await;
-    common::assign_agent_to_ticket(&app, &ticket_id, agent_id, &cookie, &csrf).await;
+    common::assign_agent_to_ticket(&app, &ticket_id, &agent_id, &cookie, &csrf).await;
 
     let (status, body) = post_run_agent(&app, &ticket_id, &cookie, &csrf).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -486,21 +474,9 @@ async fn run_agent_reprobes_signed_out_connector_before_refusing() {
         config.agent.connectors.cursor.enabled = None;
     })
     .await;
-    let create_res = app
-        .clone()
-        .oneshot(common::json_request(
-            "POST",
-            "/api/agents",
-            r#"{"name":"Cursor Bot","role":"Developer","systemPrompt":"You are a developer","connector":"mock"}"#,
-            &cookie,
-            &csrf,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(create_res.status(), StatusCode::CREATED);
-    let agent: serde_json::Value = common::json_body(create_res).await;
-    let agent_id = agent["id"].as_str().unwrap();
-    let agent_uuid = Id::parse_str(agent_id).unwrap();
+    let pool = state.db.as_ref().unwrap();
+    let agent_id = common::seed_custom_agent(pool, "Developer", "Cursor Bot", "mock").await;
+    let agent_uuid = Id::parse_str(&agent_id).unwrap();
     sqlx::query("UPDATE agents SET connector = 'cursor' WHERE id = $1")
         .bind(agent_uuid)
         .execute(state.db.as_ref().unwrap())
@@ -523,7 +499,7 @@ async fn run_agent_reprobes_signed_out_connector_before_refusing() {
     let repo_id =
         common::register_test_repo(&app, &local_path.display().to_string(), &cookie, &csrf).await;
     common::set_ticket_repo(&app, &ticket_id, &repo_id, &cookie, &csrf).await;
-    common::assign_agent_to_ticket(&app, &ticket_id, agent_id, &cookie, &csrf).await;
+    common::assign_agent_to_ticket(&app, &ticket_id, &agent_id, &cookie, &csrf).await;
 
     let (status, _body) = post_run_agent(&app, &ticket_id, &cookie, &csrf).await;
     assert_eq!(status, StatusCode::CREATED);
@@ -543,21 +519,9 @@ async fn run_agent_waits_for_the_startup_connector_check() {
         config.agent.connectors.claude_code.enabled = None;
     })
     .await;
-    let create_res = app
-        .clone()
-        .oneshot(common::json_request(
-            "POST",
-            "/api/agents",
-            r#"{"name":"Claude Bot","role":"Developer","systemPrompt":"You are a developer","connector":"mock"}"#,
-            &cookie,
-            &csrf,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(create_res.status(), StatusCode::CREATED);
-    let agent: serde_json::Value = common::json_body(create_res).await;
-    let agent_id = agent["id"].as_str().unwrap();
-    let agent_uuid = Id::parse_str(agent_id).unwrap();
+    let pool = state.db.as_ref().unwrap();
+    let agent_id = common::seed_custom_agent(pool, "Developer", "Claude Bot", "mock").await;
+    let agent_uuid = Id::parse_str(&agent_id).unwrap();
     // Saving an agent turns its connector on; an older agent can still be
     // on an Automatic one.
     sqlx::query("UPDATE agents SET connector = 'claude-code' WHERE id = $1")
@@ -572,7 +536,7 @@ async fn run_agent_waits_for_the_startup_connector_check() {
     let repo_id =
         common::register_test_repo(&app, &local_path.display().to_string(), &cookie, &csrf).await;
     common::set_ticket_repo(&app, &ticket_id, &repo_id, &cookie, &csrf).await;
-    common::assign_agent_to_ticket(&app, &ticket_id, agent_id, &cookie, &csrf).await;
+    common::assign_agent_to_ticket(&app, &ticket_id, &agent_id, &cookie, &csrf).await;
 
     // Startup: Claude Code has no `enabled` key, so it is off until checked,
     // and a health pass made now saves "turned off".

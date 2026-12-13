@@ -1,6 +1,11 @@
 use crate::domain::Id;
-use crate::domain::agent::{compare_agents_for_board, Agent, AgentPreset, ThinkingLevel};
+use crate::domain::agent::{
+    compare_agents_for_board, Agent, AgentPreset, ThinkingLevel,
+};
 use crate::domain::browser_host;
+#[cfg(feature = "mock-provider")]
+use crate::domain::agent::is_roster_preset;
+#[cfg(feature = "mock-provider")]
 use crate::services::plugin_service::PluginService;
 use sqlx::PgPool;
 use sqlx::Row;
@@ -9,7 +14,7 @@ const AGENT_COLUMNS: &str = r#"
                 id, name, role, responsibilities, system_prompt,
                 connector, model_provider, model, thinking_level,
                 browser_actions_enabled, browser_site_allowlist,
-                enabled, preset_source,
+                enabled, preset_source, archived_at,
                 created_at, updated_at
 "#;
 pub struct AgentService<'a> {
@@ -24,6 +29,14 @@ pub enum AgentError {
     PresetNotFound,
     #[error("validation error: {0}")]
     Validation(String),
+    #[error("agent roster is fixed; create is not allowed")]
+    CreateForbidden,
+    #[error("agent roster is fixed; delete is not allowed")]
+    DeleteForbidden,
+    #[error("agent role cannot be changed")]
+    RoleImmutable,
+    #[error("archived agents are read-only")]
+    ArchivedReadOnly,
     #[error("agent cannot be deleted because immutable knowledge provenance references it")]
     KnowledgeProvenanceConflict,
     #[error(transparent)]
@@ -49,9 +62,11 @@ impl<'a> AgentService<'a> {
         Ok(rows.iter().map(row_to_preset).collect())
     }
 
+    /// Live agents only (archived excluded). Board, MCP, workflow, and health
+    /// all go through this list.
     pub async fn list_agents(&self) -> Result<Vec<Agent>, AgentError> {
         let rows = sqlx::query(&format!(
-            "SELECT {AGENT_COLUMNS} FROM agents ORDER BY created_at ASC, id ASC"
+            "SELECT {AGENT_COLUMNS} FROM agents WHERE archived_at IS NULL ORDER BY created_at ASC, id ASC"
         ))
         .fetch_all(self.pool)
         .await?;
@@ -59,6 +74,16 @@ impl<'a> AgentService<'a> {
         let mut agents: Vec<Agent> = rows.iter().map(row_to_agent).collect();
         agents.sort_by(compare_agents_for_board);
         Ok(agents)
+    }
+
+    /// Archived agents for the Agents UI section only.
+    pub async fn list_archived_agents(&self) -> Result<Vec<Agent>, AgentError> {
+        let rows = sqlx::query(&format!(
+            "SELECT {AGENT_COLUMNS} FROM agents WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, id ASC"
+        ))
+        .fetch_all(self.pool)
+        .await?;
+        Ok(rows.iter().map(row_to_agent).collect())
     }
 
     pub async fn get(&self, agent_id: Id) -> Result<Agent, AgentError> {
@@ -99,44 +124,78 @@ impl<'a> AgentService<'a> {
         thinking_level: Option<&str>,
         enabled: Option<bool>,
     ) -> Result<Agent, AgentError> {
-        if name.trim().is_empty() {
-            return Err(AgentError::Validation("name is required".into()));
-        }
-        if system_prompt.trim().is_empty() {
-            return Err(AgentError::Validation("systemPrompt is required".into()));
-        }
-        if let Some(mp) = model_provider {
-            if mp.trim().is_empty() {
-                return Err(AgentError::Validation(
-                    "modelProvider cannot be empty".into(),
-                ));
-            }
-        }
-
-        let preset = self.get_preset(preset_id).await?;
-        let connector = resolve_new_connector(connector)?;
-        let thinking_level = for_connector(connector, parse_thinking_level(thinking_level)?);
-        let agent = self
-            .insert_agent(
+        // Release/desktop builds: HTTP already 403s; keep the service closed too.
+        #[cfg(not(feature = "mock-provider"))]
+        {
+            let _ = (
+                preset_id,
                 name,
-                &preset.role,
-                &preset.responsibilities,
                 system_prompt,
                 connector,
                 model_provider,
                 model,
                 thinking_level,
-                enabled.unwrap_or(true),
-                Some(&preset.key),
-            )
-            .await?;
-        if let Err(err) = PluginService::new(self.pool)
-            .apply_preset_defaults(agent.id, &preset.default_plugins)
-            .await
-        {
-            tracing::warn!(agent_id = %agent.id, error = %err, "failed to apply preset default plugins");
+                enabled,
+            );
+            Err(AgentError::CreateForbidden)
         }
-        Ok(agent)
+        #[cfg(feature = "mock-provider")]
+        {
+            if name.trim().is_empty() {
+                return Err(AgentError::Validation("name is required".into()));
+            }
+            if system_prompt.trim().is_empty() {
+                return Err(AgentError::Validation("systemPrompt is required".into()));
+            }
+            if let Some(mp) = model_provider {
+                if mp.trim().is_empty() {
+                    return Err(AgentError::Validation(
+                        "modelProvider cannot be empty".into(),
+                    ));
+                }
+            }
+
+            let preset = self.get_preset(preset_id).await?;
+            if is_roster_preset(&preset.key) {
+                let exists: bool = sqlx::query_scalar(
+                    r#"
+                    SELECT EXISTS(
+                        SELECT 1 FROM agents
+                        WHERE preset_source = $1 AND archived_at IS NULL
+                    )
+                    "#,
+                )
+                .bind(&preset.key)
+                .fetch_one(self.pool)
+                .await?;
+                if exists {
+                    return Err(AgentError::CreateForbidden);
+                }
+            }
+            let connector = resolve_new_connector(connector)?;
+            let thinking_level = for_connector(connector, parse_thinking_level(thinking_level)?);
+            let agent = self
+                .insert_agent(
+                    name,
+                    &preset.role,
+                    &preset.responsibilities,
+                    system_prompt,
+                    connector,
+                    model_provider,
+                    model,
+                    thinking_level,
+                    enabled.unwrap_or(true),
+                    Some(&preset.key),
+                )
+                .await?;
+            if let Err(err) = PluginService::new(self.pool)
+                .apply_preset_defaults(agent.id, &preset.default_plugins)
+                .await
+            {
+                tracing::warn!(agent_id = %agent.id, error = %err, "failed to apply preset default plugins");
+            }
+            Ok(agent)
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -152,38 +211,58 @@ impl<'a> AgentService<'a> {
         thinking_level: Option<&str>,
         enabled: Option<bool>,
     ) -> Result<Agent, AgentError> {
-        if name.trim().is_empty() {
-            return Err(AgentError::Validation("name is required".into()));
+        // Test/mock builds keep create for fixture seeding. Release builds
+        // refuse — the HTTP API already returns 403 for the fixed roster.
+        #[cfg(not(feature = "mock-provider"))]
+        {
+            let _ = (
+                name,
+                role,
+                responsibilities,
+                system_prompt,
+                connector,
+                model_provider,
+                model,
+                thinking_level,
+                enabled,
+            );
+            Err(AgentError::CreateForbidden)
         }
-        if role.trim().is_empty() {
-            return Err(AgentError::Validation("role is required".into()));
-        }
-        if system_prompt.trim().is_empty() {
-            return Err(AgentError::Validation("systemPrompt is required".into()));
-        }
-        if let Some(mp) = model_provider {
-            if mp.trim().is_empty() {
-                return Err(AgentError::Validation(
-                    "modelProvider cannot be empty".into(),
-                ));
+        #[cfg(feature = "mock-provider")]
+        {
+            if name.trim().is_empty() {
+                return Err(AgentError::Validation("name is required".into()));
             }
-        }
+            if role.trim().is_empty() {
+                return Err(AgentError::Validation("role is required".into()));
+            }
+            if system_prompt.trim().is_empty() {
+                return Err(AgentError::Validation("systemPrompt is required".into()));
+            }
+            if let Some(mp) = model_provider {
+                if mp.trim().is_empty() {
+                    return Err(AgentError::Validation(
+                        "modelProvider cannot be empty".into(),
+                    ));
+                }
+            }
 
-        let connector = resolve_new_connector(connector)?;
-        let thinking_level = for_connector(connector, parse_thinking_level(thinking_level)?);
-        self.insert_agent(
-            name,
-            role,
-            responsibilities,
-            system_prompt,
-            connector,
-            model_provider,
-            model,
-            thinking_level,
-            enabled.unwrap_or(true),
-            None,
-        )
-        .await
+            let connector = resolve_new_connector(connector)?;
+            let thinking_level = for_connector(connector, parse_thinking_level(thinking_level)?);
+            self.insert_agent(
+                name,
+                role,
+                responsibilities,
+                system_prompt,
+                connector,
+                model_provider,
+                model,
+                thinking_level,
+                enabled.unwrap_or(true),
+                None,
+            )
+            .await
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -203,6 +282,14 @@ impl<'a> AgentService<'a> {
         enabled: Option<bool>,
     ) -> Result<Agent, AgentError> {
         let current = self.get(agent_id).await?;
+        if current.is_archived() {
+            return Err(AgentError::ArchivedReadOnly);
+        }
+        if let Some(new_role) = role {
+            if new_role != current.role {
+                return Err(AgentError::RoleImmutable);
+            }
+        }
         let name = name.unwrap_or(&current.name);
         let role = role.unwrap_or(&current.role);
         let responsibilities = responsibilities.unwrap_or(&current.responsibilities);
@@ -267,45 +354,13 @@ impl<'a> AgentService<'a> {
         Ok(row_to_agent(&row))
     }
 
-    pub async fn delete(&self, agent_id: Id) -> Result<(), AgentError> {
-        let has_knowledge_provenance: bool = sqlx::query_scalar(
-            r#"
-            SELECT EXISTS(
-                SELECT 1 FROM knowledge_revisions revision WHERE revision.agent_id = $1
-            )
-            "#,
-        )
-        .bind(agent_id)
-        .fetch_one(self.pool)
-        .await?;
-        if has_knowledge_provenance {
-            return Err(AgentError::KnowledgeProvenanceConflict);
-        }
-
-        let result = sqlx::query("DELETE FROM agents WHERE id = $1")
-            .bind(agent_id)
-            .execute(self.pool)
-            .await
-            .map_err(|error| {
-                if matches!(
-                    error
-                        .as_database_error()
-                        .and_then(|database_error| database_error.constraint()),
-                    Some("knowledge_revisions_agent_id_fkey")
-                ) {
-                    AgentError::KnowledgeProvenanceConflict
-                } else {
-                    AgentError::Database(error)
-                }
-            })?;
-
-        if result.rows_affected() == 0 {
-            return Err(AgentError::AgentNotFound);
-        }
-
-        Ok(())
+    /// Hard-delete is retired for the fixed roster. Kept for a clear error at
+    /// the service boundary; the HTTP API also returns 403.
+    pub async fn delete(&self, _agent_id: Id) -> Result<(), AgentError> {
+        Err(AgentError::DeleteForbidden)
     }
 
+    #[cfg(feature = "mock-provider")]
     #[allow(clippy::too_many_arguments)]
     async fn insert_agent(
         &self,
@@ -321,7 +376,6 @@ impl<'a> AgentService<'a> {
         preset_source: Option<&str>,
     ) -> Result<Agent, AgentError> {
         let id = Id::new();
-        // browser_actions_* use column defaults (off / empty allowlist).
         let row = sqlx::query(&format!(
             r#"
             INSERT INTO agents (
@@ -376,8 +430,6 @@ fn parse_allowlist(entries: Option<&[String]>) -> Result<Vec<String>, AgentError
     }
 }
 
-/// Dev/test builds default a missing connector to mock. Release builds refuse
-/// it: the mock provider is not compiled in, so it must not be stored either.
 /// Absent field keeps `current`. A present blank or null clears it.
 fn resolve_cleared_text<'a>(
     incoming: Option<Option<&'a str>>,
@@ -389,19 +441,11 @@ fn resolve_cleared_text<'a>(
     }
 }
 
+/// Dev/test builds default a missing connector to mock. Release builds refuse
+/// it: the mock provider is not compiled in, so it must not be stored either.
+#[cfg(feature = "mock-provider")]
 fn resolve_new_connector(connector: Option<&str>) -> Result<&str, AgentError> {
-    #[cfg(feature = "mock-provider")]
-    let connector = connector.unwrap_or(coppice_connectors::MOCK);
-    #[cfg(not(feature = "mock-provider"))]
-    let connector =
-        connector.ok_or_else(|| AgentError::Validation("connector is required".into()))?;
-    #[cfg(not(feature = "mock-provider"))]
-    if connector == coppice_connectors::MOCK {
-        return Err(AgentError::Validation(
-            "connector `mock` is not available in this build".into(),
-        ));
-    }
-    Ok(connector)
+    Ok(connector.unwrap_or(coppice_connectors::MOCK))
 }
 
 fn row_to_preset(row: &sqlx::postgres::PgRow) -> AgentPreset {
@@ -429,6 +473,7 @@ fn row_to_agent(row: &sqlx::postgres::PgRow) -> Agent {
         browser_site_allowlist: row.get("browser_site_allowlist"),
         enabled: row.get("enabled"),
         preset_source: row.get("preset_source"),
+        archived_at: row.get("archived_at"),
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
     }
@@ -454,6 +499,27 @@ fn stored_thinking_level(row: &sqlx::postgres::PgRow) -> Option<ThinkingLevel> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::agent::ROSTER_PRESET_KEYS;
+    use crate::services::agent_roster::{mock_primary, reconcile_agent_roster};
+
+    fn source_templates() -> std::collections::HashMap<String, String> {
+        let dir = crate::agent_templates::templates_dir_from(None);
+        crate::agent_templates::load(&dir).expect("load source templates")
+    }
+
+    async fn seed_roster(pool: &PgPool) -> Agent {
+        let templates = source_templates();
+        reconcile_agent_roster(pool, &templates, &mock_primary())
+            .await
+            .expect("reconcile");
+        let service = AgentService::new(pool);
+        let agents = service.list_agents().await.expect("list");
+        assert_eq!(agents.len(), ROSTER_PRESET_KEYS.len());
+        agents
+            .into_iter()
+            .find(|a| a.preset_source.as_deref() == Some("backend_engineer"))
+            .expect("backend engineer")
+    }
 
     #[test]
     fn choosing_the_connector_default_clears_a_saved_model() {
@@ -479,20 +545,24 @@ mod tests {
         };
         crate::db::truncate_test_workspace(&pool).await.ok();
         let service = AgentService::new(&pool);
+        let created = seed_roster(&pool).await;
         let created = service
-            .create(
-                "Builder",
-                "Developer",
-                &[],
-                "You build.",
+            .update(
+                created.id,
+                Some("Builder"),
+                None,
+                None,
+                None,
                 Some("cursor"),
-                Some("cursor"),
-                Some("auto"),
-                Some("high"),
-                Some(true),
+                Some(Some("cursor")),
+                Some(Some("auto")),
+                Some(Some("high")),
+                None,
+                None,
+                None,
             )
             .await
-            .expect("create");
+            .expect("set model");
         assert_eq!(created.model.as_deref(), Some("auto"));
         // Cursor has no thinking level capability, so the level is not stored.
         assert!(created.thinking_level.is_none());
@@ -540,17 +610,67 @@ mod tests {
         assert!(kept.model.is_none());
     }
 
-    #[cfg(not(feature = "mock-provider"))]
-    #[test]
-    fn release_build_rejects_mock_connector() {
-        let missing = resolve_new_connector(None).expect_err("connector required");
-        assert!(missing.to_string().contains("required"), "{missing}");
-        let mock = resolve_new_connector(Some(coppice_connectors::MOCK)).expect_err("no mock");
-        assert!(mock.to_string().contains("not available"), "{mock}");
+    #[tokio::test]
+    async fn roster_preset_create_and_delete_are_forbidden() {
+        let pool = match crate::db::shared_test_pool().await {
+            Ok(pool) => pool,
+            Err(_) => return,
+        };
+        crate::db::truncate_test_workspace(&pool).await.ok();
+        let service = AgentService::new(&pool);
+        let agent = seed_roster(&pool).await;
+        let presets = service.list_presets().await.expect("presets");
+        let be = presets
+            .iter()
+            .find(|p| p.key == "backend_engineer")
+            .expect("be preset");
+        let dup = service
+            .create_from_preset(
+                be.id,
+                "Another BE",
+                "prompt",
+                Some("mock"),
+                None,
+                None,
+                None,
+                Some(true),
+            )
+            .await;
+        assert!(matches!(dup, Err(AgentError::CreateForbidden)));
+        let deleted = service.delete(agent.id).await;
+        assert!(matches!(deleted, Err(AgentError::DeleteForbidden)));
     }
 
     #[tokio::test]
-    async fn list_presets_has_ten_entries() {
+    async fn role_change_is_forbidden() {
+        let pool = match crate::db::shared_test_pool().await {
+            Ok(pool) => pool,
+            Err(_) => return,
+        };
+        crate::db::truncate_test_workspace(&pool).await.ok();
+        let service = AgentService::new(&pool);
+        let agent = seed_roster(&pool).await;
+        let err = service
+            .update(
+                agent.id,
+                None,
+                Some("Hacker"),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await;
+        assert!(matches!(err, Err(AgentError::RoleImmutable)));
+    }
+
+    #[tokio::test]
+    async fn list_presets_includes_content_writer() {
         let pool = match crate::db::shared_test_pool().await {
             Ok(pool) => pool,
             Err(_) => return,
@@ -559,8 +679,12 @@ mod tests {
 
         let service = AgentService::new(&pool);
         let presets = service.list_presets().await.expect("list presets");
-        assert_eq!(presets.len(), 10);
+        assert_eq!(presets.len(), 11);
+        assert!(presets.iter().any(|p| p.key == "content_writer"));
+        let research = presets.iter().find(|p| p.key == "research").expect("research");
+        assert_eq!(research.role, "Researcher");
     }
+
     #[test]
     fn thinking_level_parses_the_shared_scale() {
         assert_eq!(parse_thinking_level(None).unwrap(), None);
@@ -587,20 +711,24 @@ mod tests {
         };
         crate::db::truncate_test_workspace(&pool).await.ok();
         let service = AgentService::new(&pool);
+        let created = seed_roster(&pool).await;
         let created = service
-            .create(
-                "Thinker",
-                "Developer",
-                &[],
-                "You think.",
+            .update(
+                created.id,
+                Some("Thinker"),
+                None,
+                None,
+                None,
                 Some("claude-code"),
                 None,
                 None,
                 None,
-                Some(true),
+                None,
+                None,
+                None,
             )
             .await
-            .expect("create");
+            .expect("set connector");
         assert!(created.thinking_level.is_none());
 
         let set = service
@@ -709,20 +837,7 @@ mod tests {
         };
         crate::db::truncate_test_workspace(&pool).await.ok();
         let service = AgentService::new(&pool);
-        let created = service
-            .create(
-                "Browser",
-                "Operator",
-                &[],
-                "You browse.",
-                Some("claude-code"),
-                None,
-                None,
-                None,
-                Some(true),
-            )
-            .await
-            .expect("create");
+        let created = seed_roster(&pool).await;
         assert!(!created.browser_actions_enabled);
         assert!(created.browser_site_allowlist.is_empty());
 
@@ -749,5 +864,29 @@ mod tests {
             updated.browser_site_allowlist,
             vec!["example.com".to_string(), "substack.com".to_string()]
         );
+    }
+
+    #[tokio::test]
+    async fn second_reconcile_is_idempotent() {
+        let pool = match crate::db::shared_test_pool().await {
+            Ok(pool) => pool,
+            Err(_) => return,
+        };
+        crate::db::truncate_test_workspace(&pool).await.ok();
+        let templates = source_templates();
+        let primary = mock_primary();
+        reconcile_agent_roster(&pool, &templates, &primary)
+            .await
+            .expect("first");
+        let service = AgentService::new(&pool);
+        let first = service.list_agents().await.expect("list");
+        let ids: Vec<_> = first.iter().map(|a| a.id).collect();
+        reconcile_agent_roster(&pool, &templates, &primary)
+            .await
+            .expect("second");
+        let second = service.list_agents().await.expect("list again");
+        assert_eq!(second.len(), ROSTER_PRESET_KEYS.len());
+        let second_ids: Vec<_> = second.iter().map(|a| a.id).collect();
+        assert_eq!(ids, second_ids);
     }
 }

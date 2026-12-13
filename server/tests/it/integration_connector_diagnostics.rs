@@ -801,17 +801,19 @@ async fn test_route_validation() {
     })
     .await;
     let pool = state.db.clone().unwrap();
-    let mock_agent = common::create_test_agent_from_preset(&app, "Mocky", &cookie, &csrf).await;
-    let codex_agent: Id = common::create_test_agent_from_preset(&app, "Codexy", &cookie, &csrf)
-        .await
-        .parse()
-        .unwrap();
-    set_agent_connector(&pool, codex_agent, coppice_connectors::CODEX).await;
-    let kilo_agent: Id = common::create_test_agent_from_preset(&app, "Kiloy", &cookie, &csrf)
-        .await
-        .parse()
-        .unwrap();
-    set_agent_connector(&pool, kilo_agent, KILO).await;
+    let mock_agent =
+        common::seed_custom_agent(&pool, "Backend Engineer", "Mocky", coppice_connectors::MOCK)
+            .await;
+    let codex_agent: Id =
+        common::seed_custom_agent(&pool, "Backend Engineer", "Codexy", coppice_connectors::CODEX)
+            .await
+            .parse()
+            .unwrap();
+    let kilo_agent: Id =
+        common::seed_custom_agent(&pool, "Backend Engineer", "Kiloy", KILO)
+            .await
+            .parse()
+            .unwrap();
     let body = |agent: &dyn std::fmt::Display| format!(r#"{{"agentId":"{agent}"}}"#);
     let test_uri = |id: &str| format!("/api/tools/connectors/{id}/test");
 

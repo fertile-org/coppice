@@ -19,14 +19,8 @@ use time::OffsetDateTime;
 /// Preset id the wizard sends back on confirm. One team, no picker.
 pub const STARTER_PRESET_ID: &str = "starter";
 
-/// Role presets in the starter team, in create order.
-pub const STARTER_PRESET_KEYS: &[&str] = &[
-    "pm",
-    "tech_lead",
-    "backend_engineer",
-    "frontend_engineer",
-    "qc",
-];
+/// Role presets in the starter team — the fixed roster, in board order.
+pub use crate::domain::agent::ROSTER_PRESET_KEYS as STARTER_PRESET_KEYS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DetectedConnector {
@@ -270,29 +264,72 @@ impl<'a> InitWizardService<'a> {
 
         let mut agents = Vec::with_capacity(workspace.members.len());
         for member in workspace.members {
-            let agent_id = Id::new();
-            sqlx::query(
+            // Reconcile may already have created the roster row. Update it
+            // instead of inserting a duplicate live preset_source.
+            let existing: Option<Id> = sqlx::query_scalar(
                 r#"
-                INSERT INTO agents (
-                    id, name, role, responsibilities, system_prompt,
-                    connector, model_provider, model, enabled, preset_source
-                )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                SELECT id FROM agents
+                WHERE preset_source = $1 AND archived_at IS NULL
                 "#,
             )
-            .bind(agent_id)
-            .bind(&member.role)
-            .bind(&member.role)
-            .bind(&member.responsibilities)
-            .bind(&member.system_prompt)
-            .bind(workspace.connector_id)
-            .bind(None::<String>)
-            .bind(None::<String>)
-            .bind(true)
             .bind(&member.key)
-            .execute(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await
             .map_err(map_db)?;
+
+            let agent_id = if let Some(id) = existing {
+                sqlx::query(
+                    r#"
+                    UPDATE agents
+                    SET
+                        name = $2,
+                        role = $3,
+                        responsibilities = $4,
+                        system_prompt = $5,
+                        connector = $6,
+                        model_provider = NULL,
+                        model = NULL,
+                        enabled = true,
+                        updated_at = now()
+                    WHERE id = $1
+                    "#,
+                )
+                .bind(id)
+                .bind(&member.role)
+                .bind(&member.role)
+                .bind(&member.responsibilities)
+                .bind(&member.system_prompt)
+                .bind(workspace.connector_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(map_db)?;
+                id
+            } else {
+                let agent_id = Id::new();
+                sqlx::query(
+                    r#"
+                    INSERT INTO agents (
+                        id, name, role, responsibilities, system_prompt,
+                        connector, model_provider, model, enabled, preset_source
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                    "#,
+                )
+                .bind(agent_id)
+                .bind(&member.role)
+                .bind(&member.role)
+                .bind(&member.responsibilities)
+                .bind(&member.system_prompt)
+                .bind(workspace.connector_id)
+                .bind(None::<String>)
+                .bind(None::<String>)
+                .bind(true)
+                .bind(&member.key)
+                .execute(&mut *tx)
+                .await
+                .map_err(map_db)?;
+                agent_id
+            };
 
             if !member.default_plugins.is_empty() {
                 sqlx::query(
