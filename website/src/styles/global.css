@@ -2,24 +2,24 @@
 @import '@fontsource-variable/source-sans-3/wght.css';
 
 :root {
-  /* Dark is the default. bark-900 stays the strong ink, so buttons and text
-     invert together: light ink on a dark page, dark ink on a light button. */
-  --color-bark-900: #f4f1ea;
-  --color-bark-700: #c9bdb2;
-  --color-bark-600: #a8988c;
-  --color-bark-200: #3c342c;
-  --color-bark-100: #2c261f;
-  --color-moss-700: #9dccb0;
+  /* Dark default matches the desktop app: zinc-950 canvas, zinc surfaces, moss accent.
+     bark-900 stays the strong ink, so a primary button is light on this dark page. */
+  --color-bark-900: #fafafa;
+  --color-bark-700: #d4d4d8;
+  --color-bark-600: #a1a1aa;
+  --color-bark-200: #27272a;
+  --color-bark-100: #18181b;
+  --color-moss-700: #b3d4bc;
   --color-moss-600: #6b9b7a;
-  --color-moss-100: #1c3326;
-  --color-paper-50: #12100e;
-  --color-paper-100: #1c1916;
-  --color-surface: #231f1b;
-  --color-wheat: #3a3224;
-  --color-wheat-line: #6a5a3e;
+  --color-moss-100: #16241c;
+  --color-paper-50: #09090b;
+  --color-paper-100: #18181b;
+  --color-surface: #1c1c1f;
+  --color-wheat: #27272a;
+  --color-wheat-line: #3f3f46;
   --font-display: 'Fraunces Variable', Fraunces, 'Iowan Old Style', Palatino, Georgia, serif;
   --font-body: 'Source Sans 3 Variable', 'Source Sans 3', 'Segoe UI', sans-serif;
-  --shadow-shot: 0 16px 40px rgba(0, 0, 0, 0.4);
+  --shadow-shot: 0 16px 40px rgba(0, 0, 0, 0.45);
   --shell: 1080px;
   color-scheme: dark;
 }
@@ -168,10 +168,11 @@ a:hover {
 
 .theme-toggle {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  width: 2.4rem;
-  height: 2.4rem;
+  width: 2.2rem;
+  height: 2.2rem;
   padding: 0;
   border: 1px solid var(--color-bark-200);
   border-radius: 999px;
@@ -181,7 +182,8 @@ a:hover {
 }
 
 .theme-toggle svg {
-  display: block;
+  width: 18px;
+  height: 18px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;
@@ -189,15 +191,15 @@ a:hover {
   stroke-linejoin: round;
 }
 
-.theme-icon-moon {
+.theme-toggle svg.theme-icon-moon {
   display: none;
 }
 
-html[data-theme='light'] .theme-icon-sun {
+html[data-theme='light'] .theme-toggle svg.theme-icon-sun {
   display: none;
 }
 
-html[data-theme='light'] .theme-icon-moon {
+html[data-theme='light'] .theme-toggle svg.theme-icon-moon {
   display: block;
 }
 
@@ -640,14 +642,18 @@ html[data-theme='light'] .theme-icon-moon {
   color: var(--color-bark-700);
 }
 
+.path-band {
+  width: min(1360px, calc(100vw - 2.5rem));
+  margin-inline: calc((100% - min(1360px, calc(100vw - 2.5rem))) / 2);
+}
+
 .path-intro {
   max-width: 40rem;
-  margin: 0 auto 1.35rem;
+  margin: 0 auto 1.75rem;
   text-align: center;
 }
 
-.path-intro p,
-.board-intro p {
+.path-intro p {
   margin: 0.55rem auto 0;
   color: var(--color-bark-700);
 }
@@ -656,10 +662,44 @@ html[data-theme='light'] .theme-icon-moon {
 .preview-grid {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 0.9rem;
+  gap: 1.75rem 1.25rem;
 }
 
-.path-card,
+.path-step {
+  margin: 0;
+}
+
+.path-visual {
+  overflow: hidden;
+  border-radius: 22px;
+  background: #18181b;
+  aspect-ratio: 16 / 10;
+}
+
+.path-visual video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #18181b;
+}
+
+.path-step h3 {
+  margin: 1rem 0 0.35rem;
+  font-size: 1.05rem;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+}
+
+.path-step p {
+  margin: 0;
+  max-width: none;
+  color: var(--color-bark-700);
+  font-size: 0.98rem;
+  line-height: 1.5;
+}
+
 .preview-card {
   margin: 0;
   padding: 0.8rem 0.8rem 1rem;
@@ -668,7 +708,6 @@ html[data-theme='light'] .theme-icon-moon {
   border-radius: 16px;
 }
 
-.path-card h3,
 .preview-card h3 {
   margin: 0.8rem 0 0.35rem;
   font-size: 1.02rem;
@@ -677,7 +716,6 @@ html[data-theme='light'] .theme-icon-moon {
   line-height: 1.3;
 }
 
-.path-card p,
 .preview-card p {
   margin: 0;
   max-width: none;

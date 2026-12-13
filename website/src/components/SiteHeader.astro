@@ -95,7 +95,7 @@ const blogActive = ctx.englishPath === '/blog' || ctx.englishPath.startsWith('/b
     document.documentElement.setAttribute('data-theme', theme);
     document.documentElement.style.colorScheme = theme;
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', theme === 'light' ? '#faf7f2' : '#12100e');
+    if (meta) meta.setAttribute('content', theme === 'light' ? '#faf7f2' : '#09090b');
     const label = theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme';
     toggles.forEach((button) => {
       button.setAttribute('aria-label', label);

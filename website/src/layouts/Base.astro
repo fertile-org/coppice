@@ -65,7 +65,7 @@ const vercelAnalytics = process.env.VERCEL === '1';
     <meta name="description" content={description} />
     {noindex && <meta name="robots" content="noindex" />}
     {keywords.length > 0 && <meta name="keywords" content={keywords.join(', ')} />}
-    <meta name="theme-color" content="#12100e" />
+    <meta name="theme-color" content="#09090b" />
     <script is:inline>
       (function () {
         var theme = 'dark';
@@ -76,7 +76,7 @@ const vercelAnalytics = process.env.VERCEL === '1';
         document.documentElement.setAttribute('data-theme', theme);
         document.documentElement.style.colorScheme = theme;
         var meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute('content', theme === 'light' ? '#faf7f2' : '#12100e');
+        if (meta) meta.setAttribute('content', theme === 'light' ? '#faf7f2' : '#09090b');
       })();
     </script>
     <link rel="icon" href={withBase('/favicon.ico')} sizes="any" />
