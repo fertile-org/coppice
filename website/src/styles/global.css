@@ -2,6 +2,29 @@
 @import '@fontsource-variable/source-sans-3/wght.css';
 
 :root {
+  /* Dark is the default. bark-900 stays the strong ink, so buttons and text
+     invert together: light ink on a dark page, dark ink on a light button. */
+  --color-bark-900: #f4f1ea;
+  --color-bark-700: #c9bdb2;
+  --color-bark-600: #a8988c;
+  --color-bark-200: #3c342c;
+  --color-bark-100: #2c261f;
+  --color-moss-700: #9dccb0;
+  --color-moss-600: #6b9b7a;
+  --color-moss-100: #1c3326;
+  --color-paper-50: #12100e;
+  --color-paper-100: #1c1916;
+  --color-surface: #231f1b;
+  --color-wheat: #3a3224;
+  --color-wheat-line: #6a5a3e;
+  --font-display: 'Fraunces Variable', Fraunces, 'Iowan Old Style', Palatino, Georgia, serif;
+  --font-body: 'Source Sans 3 Variable', 'Source Sans 3', 'Segoe UI', sans-serif;
+  --shadow-shot: 0 16px 40px rgba(0, 0, 0, 0.4);
+  --shell: 1080px;
+  color-scheme: dark;
+}
+
+html[data-theme='light'] {
   --color-bark-900: #2a1f18;
   --color-bark-700: #4a382c;
   --color-bark-600: #6b5344;
@@ -15,10 +38,7 @@
   --color-surface: #fffdf9;
   --color-wheat: #f5edd6;
   --color-wheat-line: #e3d3ae;
-  --font-display: 'Fraunces Variable', Fraunces, 'Iowan Old Style', Palatino, Georgia, serif;
-  --font-body: 'Source Sans 3 Variable', 'Source Sans 3', 'Segoe UI', sans-serif;
   --shadow-shot: 0 16px 40px rgba(42, 31, 24, 0.12);
-  --shell: 1080px;
   color-scheme: light;
 }
 
@@ -146,6 +166,41 @@ a:hover {
   display: none;
 }
 
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  padding: 0;
+  border: 1px solid var(--color-bark-200);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-bark-900);
+  cursor: pointer;
+}
+
+.theme-toggle svg {
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.theme-icon-moon {
+  display: none;
+}
+
+html[data-theme='light'] .theme-icon-sun {
+  display: none;
+}
+
+html[data-theme='light'] .theme-icon-moon {
+  display: block;
+}
+
 .nav-toggle {
   display: inline-flex;
   align-items: center;
@@ -193,7 +248,8 @@ a:hover {
     gap: 0.5rem;
   }
 
-  .primary-nav .nav-download {
+  .primary-nav .nav-download,
+  .primary-nav .theme-toggle {
     display: none;
   }
 
@@ -584,6 +640,140 @@ a:hover {
   color: var(--color-bark-700);
 }
 
+.path-intro {
+  max-width: 40rem;
+  margin: 0 auto 1.35rem;
+  text-align: center;
+}
+
+.path-intro p,
+.board-intro p {
+  margin: 0.55rem auto 0;
+  color: var(--color-bark-700);
+}
+
+.path-grid,
+.preview-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.9rem;
+}
+
+.path-card,
+.preview-card {
+  margin: 0;
+  padding: 0.8rem 0.8rem 1rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-bark-200);
+  border-radius: 16px;
+}
+
+.path-card h3,
+.preview-card h3 {
+  margin: 0.8rem 0 0.35rem;
+  font-size: 1.02rem;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+}
+
+.path-card p,
+.preview-card p {
+  margin: 0;
+  max-width: none;
+  color: var(--color-bark-700);
+  font-size: 0.98rem;
+  line-height: 1.45;
+}
+
+.sketch {
+  border-radius: 12px;
+  background: var(--color-paper-100);
+  overflow: hidden;
+}
+
+.sketch svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.sketch text {
+  font-family: var(--font-body);
+  font-size: 14px;
+}
+
+.sk-surface {
+  fill: var(--color-surface);
+}
+
+.sk-paper {
+  fill: var(--color-paper-100);
+}
+
+.sk-stroke {
+  stroke: var(--color-bark-200);
+  stroke-width: 1.5;
+}
+
+.sk-moss {
+  fill: var(--color-moss-600);
+}
+
+.sk-moss-soft {
+  fill: var(--color-moss-100);
+}
+
+.sk-moss-line {
+  stroke: var(--color-moss-600);
+  stroke-width: 2;
+}
+
+.sk-moss-stroke {
+  fill: none;
+  stroke: var(--color-moss-700);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sk-wheat {
+  fill: var(--color-wheat);
+}
+
+.sk-wheat-line {
+  stroke: var(--color-wheat-line);
+  stroke-width: 1.5;
+}
+
+.sk-track {
+  fill: var(--color-bark-200);
+}
+
+.sk-check {
+  fill: none;
+  stroke: var(--color-paper-50);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sk-label {
+  fill: var(--color-bark-900);
+  font-weight: 650;
+}
+
+.sk-muted {
+  fill: var(--color-bark-600);
+  font-size: 13px;
+}
+
+.sk-on-moss {
+  fill: var(--color-paper-50);
+  font-size: 13px;
+  font-weight: 650;
+}
+
 .closer-links {
   display: flex;
   flex-wrap: wrap;
@@ -620,7 +810,6 @@ a:hover {
   border-radius: 999px;
   background: var(--color-surface);
   color: var(--color-bark-600);
-  color-scheme: light;
   font: inherit;
   font-size: 1rem;
   line-height: 1.2;
@@ -657,7 +846,6 @@ a:hover {
   display: grid;
   place-items: center;
   padding: 1.5rem;
-  color-scheme: light;
 }
 
 .docs-search-dialog[hidden] {
@@ -697,7 +885,6 @@ a:hover {
   border-radius: 12px;
   background: var(--color-surface);
   color: var(--color-bark-900);
-  color-scheme: light;
   font: inherit;
   font-size: 1.25rem;
   line-height: 1.3;
@@ -1082,8 +1269,20 @@ a:hover {
 }
 
 @media (min-width: 720px) {
-  .feature-grid {
+  .feature-grid,
+  .path-grid,
+  .preview-grid {
     grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (min-width: 1040px) {
+  .path-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .preview-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 

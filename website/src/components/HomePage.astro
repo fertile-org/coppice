@@ -8,6 +8,7 @@ import { softwareSchema } from '../lib/page-schema';
 import { withBase } from '../lib/url';
 import DownloadLinks from './DownloadLinks.astro';
 import HeroMedia from './HeroMedia.astro';
+import HomeSketches from './HomeSketches.astro';
 
 const shots = [
   { src: '/home/plan.png', width: 1440, height: 800 },
@@ -16,8 +17,6 @@ const shots = [
   { src: '/home/qa.png', width: 1440, height: 800 },
   { src: '/home/review.png', width: 1440, height: 800 },
 ];
-
-const hookShots = [shots[1], shots[4]];
 
 const ctx = useI18n(Astro);
 const copy = pagesFor(ctx.locale).home;
@@ -35,9 +34,13 @@ const copy = pagesFor(ctx.locale).home;
       <p class="lede">{copy.lede}</p>
     </header>
 
-    <HeroMedia stillAlt={copy.hero.stillAlt} videoAlt={copy.hero.videoAlt} />
+    {
+      ctx.locale !== 'en' && (
+        <HeroMedia stillAlt={copy.hero.stillAlt} videoAlt={copy.hero.videoAlt} />
+      )
+    }
 
-    <p class="hero-support">{copy.support}</p>
+    {ctx.locale !== 'en' && <p class="hero-support">{copy.support}</p>}
 
     <div id="download">
       <DownloadLinks showDocs mac={copy.downloads.mac} linux={copy.downloads.linux} docs={copy.downloads.docs} />
@@ -49,36 +52,17 @@ const copy = pagesFor(ctx.locale).home;
 
     {
       ctx.locale === 'en' && (
-        <section class="block" aria-labelledby="chat-or-ticket">
-          <h2 id="chat-or-ticket">{homeEntry.bridgeTitle}</h2>
-          <p>
-            {homeEntry.bridgeBody} {homeEntry.learnBefore}
-            <a href={hrefFor(ctx.locale, '/docs/getting-started')}>{homeEntry.learnLabel}</a>
-            {homeEntry.learnAfter}
-          </p>
-        </section>
-      )
-    }
-
-    {
-      ctx.locale === 'en' && (
-        <section class="block" aria-labelledby="mockup-and-diff">
-          <h2 id="mockup-and-diff">{homeEntry.hooksTitle}</h2>
-          <div class="how-steps">
-            {homeEntry.hooks.map((hook, index) => (
-              <article class="how-step">
-                <img
-                  src={withBase(hookShots[index].src)}
-                  width={hookShots[index].width}
-                  height={hookShots[index].height}
-                  alt={hook.imageAlt}
-                  loading="lazy"
-                  decoding="async"
-                />
-                <div class="how-step-copy">
-                  <h3>{hook.title}</h3>
-                  <p>{hook.body}</p>
-                </div>
+        <section class="block" aria-labelledby="first-ticket">
+          <div class="path-intro">
+            <h2 id="first-ticket">{homeEntry.pathTitle}</h2>
+            <p>{homeEntry.pathLede}</p>
+          </div>
+          <div class="path-grid">
+            {homeEntry.steps.map((step) => (
+              <article class="path-card">
+                <HomeSketches name={step.sketch} />
+                <h3>{step.title}</h3>
+                <p>{step.body}</p>
               </article>
             ))}
           </div>
@@ -86,6 +70,32 @@ const copy = pagesFor(ctx.locale).home;
       )
     }
 
+    {
+      ctx.locale === 'en' && (
+        <section class="block" aria-labelledby="on-the-board">
+          <h2 id="on-the-board">{homeEntry.boardTitle}</h2>
+          <div class="preview-grid">
+            {homeEntry.features.map((feature) => (
+              <article class="preview-card">
+                <HomeSketches name={feature.sketch} />
+                <h3>{feature.title}</h3>
+                <p>{feature.body}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+      )
+    }
+
+    {
+      ctx.locale === 'en' && (
+        <HeroMedia stillAlt={copy.hero.stillAlt} videoAlt={copy.hero.videoAlt} />
+      )
+    }
+
+    {
+      ctx.locale !== 'en' && (
+        <>
     <section class="block" aria-labelledby="how-it-works">
       <h2 id="how-it-works">{copy.howTitle}</h2>
       <ol class="how-steps">
@@ -123,6 +133,9 @@ const copy = pagesFor(ctx.locale).home;
         }
       </div>
     </section>
+        </>
+      )
+    }
 
     <section class="block pair-follow" aria-labelledby="what-it-is-not">
       <h2 id="what-it-is-not">{copy.notTitle}</h2>

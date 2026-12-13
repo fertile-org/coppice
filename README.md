@@ -15,9 +15,8 @@
 <h1 align="center">Coppice</h1>
 
 <p align="center">
-  <strong>A chat works for one prompt. Three agents are harder to review.</strong><br />
-  You lose track of what changed. When a ticket changes what people see, click through a UI mockup before any code is written.<br />
-  Comment on a line of the diff, and that comment goes back to the agent. Accept and Merge stay separate.
+  <strong>Manage your coding agents from one board</strong><br />
+  A desktop app for multi-agent coding. Your PM agent drafts the plan. Specialist agents build in parallel. You stay in the loop.
 </p>
 
 <p align="center">
@@ -34,48 +33,41 @@
 </p>
 
 <p align="center">
-  <img src="static/marketing.gif" alt="Write a ticket, compare design options, approve the plan, let agents build and test, then comment on the diff." width="960" />
+  <img src="static/marketing.gif" alt="A ticket is written, design options are compared, the plan is approved, agents build and test, and then the diff is reviewed." width="960" />
 </p>
 
-## Chat to explore, tickets to ship
+## From download to your first shipped ticket
 
-Coppice is a local desktop app. Open **Chat** and talk through an idea. An agent can draft a ticket, and nothing is saved until you approve it. Use a ticket when you want an isolated git worktree, a plan, and a diff you can comment on.
+Use the CLI coding agents you already have. No account or cloud setup needed. The buttons above are the macOS `.dmg` and the Linux `.deb`. Windows 11 runs Coppice through WSL.
 
-Open source (Apache 2.0). It runs on your machine. No Docker and no Coppice account. The buttons above are the macOS `.dmg` and the Linux `.deb`. Windows 11 runs Coppice through WSL.
+### 1. Download the desktop app
 
-## A mockup, then the diff
+Grab the macOS `.dmg` or Linux `.deb` installer and open Coppice. Everything runs locally on your machine.
 
-### Click through a UI mockup
+### 2. Pick your repo and agents
 
-When the ticket changes what people see, the agent publishes two or three clickable HTML mockups and marks the one it recommends. You pick one before any code is written. The plan follows that choice.
+Point Coppice at a local repository and select the CLI agents already signed in on your computer, like Claude Code or Codex.
+
+### 3. Create a ticket and approve the plan
+
+Describe what you want built. Your PM agent drafts a clear plan—and clickable UI mockups for frontend work—for you to approve before any code is written.
 
 <img src="website/public/home/design.png" alt="Design options for a Settings theme control, with three layouts and a preview of the recommended switch." width="720" />
 
-### Comment on the diff
+### 4. Review the diff and merge
 
-Comment on a line of the diff. That comment goes back to the agent on the ticket. Nothing counts as done until you accept it, and Accept and Merge stay separate. Accepting does not merge.
+Specialist agents build and test in an isolated git worktree, then hand you one clean diff where you can leave line comments and merge when it's ready.
 
 <img src="website/public/home/review.png" alt="Code review for a theme toggle: the approved plan, the changed file, and a comment on one line of the diff." width="720" />
 
-## Why Coppice
+## On the board
 
-- **Pick the model for each role.** Each agent has a role and its own CLI. The agent that drafts the plan and the agent that writes the code can use different models.
-- **Each ticket has its own git worktree.** Parallel work stays off your main checkout. You can see which ticket is blocked and which one is waiting on you.
-- **The CLIs stay on your machine.** Coppice runs Claude Code, Codex, Cursor, OpenCode, Kilo Code, GitHub Copilot, Qwen Code, Kimi Code, and Grok. See the [supported CLIs](https://getcoppice.app/docs/providers). It does not ask for or store a provider API key.
-
-## How it works
-
-### Approve a plan before any code
-
-An agent reads the ticket and drafts the approach, the steps, and how the change will be checked. You approve that plan before any code is written.
-
-<img src="website/public/home/plan.png" alt="Plan Review for a dark mode toggle. The PM agent is assigned, and the proposed plan lists the approach and the steps." width="720" />
-
-### Build on an isolated worktree
-
-Agents build, review, and test on the ticket's own git worktree, so parallel work stays off your main checkout.
-
-<img src="website/public/home/build.png" alt="The board, with tickets in progress, in review, in QA, and waiting for a person." width="720" />
+- **Pick the model for each role.** Use a stronger model to plan and review while a faster one writes code. Mix Claude Code, Codex, Cursor, and OpenCode on the same board.
+- **Click through UI mockups first.** For visual changes, the agent sketches 2–3 clickable layouts before writing code so you pick the direction up front.
+- **Comment straight on the diff.** Leave feedback on any line in the built-in diff editor and send it right back to the agent, without copy-pasting into terminals.
+- **Chat to explore, tickets to ship.** Talk through an idea in chat first, then turn it into a ticket with its own git worktree when it's ready to build.
+- **Isolated worktrees for parallel work.** Every ticket runs in its own git worktree, so multiple agents can build at the same time without stepping on your main branch.
+- **Local-first and open source.** Your code, tickets, and agent runs stay on your machine under Apache 2.0, with automatic updates on macOS and Linux. See the [supported CLIs](https://getcoppice.app/docs/providers).
 
 ## What else is inside
 

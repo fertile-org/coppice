@@ -3,16 +3,16 @@ export const locale = 'en';
 /** English homepage and download copy. A locale file in this folder overrides any keys it sets. */
 export const pages = {
   home: {
-    title: 'Coppice: review coding agents on your machine',
+    title: 'Coppice: manage your coding agents from one board',
     description:
-      'A chat works for one prompt. With three or more coding agents, you lose track of what changed. Review the mockup and the diff on your machine.',
+      'A desktop app for multi-agent coding. Your PM agent drafts the plan. Specialist agents build in parallel. You stay in the loop.',
     worksWith: 'Works with',
-    h1: 'A chat works for one prompt. Three agents are harder to review.',
-    lede: 'You lose track of what changed. When a ticket changes what people see, click through a UI mockup before any code is written. Comment on a line of the diff, and that comment goes back to the agent. Accept and Merge stay separate.',
+    h1: 'Manage your coding agents from one board',
+    lede: 'A desktop app for multi-agent coding. Your PM agent drafts the plan. Specialist agents build in parallel. You stay in the loop.',
     hero: {
       stillAlt: 'Coppice board with tickets for the acme-web repository',
       videoAlt:
-        'Write a ticket, compare design options, approve the plan, let agents build and test, then comment on the diff.',
+        'A ticket is written, design options are compared, the plan is approved, agents build and test, and then the diff is reviewed.',
     },
     support:
       'Open source (Apache 2.0). It runs on your machine: a macOS .dmg, a Linux .deb, or Windows 11 through WSL. No Coppice account.',
@@ -47,8 +47,8 @@ export const pages = {
           'QA evidence for a dark mode toggle. Three checks are marked met, each with a short note and a screenshot of Settings.',
       },
       {
-        title: 'Comment on the diff',
-        body: 'Comment on a line of the diff. That comment goes back to the agent on the ticket. Nothing counts as done until you accept it. Accept and Merge stay separate.',
+        title: 'Review the diff and merge',
+        body: 'Specialist agents hand you one diff. You can leave a comment on any line and send it back to the agent, then merge when the change is ready.',
         imageAlt:
           'Code review for a theme toggle: the approved plan, the changed file, and a comment on one line of the diff.',
       },
@@ -64,8 +64,8 @@ export const pages = {
         body: 'Parallel work stays off your main checkout. You can see which ticket is blocked and which one is waiting on you.',
       },
       {
-        title: 'Comments on the diff go back to the agent.',
-        body: 'You comment on a line in the app. The comment is posted on the ticket for the agent. Nothing counts as done until you accept it, and Accept and Merge stay separate.',
+        title: 'Comment straight on the diff.',
+        body: 'Leave feedback on any line in the diff and send it back to the agent, without copying it into a terminal.',
       },
       {
         title: 'The CLIs stay on your machine.',
@@ -125,25 +125,61 @@ export type Pages = typeof pages;
  * HomePage renders links itself; Markdown such as **bold** is not interpreted.
  */
 export const homeEntry = {
-  bridgeTitle: 'Chat to explore, tickets to ship',
-  bridgeBody:
-    'Open Chat and talk through an idea with an agent. The agent can draft a ticket, and nothing is saved until you approve it. Use a ticket when you want an isolated git worktree, a plan, and a diff you can comment on.',
-  learnBefore: 'New here? Start with ',
-  learnLabel: 'Getting started',
-  learnAfter: '.',
-  hooksTitle: 'A mockup, then the diff',
-  hooks: [
+  pathTitle: 'From download to your first shipped ticket.',
+  pathLede: 'Use the CLI coding agents you already have. No account or cloud setup needed.',
+  steps: [
     {
-      title: 'Click through a UI mockup',
-      body: 'When a ticket changes what people see, the agent publishes two or three clickable HTML mockups and marks the one it recommends. You pick one before any code is written. The plan follows that choice.',
-      imageAlt:
-        'Design options for a Settings theme control, with three layouts and a preview of the recommended switch.',
+      sketch: 'download',
+      title: '1. Download the desktop app',
+      body: 'Grab the macOS .dmg or Linux .deb installer and open Coppice. Everything runs locally on your machine.',
     },
     {
-      title: 'Comment on a line of the diff',
-      body: 'Comment on a line. That comment goes back to the agent on the ticket. Accept when the change is right. Accepting does not merge.',
-      imageAlt:
-        'Code review for a theme toggle: the approved plan, the changed file, and a comment on one line of the diff.',
+      sketch: 'agents',
+      title: '2. Pick your repo and agents',
+      body: 'Point Coppice at a local repository and select the CLI agents already signed in on your computer, like Claude Code or Codex.',
+    },
+    {
+      sketch: 'ticket',
+      title: '3. Create a ticket and approve the plan',
+      body: 'Describe what you want built. Your PM agent drafts a clear plan—and clickable UI mockups for frontend work—for you to approve before any code is written.',
+    },
+    {
+      sketch: 'diff',
+      title: '4. Review the diff and merge',
+      body: "Specialist agents build and test in an isolated git worktree, then hand you one clean diff where you can leave line comments and merge when it's ready.",
     },
   ],
-};
+  boardTitle: 'On the board',
+  features: [
+    {
+      sketch: 'models',
+      title: 'Pick the model for each role',
+      body: 'Use a stronger model to plan and review while a faster one writes code. Mix Claude Code, Codex, Cursor, and OpenCode on the same board.',
+    },
+    {
+      sketch: 'mockups',
+      title: 'Click through UI mockups first',
+      body: 'For visual changes, the agent sketches 2–3 clickable layouts before writing code so you pick the direction up front.',
+    },
+    {
+      sketch: 'comment',
+      title: 'Comment straight on the diff',
+      body: 'Leave feedback on any line in the built-in diff editor and send it right back to the agent, without copy-pasting into terminals.',
+    },
+    {
+      sketch: 'chat',
+      title: 'Chat to explore, tickets to ship',
+      body: "Talk through an idea in chat first, then turn it into a ticket with its own git worktree when it's ready to build.",
+    },
+    {
+      sketch: 'worktrees',
+      title: 'Isolated worktrees for parallel work',
+      body: 'Every ticket runs in its own git worktree, so multiple agents can build at the same time without stepping on your main branch.',
+    },
+    {
+      sketch: 'local',
+      title: 'Local-first and open source',
+      body: 'Your code, tickets, and agent runs stay on your machine under Apache 2.0, with automatic updates on macOS and Linux.',
+    },
+  ],
+} as const;

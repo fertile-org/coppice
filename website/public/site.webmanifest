@@ -4,8 +4,8 @@
   "description": "The desktop app for multi-agent coding. Agents plan, build and review on one board, and nothing is done until you accept the diff.",
   "start_url": "/",
   "display": "browser",
-  "background_color": "#faf7f2",
-  "theme_color": "#faf7f2",
+  "background_color": "#12100e",
+  "theme_color": "#12100e",
   "icons": [
     { "src": "/favicon.svg", "type": "image/svg+xml", "sizes": "any" },
     { "src": "/apple-touch-icon.png", "type": "image/png", "sizes": "180x180" },

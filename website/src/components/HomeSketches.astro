@@ -1,0 +1,217 @@
+---
+interface Props {
+  name:
+    | 'download'
+    | 'agents'
+    | 'ticket'
+    | 'diff'
+    | 'models'
+    | 'mockups'
+    | 'comment'
+    | 'chat'
+    | 'worktrees'
+    | 'local';
+}
+
+const { name } = Astro.props;
+---
+
+<div class="sketch" aria-hidden="true">
+  {
+    name === 'download' && (
+      <svg viewBox="0 0 320 168">
+        <rect x="78" y="18" width="164" height="108" rx="12" class="sk-surface sk-stroke" />
+        <rect x="92" y="30" width="136" height="84" rx="6" class="sk-paper" />
+        <circle cx="160" cy="58" r="12" class="sk-moss-soft" />
+        <path d="M160 66V52M154 58h12" class="sk-moss-stroke" />
+        <text x="160" y="90" text-anchor="middle" class="sk-label">
+          Coppice
+        </text>
+        <rect x="108" y="98" width="104" height="8" rx="4" class="sk-track" />
+        <rect x="108" y="98" width="72" height="8" rx="4" class="sk-moss" />
+        <rect x="58" y="132" width="204" height="10" rx="5" class="sk-stroke" />
+        <circle cx="228" cy="36" r="11" class="sk-moss" />
+        <path d="M223 36l3.2 3.2L234 31.5" class="sk-check" />
+      </svg>
+    )
+  }
+  {
+    name === 'agents' && (
+      <svg viewBox="0 0 320 168">
+        <rect x="36" y="16" width="248" height="136" rx="12" class="sk-surface sk-stroke" />
+        <text x="52" y="42" class="sk-muted">
+          Repository
+        </text>
+        <text x="52" y="64" class="sk-label">
+          acme-web
+        </text>
+        <rect x="52" y="80" width="216" height="28" rx="8" class="sk-moss-soft" />
+        <circle cx="68" cy="94" r="5" class="sk-moss" />
+        <text x="82" y="99" class="sk-label">
+          Claude Code
+        </text>
+        <path d="M246 94l-8 0" class="sk-moss-stroke" />
+        <path d="M242 90l4 4-4 4" class="sk-moss-stroke" />
+        <rect x="52" y="114" width="216" height="28" rx="8" class="sk-paper" />
+        <circle cx="68" cy="128" r="5" class="sk-moss" />
+        <text x="82" y="133" class="sk-label">
+          Codex
+        </text>
+        <path d="M246 128l-8 0" class="sk-moss-stroke" />
+        <path d="M242 124l4 4-4 4" class="sk-moss-stroke" />
+      </svg>
+    )
+  }
+  {
+    name === 'ticket' && (
+      <svg viewBox="0 0 320 168">
+        <rect x="28" y="16" width="264" height="136" rx="12" class="sk-surface sk-stroke" />
+        <text x="44" y="42" class="sk-label">
+          Dark mode toggle
+        </text>
+        <rect x="44" y="54" width="52" height="36" rx="6" class="sk-paper sk-stroke" />
+        <rect x="50" y="62" width="28" height="4" rx="2" class="sk-track" />
+        <rect x="50" y="70" width="40" height="4" rx="2" class="sk-track" />
+        <rect x="108" y="54" width="52" height="36" rx="6" class="sk-moss-soft sk-moss-line" />
+        <rect x="114" y="66" width="22" height="12" rx="6" class="sk-moss" />
+        <circle cx="130" cy="72" r="4" class="sk-surface" />
+        <rect x="172" y="54" width="52" height="36" rx="6" class="sk-paper sk-stroke" />
+        <rect x="178" y="64" width="40" height="16" rx="4" class="sk-wheat" />
+        <text x="44" y="112" class="sk-muted">
+          Plan · switch on the Settings row
+        </text>
+        <rect x="196" y="122" width="80" height="22" rx="11" class="sk-moss" />
+        <text x="236" y="137" text-anchor="middle" class="sk-on-moss">
+          Approve
+        </text>
+      </svg>
+    )
+  }
+  {
+    name === 'diff' && (
+      <svg viewBox="0 0 320 168">
+        <rect x="24" y="14" width="272" height="140" rx="12" class="sk-surface sk-stroke" />
+        <text x="40" y="38" class="sk-muted">
+          theme.tsx
+        </text>
+        <rect x="40" y="48" width="240" height="16" rx="3" class="sk-paper" />
+        <rect x="40" y="68" width="240" height="16" rx="3" class="sk-moss-soft" />
+        <text x="48" y="80" class="sk-label">
+          + switch on the Settings row
+        </text>
+        <rect x="40" y="92" width="188" height="44" rx="8" class="sk-wheat sk-wheat-line" />
+        <text x="52" y="118" class="sk-label">
+          Keep the label with it
+        </text>
+        <rect x="214" y="120" width="66" height="22" rx="11" class="sk-moss" />
+        <text x="247" y="135" text-anchor="middle" class="sk-on-moss">
+          Merge
+        </text>
+      </svg>
+    )
+  }
+  {
+    name === 'models' && (
+      <svg viewBox="0 0 320 140">
+        <rect x="28" y="18" width="264" height="40" rx="10" class="sk-paper sk-stroke" />
+        <text x="44" y="43" class="sk-muted">
+          Plan
+        </text>
+        <rect x="168" y="28" width="108" height="20" rx="10" class="sk-moss-soft" />
+        <text x="222" y="42" text-anchor="middle" class="sk-label">
+          Claude Code
+        </text>
+        <rect x="28" y="70" width="264" height="40" rx="10" class="sk-paper sk-stroke" />
+        <text x="44" y="95" class="sk-muted">
+          Code
+        </text>
+        <rect x="196" y="80" width="80" height="20" rx="10" class="sk-wheat" />
+        <text x="236" y="94" text-anchor="middle" class="sk-label">
+          Codex
+        </text>
+      </svg>
+    )
+  }
+  {
+    name === 'mockups' && (
+      <svg viewBox="0 0 320 140">
+        <rect x="28" y="22" width="78" height="96" rx="10" class="sk-paper sk-stroke" />
+        <rect x="40" y="36" width="40" height="6" rx="3" class="sk-track" />
+        <rect x="40" y="50" width="54" height="6" rx="3" class="sk-track" />
+        <rect x="121" y="16" width="78" height="108" rx="10" class="sk-moss-soft sk-moss-line" />
+        <rect x="133" y="34" width="36" height="18" rx="9" class="sk-moss" />
+        <circle cx="159" cy="43" r="5" class="sk-surface" />
+        <rect x="133" y="62" width="54" height="6" rx="3" class="sk-track" />
+        <rect x="214" y="22" width="78" height="96" rx="10" class="sk-paper sk-stroke" />
+        <rect x="226" y="38" width="54" height="28" rx="6" class="sk-wheat" />
+        <rect x="226" y="74" width="40" height="6" rx="3" class="sk-track" />
+      </svg>
+    )
+  }
+  {
+    name === 'comment' && (
+      <svg viewBox="0 0 320 140">
+        <rect x="28" y="16" width="264" height="18" rx="4" class="sk-paper" />
+        <rect x="28" y="40" width="264" height="18" rx="4" class="sk-moss-soft" />
+        <circle cx="44" cy="49" r="4" class="sk-moss" />
+        <rect x="52" y="68" width="196" height="52" rx="10" class="sk-wheat sk-wheat-line" />
+        <text x="68" y="98" class="sk-label">
+          Send this back
+        </text>
+      </svg>
+    )
+  }
+  {
+    name === 'chat' && (
+      <svg viewBox="0 0 320 140">
+        <rect x="24" y="28" width="132" height="44" rx="12" class="sk-paper sk-stroke" />
+        <text x="40" y="54" class="sk-label">
+          A settings switch?
+        </text>
+        <path d="M156 50h28" class="sk-moss-stroke" />
+        <path d="M176 44l8 6-8 6" class="sk-moss-stroke" />
+        <rect x="196" y="36" width="100" height="68" rx="10" class="sk-surface sk-stroke" />
+        <rect x="208" y="50" width="64" height="8" rx="3" class="sk-track" />
+        <rect x="208" y="66" width="76" height="8" rx="3" class="sk-moss-soft" />
+        <text x="208" y="92" class="sk-muted">
+          Ticket
+        </text>
+      </svg>
+    )
+  }
+  {
+    name === 'worktrees' && (
+      <svg viewBox="0 0 320 140">
+        <path d="M40 70h70" class="sk-moss-stroke" />
+        <circle cx="40" cy="70" r="6" class="sk-moss" />
+        <text x="28" y="96" class="sk-muted">
+          main
+        </text>
+        <path d="M110 70c28-36 48-36 78-36" class="sk-moss-stroke" />
+        <path d="M110 70c28 36 48 36 78 36" class="sk-moss-stroke" />
+        <rect x="188" y="22" width="108" height="28" rx="8" class="sk-moss-soft" />
+        <text x="202" y="41" class="sk-label">
+          Ticket A
+        </text>
+        <rect x="188" y="90" width="108" height="28" rx="8" class="sk-wheat" />
+        <text x="202" y="109" class="sk-label">
+          Ticket B
+        </text>
+      </svg>
+    )
+  }
+  {
+    name === 'local' && (
+      <svg viewBox="0 0 320 140">
+        <rect x="86" y="16" width="148" height="92" rx="10" class="sk-surface sk-stroke" />
+        <rect x="98" y="28" width="124" height="68" rx="6" class="sk-paper" />
+        <rect x="110" y="40" width="72" height="8" rx="3" class="sk-track" />
+        <rect x="110" y="56" width="96" height="8" rx="3" class="sk-track" />
+        <rect x="110" y="72" width="56" height="8" rx="3" class="sk-moss-soft" />
+        <circle cx="196" cy="62" r="9" class="sk-moss" />
+        <path d="M192 62l2.5 2.5 5-5" class="sk-check" />
+        <rect x="70" y="112" width="180" height="10" rx="5" class="sk-stroke" />
+      </svg>
+    )
+  }
+</div>
