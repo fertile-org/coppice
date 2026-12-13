@@ -1790,7 +1790,6 @@ fn row_to_ticket(row: &sqlx::postgres::PgRow) -> Ticket {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::comment::AuthorType;
     use crate::services::comment_service::CommentService;
 
     #[tokio::test]

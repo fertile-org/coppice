@@ -91,17 +91,24 @@ pub async fn publish_run_finished(
     error_message: Option<String>,
 ) {
     if let Some(ticket_id) = ticket_id {
+        let status_str = run_status_to_str(status);
+        let (agent_name, ticket_title, ticket_status, outcome) =
+            load_run_finished_enrichment(pool, ticket_id, agent_id, status_str).await;
+
         state.event_bus.publish(AppEvent::AgentRunFinished {
             run_id,
             ticket_id,
             agent_id,
-            status: run_status_to_str(status).into(),
+            status: status_str.into(),
             error_message,
+            agent_name,
+            ticket_title,
+            ticket_status,
+            outcome,
         });
 
         // Persist durable in-app notifications for ticket runs. Chat clients
         // use the per-run live stream and durable transcript.
-        let status_str = run_status_to_str(status);
         if let Err(err) = NotificationService::new(pool)
             .create_for_run_finished(run_id, ticket_id, agent_id, status_str)
             .await
@@ -113,6 +120,61 @@ pub async fn publish_run_finished(
             });
         }
     }
+}
+
+/// Load toast/bell enrichment for a finished run. Lookup failures yield `None`
+/// fields — the finished event is still published.
+async fn load_run_finished_enrichment(
+    pool: &PgPool,
+    ticket_id: Id,
+    agent_id: Id,
+    status_str: &str,
+) -> (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+) {
+    let agent_name: Option<String> = match sqlx::query_scalar("SELECT name FROM agents WHERE id = $1")
+        .bind(agent_id)
+        .fetch_optional(pool)
+        .await
+    {
+        Ok(name) => name,
+        Err(err) => {
+            tracing::warn!(error = %err, %agent_id, "failed to load agent name for run-finished event");
+            None
+        }
+    };
+
+    let ticket_row: Option<(String, String, Option<String>)> = match sqlx::query_as(
+        "SELECT title, status, substatus FROM tickets WHERE id = $1",
+    )
+    .bind(ticket_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(row) => row,
+        Err(err) => {
+            tracing::warn!(error = %err, %ticket_id, "failed to load ticket for run-finished event");
+            None
+        }
+    };
+
+    let (ticket_title, ticket_status, ticket_substatus) = match ticket_row {
+        Some((title, status, substatus)) => (Some(title), Some(status), substatus),
+        None => (None, None, None),
+    };
+
+    let outcome = Some(
+        crate::services::notification_service::run_finished_wording(
+            status_str,
+            ticket_substatus.as_deref(),
+        )
+        .to_string(),
+    );
+
+    (agent_name, ticket_title, ticket_status, outcome)
 }
 
 /// Mark an active run interrupted and publish its terminal events. The service

@@ -10,7 +10,18 @@ import {
 import { X } from 'lucide-react';
 import { cn } from '../lib/utils';
 
-type ToastVariant = 'success' | 'error' | 'info';
+type ToastVariant = 'success' | 'error' | 'info' | 'warning';
+
+export interface ToastOptions {
+  persistent?: boolean;
+  onClick?: () => void;
+  /** Second line under the primary message. */
+  detail?: string;
+  /** Full detail for the truncated line's native tooltip. */
+  detailTitle?: string;
+  /** Optional status pill rendered after the primary message. */
+  statusPill?: string;
+}
 
 interface ToastItem {
   id: string;
@@ -18,17 +29,16 @@ interface ToastItem {
   variant: ToastVariant;
   persistent?: boolean;
   onClick?: () => void;
-}
-
-interface ToastErrorOptions {
-  persistent?: boolean;
-  onClick?: () => void;
+  detail?: string;
+  detailTitle?: string;
+  statusPill?: string;
 }
 
 interface ToastApi {
-  success: (message: string) => void;
-  error: (message: string, opts?: ToastErrorOptions) => void;
-  info: (message: string) => void;
+  success: (message: string, opts?: ToastOptions) => void;
+  error: (message: string, opts?: ToastOptions) => void;
+  warning: (message: string, opts?: ToastOptions) => void;
+  info: (message: string, opts?: ToastOptions) => void;
 }
 
 const ToastContext = createContext<ToastApi | null>(null);
@@ -76,6 +86,10 @@ function ToastMessage({
     onDismiss(toast.id);
   }
 
+  const openLabel = toast.detail
+    ? `Open ticket ${toast.detailTitle ?? toast.detail}`
+    : toast.message;
+
   return (
     <div
       role="status"
@@ -85,16 +99,34 @@ function ToastMessage({
           'border-success-muted bg-success-muted text-success',
         toast.variant === 'error' &&
           'border-danger-muted bg-danger-muted text-danger',
+        toast.variant === 'warning' &&
+          'border-warning-muted bg-warning-muted text-warning',
         toast.variant === 'info' && 'border-border bg-surface-raised text-text-primary',
       )}
     >
-      <div className="flex items-start gap-2 px-4 py-3">
+      <div className="flex items-start gap-2 px-3 py-3 pl-4">
         <button
           type="button"
           onClick={handleMessageClick}
-          className="min-w-0 flex-1 cursor-pointer text-left hover:opacity-90"
+          aria-label={openLabel}
+          className="min-h-11 min-w-0 flex-1 cursor-pointer text-left hover:opacity-90"
         >
-          {toast.message}
+          <div className="font-semibold">
+            {toast.message}
+            {toast.statusPill ? (
+              <span className="ml-1 inline-block rounded-full border border-current px-1.5 py-0 text-xs font-semibold">
+                {toast.statusPill}
+              </span>
+            ) : null}
+          </div>
+          {toast.detail ? (
+            <div
+              className="truncate text-text-primary"
+              title={toast.detailTitle ?? toast.detail}
+            >
+              {toast.detail}
+            </div>
+          ) : null}
         </button>
         <button
           type="button"
@@ -103,7 +135,7 @@ function ToastMessage({
             e.stopPropagation();
             onDismiss(toast.id);
           }}
-          className="shrink-0 rounded-md border border-border p-1 text-text-secondary transition-colors duration-fast hover:text-text-primary"
+          className="flex size-11 shrink-0 items-center justify-center rounded-md border border-border text-text-secondary transition-colors duration-fast hover:text-text-primary"
         >
           <X className="size-3.5" aria-hidden="true" />
         </button>
@@ -128,11 +160,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const push = useCallback(
-    (
-      message: string,
-      variant: ToastVariant,
-      opts?: ToastErrorOptions,
-    ) => {
+    (message: string, variant: ToastVariant, opts?: ToastOptions) => {
       const id = crypto.randomUUID();
       setToasts((current) => [
         ...current,
@@ -142,6 +170,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           variant,
           persistent: opts?.persistent,
           onClick: opts?.onClick,
+          detail: opts?.detail,
+          detailTitle: opts?.detailTitle,
+          statusPill: opts?.statusPill,
         },
       ]);
     },
@@ -150,9 +181,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const api = useMemo<ToastApi>(
     () => ({
-      success: (message) => push(message, 'success'),
+      success: (message, opts) => push(message, 'success', opts),
       error: (message, opts) => push(message, 'error', opts),
-      info: (message) => push(message, 'info'),
+      warning: (message, opts) => push(message, 'warning', opts),
+      info: (message, opts) => push(message, 'info', opts),
     }),
     [push],
   );

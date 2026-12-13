@@ -44,6 +44,7 @@ import {
   useEventSocket,
   type AgentRunFinishedPayload,
 } from './features/ws/useEventSocket';
+import { showRunFinishedToast } from './features/ws/showRunFinishedToast';
 import { queryClient } from './lib/query-client';
 
 function EventSocketBridge() {
@@ -53,16 +54,8 @@ function EventSocketBridge() {
 
   const handleRunFinished = useCallback(
     (payload: AgentRunFinishedPayload) => {
-      if (payload.status === 'succeeded' || payload.status === 'blocked') {
-        toast.success(`Agent run ${payload.status}`);
-        return;
-      }
-
-      toast.error(`Agent run ${payload.status}`, {
-        persistent: true,
-        onClick: () => {
-          void openTicket(payload.ticket_id);
-        },
+      showRunFinishedToast(toast, payload, (ticketId) => {
+        void openTicket(ticketId);
       });
     },
     [openTicket, toast],
