@@ -103,7 +103,7 @@ fn connect_options(session_url: &str, database: &str) -> anyhow::Result<PgConnec
 }
 
 #[tokio::test]
-async fn migration_094_backfills_serial_chain_for_plan_splits() {
+async fn migration_093_backfills_serial_chain_for_plan_splits() {
     if !common::db_available().await {
         eprintln!("skipping: postgres not available");
         return;
