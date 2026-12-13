@@ -149,6 +149,8 @@ export function PlanReviewActions({
   designOutOfDate: designOutOfDateProp,
   suggestSkipHumanReview = false,
   skipHumanReview = false,
+  autoMerge = false,
+  hasRepo = false,
 }: {
   ticketId: string;
   boardId: string;
@@ -169,6 +171,10 @@ export function PlanReviewActions({
   suggestSkipHumanReview?: boolean;
   /** The ticket's current flag. Wins over the suggestion when already set. */
   skipHumanReview?: boolean;
+  /** The ticket's current Auto merge flag. */
+  autoMerge?: boolean;
+  /** Auto merge needs a repository on the ticket. */
+  hasRepo?: boolean;
 }) {
   const queryClient = useQueryClient();
   const designs = useDesigns(ticketId);
@@ -179,6 +185,7 @@ export function PlanReviewActions({
   const [comment, setComment] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [skipReview, setSkipReview] = useState(skipHumanReview || suggestSkipHumanReview);
+  const [mergeAfterAccept, setMergeAfterAccept] = useState(autoMerge);
   const preTickedBySuggestion = suggestSkipHumanReview && !skipHumanReview;
 
   function refresh() {
@@ -192,7 +199,9 @@ export function PlanReviewActions({
 
   const approve = useMutation({
     mutationFn: () =>
-      approveTicketPlan(ticketId, skipReview, unpicked.length > 0),
+      hasRepo
+        ? approveTicketPlan(ticketId, skipReview, unpicked.length > 0, mergeAfterAccept)
+        : approveTicketPlan(ticketId, skipReview, unpicked.length > 0),
     onSuccess: () => {
       setError(null);
       refresh();
@@ -307,32 +316,51 @@ export function PlanReviewActions({
               {PLAN_COPY.approveNeedsEmptyNote}
             </p>
           )}
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <label className="flex cursor-pointer items-center gap-2 font-body text-xs text-text-secondary">
-              <input
-                type="checkbox"
-                checked={skipReview}
-                onChange={(event) => setSkipReview(event.target.checked)}
-                disabled={busy}
-                className="h-3.5 w-3.5 rounded border-border text-moss-600 focus:ring-moss-500"
-              />
-              {PLAN_COPY.skipHumanReview}
-              {preTickedBySuggestion && skipReview && (
-                <span className="text-text-muted">{PLAN_COPY.suggestedByPlanner}</span>
+          <div className="ml-auto flex flex-col items-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <label className="flex cursor-pointer items-center gap-2 font-body text-xs text-text-secondary">
+                <input
+                  type="checkbox"
+                  checked={skipReview}
+                  onChange={(event) => setSkipReview(event.target.checked)}
+                  disabled={busy}
+                  className="h-3.5 w-3.5 rounded border-border text-moss-600 focus:ring-moss-500"
+                />
+                {PLAN_COPY.skipHumanReview}
+                {preTickedBySuggestion && skipReview && (
+                  <span className="text-text-muted">{PLAN_COPY.suggestedByPlanner}</span>
+                )}
+              </label>
+              {hasRepo && (
+                <label className="flex cursor-pointer items-center gap-2 font-body text-xs text-text-secondary">
+                  <input
+                    type="checkbox"
+                    checked={mergeAfterAccept}
+                    onChange={(event) => setMergeAfterAccept(event.target.checked)}
+                    disabled={busy}
+                    className="h-3.5 w-3.5 rounded border-border text-moss-600 focus:ring-moss-500"
+                  />
+                  {PLAN_COPY.autoMerge}
+                </label>
               )}
-            </label>
-            {designOutOfDate && (
-              <p className="font-body text-xs text-danger">{DESIGN_COPY.planNotUpdated}</p>
+              {designOutOfDate && (
+                <p className="font-body text-xs text-danger">{DESIGN_COPY.planNotUpdated}</p>
+              )}
+              <button
+                type="button"
+                onClick={() => approve.mutate()}
+                disabled={busy || planRunActive || notePending}
+                title={planRunActive ? PLAN_COPY.approveWhileRewriting : undefined}
+                className={notePending ? secondaryButton : primaryButton}
+              >
+                {approveLabel}
+              </button>
+            </div>
+            {hasRepo && (
+              <p className="font-body text-xs text-text-muted">
+                {PLAN_COPY.autoMergeAppliesTo(splitCount)}
+              </p>
             )}
-            <button
-              type="button"
-              onClick={() => approve.mutate()}
-              disabled={busy || planRunActive || notePending}
-              title={planRunActive ? PLAN_COPY.approveWhileRewriting : undefined}
-              className={notePending ? secondaryButton : primaryButton}
-            >
-              {approveLabel}
-            </button>
           </div>
         </div>
       </form>

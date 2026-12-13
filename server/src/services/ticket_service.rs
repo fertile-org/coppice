@@ -164,7 +164,7 @@ const TICKET_COLUMNS_ALIASED: &str = r#"
                 t.assignee_agent_id, t.owner_user_id, t.branch_name,
                 t.pending_assign_recommendation, t.parent_ticket_id,
                 t.pending_split_recommendation, t.clarification_round,
-                t.skip_planning, t.skip_human_review, t.content_version,
+                t.skip_planning, t.skip_human_review, t.auto_merge, t.content_version,
                 t.approved_plan_id, t.approved_plan_content_version,
                 t.created_by, t.created_by_id, t.created_at, t.updated_at, t.archived_at,
                 t.attachment_ids
@@ -496,7 +496,7 @@ impl<'a> TicketService<'a> {
                 assignee_agent_id, owner_user_id, branch_name,
                 pending_assign_recommendation, parent_ticket_id,
                 pending_split_recommendation, clarification_round,
-                skip_planning, skip_human_review, content_version,
+                skip_planning, skip_human_review, auto_merge, content_version,
                 approved_plan_id, approved_plan_content_version,
                 created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
             "#,
@@ -550,7 +550,7 @@ impl<'a> TicketService<'a> {
                 assignee_agent_id, owner_user_id, branch_name,
                 pending_assign_recommendation, parent_ticket_id,
                 pending_split_recommendation, clarification_round,
-                skip_planning, skip_human_review, content_version,
+                skip_planning, skip_human_review, auto_merge, content_version,
                 approved_plan_id, approved_plan_content_version,
                 created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
             "#,
@@ -603,16 +603,17 @@ impl<'a> TicketService<'a> {
             r#"
             INSERT INTO tickets (
                 id, board_id, repo_id, title, description, status, priority,
-                parent_ticket_id, created_by, created_by_id
+                parent_ticket_id, skip_human_review, auto_merge,
+                created_by, created_by_id
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             RETURNING
                 id, board_id, repo_id, title, description,
                 status, substatus, substatus_metadata, priority,
                 assignee_agent_id, owner_user_id, branch_name,
                 pending_assign_recommendation, parent_ticket_id,
                 pending_split_recommendation, clarification_round,
-                skip_planning, skip_human_review, content_version,
+                skip_planning, skip_human_review, auto_merge, content_version,
                 approved_plan_id, approved_plan_content_version,
                 created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
             "#,
@@ -625,6 +626,8 @@ impl<'a> TicketService<'a> {
         .bind(status_to_str(status))
         .bind(priority_str)
         .bind(parent.id)
+        .bind(parent.skip_human_review)
+        .bind(parent.auto_merge)
         .bind("agent")
         .bind(created_by_id)
         .fetch_one(&mut **tx)
@@ -652,7 +655,7 @@ impl<'a> TicketService<'a> {
                 assignee_agent_id, owner_user_id, branch_name,
                 pending_assign_recommendation, parent_ticket_id,
                 pending_split_recommendation, clarification_round,
-                skip_planning, skip_human_review, content_version,
+                skip_planning, skip_human_review, auto_merge, content_version,
                 approved_plan_id, approved_plan_content_version,
                 created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
             "#,
@@ -677,7 +680,7 @@ impl<'a> TicketService<'a> {
                 assignee_agent_id, owner_user_id, branch_name,
                 pending_assign_recommendation, parent_ticket_id,
                 pending_split_recommendation, clarification_round,
-                skip_planning, skip_human_review, content_version,
+                skip_planning, skip_human_review, auto_merge, content_version,
                 approved_plan_id, approved_plan_content_version,
                 created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
             FROM tickets
@@ -767,7 +770,7 @@ impl<'a> TicketService<'a> {
                 assignee_agent_id, owner_user_id, branch_name,
                 pending_assign_recommendation, parent_ticket_id,
                 pending_split_recommendation, clarification_round,
-                skip_planning, skip_human_review, content_version,
+                skip_planning, skip_human_review, auto_merge, content_version,
                 approved_plan_id, approved_plan_content_version,
                 created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
             "#,
@@ -807,13 +810,50 @@ impl<'a> TicketService<'a> {
                 assignee_agent_id, owner_user_id, branch_name,
                 pending_assign_recommendation, parent_ticket_id,
                 pending_split_recommendation, clarification_round,
-                skip_planning, skip_human_review, content_version,
+                skip_planning, skip_human_review, auto_merge, content_version,
                 approved_plan_id, approved_plan_content_version,
                 created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
             "#,
         )
         .bind(ticket_id)
         .bind(skip_human_review)
+        .fetch_optional(self.pool)
+        .await?
+        .ok_or(TicketError::TicketNotFound)?;
+        self.enrich_row(&row).await
+    }
+
+    /// Opt a ticket in or out of merge-after-accept. Needs a repository.
+    pub async fn set_auto_merge(
+        &self,
+        ticket_id: Id,
+        auto_merge: bool,
+    ) -> Result<TicketWithDisplay, TicketError> {
+        let current = self.get(ticket_id).await?;
+        Self::ensure_not_archived(&current.ticket)?;
+        if auto_merge && current.ticket.repo_id.is_none() {
+            return Err(TicketError::Validation(
+                "Auto merge needs a repository on the ticket.".into(),
+            ));
+        }
+        let row = sqlx::query(
+            r#"
+            UPDATE tickets
+            SET auto_merge = $2, updated_at = now()
+            WHERE id = $1
+            RETURNING
+                id, board_id, repo_id, title, description,
+                status, substatus, substatus_metadata, priority,
+                assignee_agent_id, owner_user_id, branch_name,
+                pending_assign_recommendation, parent_ticket_id,
+                pending_split_recommendation, clarification_round,
+                skip_planning, skip_human_review, auto_merge, content_version,
+                approved_plan_id, approved_plan_content_version,
+                created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
+            "#,
+        )
+        .bind(ticket_id)
+        .bind(auto_merge)
         .fetch_optional(self.pool)
         .await?
         .ok_or(TicketError::TicketNotFound)?;
@@ -838,7 +878,7 @@ impl<'a> TicketService<'a> {
                 assignee_agent_id, owner_user_id, branch_name,
                 pending_assign_recommendation, parent_ticket_id,
                 pending_split_recommendation, clarification_round,
-                skip_planning, skip_human_review, content_version,
+                skip_planning, skip_human_review, auto_merge, content_version,
                 approved_plan_id, approved_plan_content_version,
                 created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
             "#,
@@ -938,7 +978,7 @@ impl<'a> TicketService<'a> {
                 assignee_agent_id, owner_user_id, branch_name,
                 pending_assign_recommendation, parent_ticket_id,
                 pending_split_recommendation, clarification_round,
-                skip_planning, skip_human_review, content_version,
+                skip_planning, skip_human_review, auto_merge, content_version,
                 approved_plan_id, approved_plan_content_version,
                 created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
             "#,
@@ -1084,7 +1124,7 @@ impl<'a> TicketService<'a> {
                 assignee_agent_id, owner_user_id, branch_name,
                 pending_assign_recommendation, parent_ticket_id,
                 pending_split_recommendation, clarification_round,
-                skip_planning, skip_human_review, content_version,
+                skip_planning, skip_human_review, auto_merge, content_version,
                 approved_plan_id, approved_plan_content_version,
                 created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
             "#,
@@ -1184,7 +1224,7 @@ impl<'a> TicketService<'a> {
                 assignee_agent_id, owner_user_id, branch_name,
                 pending_assign_recommendation, parent_ticket_id,
                 pending_split_recommendation, clarification_round,
-                skip_planning, skip_human_review, content_version,
+                skip_planning, skip_human_review, auto_merge, content_version,
                 approved_plan_id, approved_plan_content_version,
                 created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
             "#,
@@ -1227,7 +1267,7 @@ impl<'a> TicketService<'a> {
                 assignee_agent_id, owner_user_id, branch_name,
                 pending_assign_recommendation, parent_ticket_id,
                 pending_split_recommendation, clarification_round,
-                skip_planning, skip_human_review, content_version,
+                skip_planning, skip_human_review, auto_merge, content_version,
                 approved_plan_id, approved_plan_content_version,
                 created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
             "#,
@@ -1255,7 +1295,7 @@ impl<'a> TicketService<'a> {
                 assignee_agent_id, owner_user_id, branch_name,
                 pending_assign_recommendation, parent_ticket_id,
                 pending_split_recommendation, clarification_round,
-                skip_planning, skip_human_review, content_version,
+                skip_planning, skip_human_review, auto_merge, content_version,
                 approved_plan_id, approved_plan_content_version,
                 created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
             "#,
@@ -1282,7 +1322,7 @@ impl<'a> TicketService<'a> {
                 assignee_agent_id, owner_user_id, branch_name,
                 pending_assign_recommendation, parent_ticket_id,
                 pending_split_recommendation, clarification_round,
-                skip_planning, skip_human_review, content_version,
+                skip_planning, skip_human_review, auto_merge, content_version,
                 approved_plan_id, approved_plan_content_version,
                 created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
             FROM tickets
@@ -1332,7 +1372,7 @@ impl<'a> TicketService<'a> {
                 assignee_agent_id, owner_user_id, branch_name,
                 pending_assign_recommendation, parent_ticket_id,
                 pending_split_recommendation, clarification_round,
-                skip_planning, skip_human_review, content_version,
+                skip_planning, skip_human_review, auto_merge, content_version,
                 approved_plan_id, approved_plan_content_version,
                 created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
             "#,
@@ -1376,7 +1416,7 @@ impl<'a> TicketService<'a> {
                 assignee_agent_id, owner_user_id, branch_name,
                 pending_assign_recommendation, parent_ticket_id,
                 pending_split_recommendation, clarification_round,
-                skip_planning, skip_human_review, content_version,
+                skip_planning, skip_human_review, auto_merge, content_version,
                 approved_plan_id, approved_plan_content_version,
                 created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
             "#,
@@ -1406,7 +1446,7 @@ impl<'a> TicketService<'a> {
                 assignee_agent_id, owner_user_id, branch_name,
                 pending_assign_recommendation, parent_ticket_id,
                 pending_split_recommendation, clarification_round,
-                skip_planning, skip_human_review, content_version,
+                skip_planning, skip_human_review, auto_merge, content_version,
                 approved_plan_id, approved_plan_content_version,
                 created_by, created_by_id, created_at, updated_at, archived_at, attachment_ids
             "#,
@@ -1802,6 +1842,7 @@ fn row_to_ticket(row: &sqlx::postgres::PgRow) -> Ticket {
         clarification_round: row.get("clarification_round"),
         skip_planning: row.get("skip_planning"),
         skip_human_review: row.get("skip_human_review"),
+        auto_merge: row.get("auto_merge"),
         content_version: row.get("content_version"),
         approved_plan_id: row.get("approved_plan_id"),
         approved_plan_content_version: row.get("approved_plan_content_version"),
@@ -1817,7 +1858,6 @@ fn row_to_ticket(row: &sqlx::postgres::PgRow) -> Ticket {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::comment::AuthorType;
     use crate::services::comment_service::CommentService;
 
     #[tokio::test]

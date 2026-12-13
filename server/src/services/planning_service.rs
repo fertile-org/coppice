@@ -680,15 +680,27 @@ impl<'a> PlanningService<'a> {
         ticket_id: Id,
         workflow: &crate::config::WorkflowConfig,
         skip_human_review: Option<bool>,
+        auto_merge: Option<bool>,
         accept_recommended: bool,
     ) -> Result<(), PlanError> {
         let ticket = TicketService::new(self.pool).get(ticket_id).await?;
+        if auto_merge == Some(true) && ticket.ticket.repo_id.is_none() {
+            return Err(PlanError::Validation(
+                "Auto merge needs a repository on the ticket.".into(),
+            ));
+        }
 
         // Old bug left Ready parents with children (or pending) but no
         // ticket_plan_splits. Resume that stuck state without manual SQL.
         if ticket.ticket.status == TicketStatus::Ready {
             if self
-                .resume_stuck_plan_split(ticket_id, &ticket.ticket, workflow, skip_human_review)
+                .resume_stuck_plan_split(
+                    ticket_id,
+                    &ticket.ticket,
+                    workflow,
+                    skip_human_review,
+                    auto_merge,
+                )
                 .await?
             {
                 return Ok(());
@@ -737,18 +749,32 @@ impl<'a> PlanningService<'a> {
             })
             .filter(|pending| pending.from_plan && !pending.splits.is_empty());
 
+        // Children are inserted before stamp, so pass the approval boxes on
+        // an in-memory parent — the DB row does not have them yet.
+        let parent_for_children = {
+            let mut parent = ticket.ticket.clone();
+            if let Some(value) = skip_human_review {
+                parent.skip_human_review = value;
+            }
+            if let Some(value) = auto_merge {
+                parent.auto_merge = value;
+            }
+            parent
+        };
+
         // Plan splits: children + split row while still in Plan Review, then
         // stamp → Ready → autopilot. A mid-create failure leaves the parent
         // here with no orphans so Approve works again.
         if let Some(pending) = plan_split {
             let count = self
-                .create_planned_children(&ticket.ticket, &pending, plan.id, workflow)
+                .create_planned_children(&parent_for_children, &pending, plan.id, workflow)
                 .await?;
             self.stamp_plan_approval(
                 ticket_id,
                 plan.id,
                 ticket.ticket.content_version,
                 skip_human_review,
+                auto_merge,
             )
             .await?;
             TicketService::new(self.pool)
@@ -771,6 +797,7 @@ impl<'a> PlanningService<'a> {
                 plan.id,
                 ticket.ticket.content_version,
                 skip_human_review,
+                auto_merge,
             )
             .await?;
             TicketService::new(self.pool)
@@ -789,6 +816,7 @@ impl<'a> PlanningService<'a> {
             plan.id,
             ticket.ticket.content_version,
             skip_human_review,
+            auto_merge,
         )
         .await?;
 
@@ -821,6 +849,7 @@ impl<'a> PlanningService<'a> {
         plan_id: Id,
         content_version: i32,
         skip_human_review: Option<bool>,
+        auto_merge: Option<bool>,
     ) -> Result<(), PlanError> {
         sqlx::query(
             r#"
@@ -828,6 +857,7 @@ impl<'a> PlanningService<'a> {
             SET approved_plan_id = $2,
                 approved_plan_content_version = $3,
                 skip_human_review = COALESCE($4, skip_human_review),
+                auto_merge = COALESCE($5, auto_merge),
                 updated_at = now()
             WHERE id = $1
             "#,
@@ -836,6 +866,7 @@ impl<'a> PlanningService<'a> {
         .bind(plan_id)
         .bind(content_version)
         .bind(skip_human_review)
+        .bind(auto_merge)
         .execute(self.pool)
         .await?;
         Ok(())
@@ -850,6 +881,7 @@ impl<'a> PlanningService<'a> {
         ticket: &Ticket,
         workflow: &crate::config::WorkflowConfig,
         skip_human_review: Option<bool>,
+        auto_merge: Option<bool>,
     ) -> Result<bool, PlanError> {
         if self.is_split_parent(ticket_id).await? {
             crate::services::split_autopilot::SplitAutopilot::new(self.pool)
@@ -882,8 +914,19 @@ impl<'a> PlanningService<'a> {
             .guard_status(ticket_id, TicketStatus::Ready, false)
             .await?;
 
+        let parent_for_children = {
+            let mut parent = ticket.clone();
+            if let Some(value) = skip_human_review {
+                parent.skip_human_review = value;
+            }
+            if let Some(value) = auto_merge {
+                parent.auto_merge = value;
+            }
+            parent
+        };
+
         let count = if let Some(pending) = pending {
-            self.create_planned_children(ticket, &pending, plan.id, workflow)
+            self.create_planned_children(&parent_for_children, &pending, plan.id, workflow)
                 .await?
         } else {
             self.record_plan_split(ticket_id, plan.id, &child_ids)
@@ -897,6 +940,7 @@ impl<'a> PlanningService<'a> {
                 plan.id,
                 ticket.content_version,
                 skip_human_review,
+                auto_merge,
             )
             .await?;
         }
@@ -1968,6 +2012,7 @@ mod tests {
             clarification_round: 0,
             skip_planning: false,
             skip_human_review: false,
+            auto_merge: false,
             content_version: 1,
             approved_plan_id: None,
             approved_plan_content_version: None,

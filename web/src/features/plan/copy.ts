@@ -18,6 +18,15 @@ export const PLAN_COPY = {
   skipHumanReviewHelp:
     "Coppice accepts the ticket when the agent's code review approves it and nobody asked for changes.",
   skipHumanReviewFailed: "Couldn't change Skip human review. Try again.",
+  autoMerge: 'Auto merge',
+  autoMergeHelp:
+    'Coppice merges the branch into main as soon as the ticket is accepted. Sub-tickets get this setting too.',
+  autoMergeNeedsRepo: 'Needs a repository on the ticket.',
+  autoMergeFailed: "Couldn't change Auto merge. Try again.",
+  autoMergeAppliesTo: (count: number) =>
+    count > 0
+      ? `Applies to this ticket and its ${count} sub-ticket${count === 1 ? '' : 's'}.`
+      : 'Applies to this ticket.',
   suggestedByPlanner: 'Suggested by the planner',
   skipFailed: "Couldn't change Skip planning. Try again.",
   approvedPlan: 'Approved plan',

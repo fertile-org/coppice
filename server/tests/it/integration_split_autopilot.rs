@@ -1064,3 +1064,337 @@ async fn ready_parent_stuck_without_split_row_can_be_repaired() {
     .unwrap();
     assert_eq!(child_count, 2, "repair reuses existing children");
 }
+
+#[tokio::test]
+async fn approve_plan_with_both_boxes_creates_flagged_children() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let git = approved_split_with_repo_flags(&["One", "Two"], true, true).await;
+    let pool = git.split.state.db.clone().unwrap();
+    for child in &git.split.children {
+        let (skip, auto): (bool, bool) = sqlx::query_as(
+            "SELECT skip_human_review, auto_merge FROM tickets WHERE id = $1",
+        )
+        .bind(child)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(skip, "child {child} should skip human review");
+        assert!(auto, "child {child} should auto merge");
+    }
+    let (skip, auto): (bool, bool) = sqlx::query_as(
+        "SELECT skip_human_review, auto_merge FROM tickets WHERE id = $1",
+    )
+    .bind(git.split.parent_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(skip);
+    assert!(auto);
+}
+
+#[tokio::test]
+async fn auto_merge_split_merges_children_then_starts_parent_verification() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let git = approved_split_with_repo_flags(&["One", "Two"], true, true).await;
+    let worktrees = PathBuf::from(&git.split.state.config.agent.worktrees_path);
+    assert_eq!(
+        child_status(&git.split, git.split.children[0]).await,
+        "ready"
+    );
+    assert_eq!(
+        child_status(&git.split, git.split.children[1]).await,
+        "backlog"
+    );
+
+    worktree_with_file(
+        &git.local_path,
+        &worktrees,
+        git.split.children[0],
+        "one.txt",
+    );
+    accept_and_auto_merge(&git, git.split.children[0]).await;
+    assert_eq!(
+        child_status(&git.split, git.split.children[1]).await,
+        "ready"
+    );
+
+    worktree_with_file(
+        &git.local_path,
+        &worktrees,
+        git.split.children[1],
+        "two.txt",
+    );
+    accept_and_auto_merge(&git, git.split.children[1]).await;
+
+    let pool = git.split.state.db.clone().unwrap();
+    let runs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM agent_runs WHERE ticket_id = $1 AND job_type = 'verify_parent'",
+    )
+    .bind(git.split.parent_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(runs, 1, "last auto-merge starts parent verification");
+}
+
+#[tokio::test]
+async fn auto_merge_conflict_on_child_stops_the_chain() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+    let git = approved_split_with_repo_flags(&["One", "Two"], true, true).await;
+    let worktrees = PathBuf::from(&git.split.state.config.agent.worktrees_path);
+    let child = git.split.children[0];
+    let worktree = worktree_with_file(&git.local_path, &worktrees, child, "conflict.txt");
+
+    std::fs::write(git.local_path.join("conflict.txt"), "main side\n").unwrap();
+    let add = Command::new("git")
+        .args(["add", "conflict.txt"])
+        .current_dir(&git.local_path)
+        .output()
+        .unwrap();
+    assert!(add.status.success());
+    let commit = Command::new("git")
+        .args(["commit", "-m", "main conflict"])
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@localhost")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@localhost")
+        .current_dir(&git.local_path)
+        .output()
+        .unwrap();
+    assert!(commit.status.success());
+
+    std::fs::write(worktree.join("conflict.txt"), "feature side\n").unwrap();
+    let add = Command::new("git")
+        .args(["add", "conflict.txt"])
+        .current_dir(&worktree)
+        .output()
+        .unwrap();
+    assert!(add.status.success());
+    let commit = Command::new("git")
+        .args(["commit", "-m", "feature conflict"])
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@localhost")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@localhost")
+        .current_dir(&worktree)
+        .output()
+        .unwrap();
+    assert!(commit.status.success());
+
+    accept_child(&git, child).await;
+    let outcome = coppice_server::services::git_chain::run_after_accept(&git.split.state, child).await;
+    assert!(
+        matches!(
+            outcome,
+            coppice_server::services::git_chain::ChainOutcome::Stopped(
+                coppice_server::domain::git_state::GitOutcome::Conflict
+            ) | coppice_server::services::git_chain::ChainOutcome::Skipped
+        ),
+        "{outcome:?}"
+    );
+
+    let detail = git
+        .split
+        .app
+        .clone()
+        .oneshot(common::json_request(
+            "GET",
+            &format!("/api/tickets/{child}"),
+            "",
+            &git.split.cookie,
+            &git.split.csrf,
+        ))
+        .await
+        .unwrap();
+    let body: Value = common::json_body(detail).await;
+    assert_eq!(body["status"], "done");
+    assert_eq!(body["humanReview"]["gitState"], "conflict");
+    assert!(
+        body["humanReview"]["gitStateReason"]
+            .as_str()
+            .unwrap_or("")
+            .contains("conflict"),
+        "{body}"
+    );
+    assert_eq!(
+        child_status(&git.split, git.split.children[1]).await,
+        "backlog",
+        "conflict must not start the next child"
+    );
+}
+
+async fn approved_split_with_repo_flags(
+    titles: &[&str],
+    skip_human_review: bool,
+    auto_merge: bool,
+) -> GitSplit {
+    let (git_dir, local_path) = common::create_temp_git_checkout();
+    let (state, app, cookie, csrf, env) =
+        common::bootstrap_and_login_with_state_and_workers("", |_| {}).await;
+    let repo_id =
+        common::register_test_repo(&app, &local_path.display().to_string(), &cookie, &csrf).await;
+    let board_id = common::create_test_board(&app, &cookie, &csrf).await;
+    let agent_id =
+        common::create_agent_with_preset_key(&app, "backend_engineer", "Planner", &cookie, &csrf)
+            .await;
+    let agent = Id::parse_str(&agent_id).unwrap();
+    let pool = state.db.clone().unwrap();
+    common::disable_roster_agent(&app, "pm", &cookie, &csrf).await;
+    sqlx::query("UPDATE agents SET role = 'PM' WHERE id = $1")
+        .bind(agent)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let parent = common::create_unplanned_ticket(&app, &board_id, &cookie, &csrf).await;
+    common::set_ticket_repo(&app, &parent, &repo_id, &cookie, &csrf).await;
+    let parent_id = Id::parse_str(&parent).unwrap();
+    let status = app
+        .clone()
+        .oneshot(common::json_request(
+            "PATCH",
+            &format!("/api/tickets/{parent}/status"),
+            r#"{"status":"plan_review"}"#,
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(status.status(), StatusCode::OK);
+
+    sqlx::query(
+        r#"
+        INSERT INTO ticket_plans (id, ticket_id, revision, body, content_version)
+        VALUES ($1, $2, 1, '## Plan', 1)
+        "#,
+    )
+    .bind(Id::new())
+    .bind(parent_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let splits: Vec<Value> = titles
+        .iter()
+        .map(|title| json!({ "title": title, "description": format!("Do {title}.") }))
+        .collect();
+    sqlx::query("UPDATE tickets SET pending_split_recommendation = $2 WHERE id = $1")
+        .bind(parent_id)
+        .bind(json!({
+            "recommendedByAgentId": agent,
+            "recommendedAt": "2026-01-01T00:00:00Z",
+            "fromPlan": true,
+            "splits": splits,
+        }))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let body = json!({
+        "skipHumanReview": skip_human_review,
+        "autoMerge": auto_merge,
+    });
+    let approved = post(
+        &app,
+        &format!("/api/tickets/{parent}/approve-plan"),
+        &body.to_string(),
+        &cookie,
+        &csrf,
+    )
+    .await;
+    assert_eq!(approved.status(), StatusCode::OK, "approve");
+    let children: Vec<Id> = sqlx::query_scalar(
+        r#"
+        SELECT id FROM tickets WHERE parent_ticket_id = $1
+        ORDER BY created_at, id
+        "#,
+    )
+    .bind(parent_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    GitSplit {
+        split: Split {
+            state,
+            app,
+            cookie,
+            csrf,
+            board_id,
+            parent_id,
+            children,
+        },
+        _git_keep: git_dir,
+        local_path,
+        _env: env,
+    }
+}
+
+async fn accept_child(git: &GitSplit, child: Id) {
+    let id = child.to_string();
+    let moved = git
+        .split
+        .app
+        .clone()
+        .oneshot(common::json_request(
+            "PATCH",
+            &format!("/api/tickets/{id}/status"),
+            r#"{"status":"wait_for_final_review"}"#,
+            &git.split.cookie,
+            &git.split.csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(moved.status(), StatusCode::OK, "wait for review");
+    let accepted = post(
+        &git.split.app,
+        &format!("/api/tickets/{id}/final-approve"),
+        "{}",
+        &git.split.cookie,
+        &git.split.csrf,
+    )
+    .await;
+    assert_eq!(accepted.status(), StatusCode::OK, "accept");
+}
+
+async fn accept_and_auto_merge(git: &GitSplit, child: Id) {
+    accept_child(git, child).await;
+    let outcome = coppice_server::services::git_chain::run_after_accept(&git.split.state, child).await;
+    assert!(
+        matches!(
+            outcome,
+            coppice_server::services::git_chain::ChainOutcome::Merged
+                | coppice_server::services::git_chain::ChainOutcome::Skipped
+        ),
+        "{outcome:?}"
+    );
+    for _ in 0..200 {
+        let detail = git
+            .split
+            .app
+            .clone()
+            .oneshot(common::json_request(
+                "GET",
+                &format!("/api/tickets/{child}"),
+                "",
+                &git.split.cookie,
+                &git.split.csrf,
+            ))
+            .await
+            .unwrap();
+        let body: Value = common::json_body(detail).await;
+        if body["humanReview"]["gitState"].as_str() == Some("merged")
+            || body["humanReview"]["merged"] == true
+        {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("child {child} never reached merged");
+}

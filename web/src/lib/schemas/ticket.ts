@@ -28,6 +28,7 @@ export const updateTicketSchema = z.object({
   branchName: z.string().optional().nullable(),
   skipPlanning: z.boolean().optional(),
   skipHumanReview: z.boolean().optional(),
+  autoMerge: z.boolean().optional(),
 });
 
 export type UpdateTicketInput = z.infer<typeof updateTicketSchema>;
@@ -140,6 +141,7 @@ export const ticketSchema = z.object({
   clarificationRound: z.number().optional(),
   skipPlanning: z.boolean().optional(),
   skipHumanReview: z.boolean().optional(),
+  autoMerge: z.boolean().optional(),
   planApproved: z.boolean().optional(),
   latestPlanRunStatus: z.string().nullable().optional(),
   hasActiveRun: z.boolean().optional(),
