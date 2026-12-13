@@ -8,22 +8,23 @@ const entry = path.join(here, 'src/index.ts');
 const bin = path.join(here, 'node_modules', '.bin', 'remotion');
 
 const jobs = [
-  ['Download', 'download'],
-  ['Agents', 'agents'],
-  ['Ticket', 'ticket'],
-  ['Diff', 'diff'],
+  ['Download', 'download', '78', '28'],
+  ['Agents', 'agents', '78', '28'],
+  ['Ticket', 'ticket', '78', '28'],
+  // Poster is the attached line comment, with the pointer on Accept.
+  ['Diff', 'diff', '158', '16'],
 ];
 
-for (const [id, name] of jobs) {
+for (const [id, name, frame, crf] of jobs) {
   const mp4 = path.join(out, `${name}.mp4`);
   const png = path.join(out, `${name}.png`);
   const render = spawnSync(
     bin,
-    ['render', entry, id, mp4, '--codec=h264', '--crf=28', '--overwrite'],
+    ['render', entry, id, mp4, '--codec=h264', `--crf=${crf}`, '--overwrite'],
     { stdio: 'inherit', cwd: here },
   );
   if (render.status !== 0) process.exit(render.status ?? 1);
-  const still = spawnSync(bin, ['still', entry, id, png, '--frame=78', '--overwrite'], {
+  const still = spawnSync(bin, ['still', entry, id, png, `--frame=${frame}`, '--overwrite'], {
     stdio: 'inherit',
     cwd: here,
   });

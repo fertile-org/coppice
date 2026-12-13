@@ -12,7 +12,12 @@ export const theme = {
   mossDeep: '#4a7c59',
   mossSoft: '#16241c',
   white: '#ffffff',
+  danger: '#f87171',
+  dangerSoft: '#3f1d1d',
+  mutedDim: '#71717a',
 } as const;
 
 export const FPS = 30;
 export const DURATION = 120;
+/** Step 4 holds long enough to type a line comment and land it. */
+export const DIFF_DURATION = 180;

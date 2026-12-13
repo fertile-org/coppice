@@ -1,8 +1,8 @@
 /**
  * The three design options the PM agent "publishes" in the hero take. Each is
  * a self-contained page, like the ones agents write with design__write. Keep
- * dark surfaces in the top half: capture-hero.mjs looks for its dark caption
- * pill in the bottom of the frame.
+ * these pages warm cream. The hero caption is a pale mint pill, and
+ * capture-hero.mjs looks for that green in the bottom of the frame.
  */
 
 const STYLE = `
