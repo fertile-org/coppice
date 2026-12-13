@@ -39,6 +39,7 @@ async fn test_state_with_db() -> Arc<AppState> {
         worktree_sizes: Arc::new(
             coppice_server::services::worktree_admin_service::WorktreeSizeCache::new(),
         ),
+        worker_pool: AppState::worker_pool_from_config(&config),
         database_url: AppState::share_database_url(&config.database.url),
         config,
         db: Some(pool),

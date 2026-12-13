@@ -401,6 +401,7 @@ pub async fn serve(
         marketplace: Arc::new(crate::services::marketplace_service::MarketplaceCatalog::new()),
         git_chain_locks: Default::default(),
         worktree_sizes: Arc::new(crate::services::worktree_admin_service::WorktreeSizeCache::new()),
+        worker_pool: AppState::worker_pool_from_config(&config),
         database_url: AppState::share_database_url(&config.database.url),
         config,
         db: Some(db),

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import {
@@ -27,27 +27,45 @@ import {
   settingTitle,
   shortcutText,
   type TomlValue,
+  valueText,
 } from './settingsUiModel';
 
 /**
- * Every config.toml setting as a form, like VS Code's settings UI. A key the
- * file doesn't set shows its default; changing it writes that one key, and
- * Reset removes it again. Each change saves on its own.
+ * Every config.toml setting as a form. Edits stay in a draft until Save on the
+ * fixed bottom bar; one batch write bumps the revision once.
  */
 
-type RowStatus = { kind: 'saved' | 'error'; text: string };
+type Draft = Record<string, TomlValue | null>;
+type Banner =
+  | { kind: 'ok' | 'warn' | 'error'; text: string }
+  | null;
+
+function valuesEqual(a: TomlValue | null | undefined, b: TomlValue | null | undefined): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
 
 export function SettingsUi({ search }: { search: string }) {
   const queryClient = useQueryClient();
+  const [draft, setDraft] = useState<Draft>({});
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const [banner, setBanner] = useState<Banner>(null);
+  const [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
   const query = useQuery({
     queryKey: SETTINGS_UI_QUERY_KEY,
     queryFn: readConfigUi,
-    refetchInterval: 2000,
+    refetchInterval: () => (Object.keys(draftRef.current).length > 0 ? false : 2000),
   });
-  const [statuses, setStatuses] = useState<Record<string, RowStatus>>({});
-  const [saving, setSaving] = useState<string | null>(null);
 
   const data = query.data;
+  const dirtySettings = useMemo(() => {
+    if (!data) return [];
+    return data.settings.filter((setting) => Object.hasOwn(draft, setting.key));
+  }, [data, draft]);
+  const restartDirty = dirtySettings.filter((setting) => setting.restart);
+  const hasDraft = dirtySettings.length > 0;
+
   const groups = useMemo(() => {
     const shown = (data?.settings ?? []).filter((setting) => matches(setting, search));
     const byGroup = new Map<string, Setting[]>();
@@ -59,39 +77,81 @@ export function SettingsUi({ search }: { search: string }) {
     return [...byGroup.entries()];
   }, [data, search]);
 
-  async function save(setting: Setting, value: TomlValue | null) {
-    if (!data) return;
-    setSaving(setting.key);
+  // shortcut: BrowserRouter has no useBlocker; warn on tab close/refresh only,
+  // upgrade when the app moves to a data router for in-app leave confirms.
+  useEffect(() => {
+    if (!hasDraft) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hasDraft]);
+
+  function setDraftValue(setting: Setting, value: TomlValue | null) {
+    setBanner(null);
+    setDraft((current) => {
+      const next = { ...current };
+      if (valuesEqual(value, setting.value ?? null)) {
+        delete next[setting.key];
+      } else {
+        next[setting.key] = value;
+      }
+      return next;
+    });
+  }
+
+  function discard() {
+    setDraft({});
+    setBanner(null);
+  }
+
+  async function save() {
+    if (!data || !hasDraft || saveLock.current) return;
+    saveLock.current = true;
+    setSaving(true);
+    setBanner(null);
     try {
-      const response = await apiFetch('/api/settings/config/value', {
+      const changes = dirtySettings.map((setting) => ({
+        path: setting.path,
+        value: draft[setting.key] ?? null,
+      }));
+      const response = await apiFetch('/api/settings/config/values', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          path: setting.path,
-          value,
+          changes,
           baseRevision: data.revision,
         }),
       });
       const saved = saveResultSchema.parse(await response.json());
+      const draftSnapshot = { ...draft };
       queryClient.setQueryData<ConfigUi>(SETTINGS_UI_QUERY_KEY, (current) =>
         current
           ? {
               ...current,
               revision: saved.revision,
+              backupAvailable: saved.backupAvailable ?? current.backupAvailable,
               settings: current.settings.map((item) =>
-                item.key === setting.key ? { ...item, value } : item,
+                Object.hasOwn(draftSnapshot, item.key)
+                  ? { ...item, value: draftSnapshot[item.key] ?? null }
+                  : item,
               ),
             }
           : current,
       );
-      setStatuses((current) => ({
-        ...current,
-        [setting.key]: {
-          kind: 'saved',
-          text: saved.restartRequired ? SETTINGS_UI_COPY.savedRestart : SETTINGS_UI_COPY.saved,
-        },
-      }));
-      if (setting.kind.type === 'shortcut') {
+      setDraft({});
+      if (saved.restartRequired && saved.restartSettings.length > 0) {
+        const names = saved.restartSettings.map((item) => item.label).join(', ');
+        setBanner({
+          kind: 'warn',
+          text: SETTINGS_UI_COPY.savedRestart(names),
+        });
+      } else {
+        setBanner({ kind: 'ok', text: SETTINGS_UI_COPY.savedApplied });
+      }
+      if (dirtySettings.some((setting) => setting.kind.type === 'shortcut')) {
         readKeybindings()
           .then((next) => publishKeybindings(next.overrides, next.warnings))
           .catch(() => {
@@ -99,16 +159,24 @@ export function SettingsUi({ search }: { search: string }) {
           });
       }
     } catch (error) {
-      const text =
-        error instanceof ApiError && error.status === 409
-          ? SETTINGS_UI_COPY.conflict
-          : parseApiErrorMessage(error);
-      setStatuses((current) => ({
-        ...current,
-        [setting.key]: { kind: 'error', text },
-      }));
+      if (error instanceof ApiError && error.status === 409) {
+        try {
+          const body = JSON.parse(error.body) as { revision?: string };
+          if (body.revision) {
+            queryClient.setQueryData<ConfigUi>(SETTINGS_UI_QUERY_KEY, (current) =>
+              current ? { ...current, revision: body.revision! } : current,
+            );
+          }
+        } catch {
+          /* keep draft; revision may still be stale until refetch */
+        }
+        setBanner({ kind: 'error', text: SETTINGS_UI_COPY.conflict });
+      } else {
+        setBanner({ kind: 'error', text: parseApiErrorMessage(error) });
+      }
     } finally {
-      setSaving(null);
+      saveLock.current = false;
+      setSaving(false);
       void queryClient.invalidateQueries({ queryKey: SETTINGS_UI_QUERY_KEY });
     }
   }
@@ -128,13 +196,26 @@ export function SettingsUi({ search }: { search: string }) {
   }
 
   return (
-    <div className="space-y-6">
+    <div className={cn('space-y-6', hasDraft && 'pb-24')}>
       {data.fileError && (
         <p
           role="alert"
           className="rounded-md bg-danger-muted px-3 py-2 font-body text-sm text-danger"
         >
           {SETTINGS_UI_COPY.fileError(data.fileError)}
+        </p>
+      )}
+      {banner && (
+        <p
+          role={banner.kind === 'error' ? 'alert' : 'status'}
+          className={cn(
+            'rounded-md px-3 py-2 font-body text-sm',
+            banner.kind === 'error' && 'bg-danger-muted text-danger',
+            banner.kind === 'warn' && 'bg-warning-muted text-warning',
+            banner.kind === 'ok' && 'bg-success-muted text-success',
+          )}
+        >
+          {banner.text}
         </p>
       )}
       {groups.length === 0 ? (
@@ -146,18 +227,56 @@ export function SettingsUi({ search }: { search: string }) {
               {group}
             </h2>
             <ul>
-              {settings.map((setting) => (
-                <SettingRow
-                  key={setting.key}
-                  setting={setting}
-                  disabled={data.fileError != null || saving === setting.key}
-                  status={statuses[setting.key]}
-                  onSave={(value) => void save(setting, value)}
-                />
-              ))}
+              {settings.map((setting) => {
+                const dirty = Object.hasOwn(draft, setting.key);
+                const draftValue = dirty ? draft[setting.key]! : undefined;
+                const display: Setting = dirty
+                  ? { ...setting, value: draftValue ?? null }
+                  : setting;
+                return (
+                  <SettingRow
+                    key={setting.key}
+                    setting={display}
+                    savedValue={setting.value}
+                    dirty={dirty}
+                    disabled={data.fileError != null || saving}
+                    onChange={(value) => setDraftValue(setting, value)}
+                  />
+                );
+              })}
             </ul>
           </section>
         ))
+      )}
+      {hasDraft && (
+        <div
+          className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-surface-elevated/95 backdrop-blur"
+          role="region"
+          aria-label={SETTINGS_UI_COPY.unsavedRegion}
+        >
+          <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3 px-4 py-3">
+            <p className="grow font-body text-sm text-text-primary">
+              {saving ? (
+                SETTINGS_UI_COPY.saving(dirtySettings.length)
+              ) : (
+                <>
+                  <strong>
+                    {SETTINGS_UI_COPY.changeCount(dirtySettings.length)}
+                  </strong>{' '}
+                  {restartDirty.length > 0
+                    ? SETTINGS_UI_COPY.restartCount(restartDirty.length)
+                    : null}
+                </>
+              )}
+            </p>
+            <Button type="button" variant="outline" disabled={saving} onClick={discard}>
+              {SETTINGS_UI_COPY.discard}
+            </Button>
+            <Button type="button" disabled={saving} onClick={() => void save()}>
+              {saving ? SETTINGS_UI_COPY.savingButton : SETTINGS_UI_COPY.save}
+            </Button>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -165,50 +284,72 @@ export function SettingsUi({ search }: { search: string }) {
 
 function SettingRow({
   setting,
+  savedValue,
+  dirty,
   disabled,
-  status,
-  onSave,
+  onChange,
 }: {
   setting: Setting;
+  savedValue: TomlValue | null;
+  dirty: boolean;
   disabled: boolean;
-  status: RowStatus | undefined;
-  onSave: (value: TomlValue | null) => void;
+  onChange: (value: TomlValue | null) => void;
 }) {
   const id = useId();
   const modified = setting.value != null;
   return (
     <li
       data-testid={`setting-${setting.key}`}
-      className={cn('border-l-2 py-3 pl-3', modified ? 'border-accent' : 'border-transparent')}
+      className={cn(
+        'border-l-2 py-3 pl-3',
+        dirty || modified ? 'border-accent' : 'border-transparent',
+      )}
     >
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
         <label htmlFor={id} className="font-body text-sm font-medium text-text-primary">
           {settingTitle(setting)}
         </label>
         <code className="font-mono text-xs text-text-muted">{setting.key}</code>
-        {modified && (
+        <span
+          className={cn(
+            'rounded px-1.5 py-0.5 font-body text-xs',
+            setting.restart
+              ? 'bg-warning-muted text-warning'
+              : 'bg-success-muted text-success',
+          )}
+        >
+          {setting.restart ? SETTINGS_UI_COPY.needsRestart : SETTINGS_UI_COPY.appliesLive}
+        </span>
+        {dirty && (
+          <span className="font-body text-xs text-accent">{SETTINGS_UI_COPY.unsaved}</span>
+        )}
+        {!dirty && modified && (
           <span className="font-body text-xs text-accent">{SETTINGS_UI_COPY.modified}</span>
         )}
       </div>
       {setting.kind.type !== 'shortcut' && (
-        <p className="mt-1 font-body text-sm text-text-secondary">
-          {setting.description}
-          {setting.restart ? ` ${SETTINGS_UI_COPY.restartHint}` : ''}
-        </p>
+        <p className="mt-1 font-body text-sm text-text-secondary">{setting.description}</p>
       )}
       <div className="mt-2 flex flex-wrap items-center gap-3">
-        <SettingControl id={id} setting={setting} disabled={disabled} onSave={onSave} />
-        {modified && (
+        <SettingControl id={id} setting={setting} disabled={disabled} onChange={onChange} />
+        {dirty && savedValue != null && (
+          <span className="font-body text-xs text-text-muted">
+            {SETTINGS_UI_COPY.was(valueText(setting.kind, savedValue))}
+          </span>
+        )}
+        {(modified || dirty) && (
           <>
-            <span className="font-body text-xs text-text-muted">
-              {SETTINGS_UI_COPY.defaultIs(defaultText(setting))}
-            </span>
+            {!dirty && (
+              <span className="font-body text-xs text-text-muted">
+                {SETTINGS_UI_COPY.defaultIs(defaultText(setting))}
+              </span>
+            )}
             <Button
               type="button"
               variant="ghost"
               size="sm"
               disabled={disabled}
-              onClick={() => onSave(null)}
+              onClick={() => onChange(null)}
               aria-label={`${SETTINGS_UI_COPY.reset} ${setting.key}`}
             >
               {SETTINGS_UI_COPY.reset}
@@ -216,17 +357,6 @@ function SettingRow({
           </>
         )}
       </div>
-      {status && (
-        <p
-          role={status.kind === 'error' ? 'alert' : 'status'}
-          className={cn(
-            'mt-1 font-body text-xs',
-            status.kind === 'error' ? 'text-danger' : 'text-text-muted',
-          )}
-        >
-          {status.text}
-        </p>
-      )}
     </li>
   );
 }
@@ -237,12 +367,12 @@ function SettingControl({
   id,
   setting,
   disabled,
-  onSave,
+  onChange,
 }: {
   id: string;
   setting: Setting;
   disabled: boolean;
-  onSave: (value: TomlValue | null) => void;
+  onChange: (value: TomlValue | null) => void;
 }) {
   const current = setting.value ?? setting.default;
   const kind = setting.kind;
@@ -253,7 +383,7 @@ function SettingControl({
           id={id}
           checked={current === true}
           disabled={disabled}
-          onCheckedChange={(checked) => onSave(checked)}
+          onCheckedChange={(checked) => onChange(checked)}
         />
       );
     case 'optionalBool': {
@@ -262,7 +392,7 @@ function SettingControl({
         <Select
           value={selected}
           disabled={disabled}
-          onValueChange={(next) => onSave(next === UNSET ? null : next === 'on')}
+          onValueChange={(next) => onChange(next === UNSET ? null : next === 'on')}
         >
           <SelectTrigger id={id} className="w-56">
             <SelectValue />
@@ -282,7 +412,7 @@ function SettingControl({
         <Select
           value={current == null ? undefined : String(current)}
           disabled={disabled}
-          onValueChange={(next) => onSave(kind.type === 'integerChoice' ? Number(next) : next)}
+          onValueChange={(next) => onChange(kind.type === 'integerChoice' ? Number(next) : next)}
         >
           <SelectTrigger id={id} className="w-56">
             <SelectValue />
@@ -305,7 +435,7 @@ function SettingControl({
             options={kind.options}
             selected={Array.isArray(current) ? current.map(String) : []}
             disabled={disabled}
-            onSave={onSave}
+            onChange={onChange}
           />
         );
       }
@@ -316,7 +446,7 @@ function SettingControl({
           hint={SETTINGS_UI_COPY.listHint}
           disabled={disabled}
           onCommit={(text) =>
-            onSave(
+            onChange(
               text
                 .split(',')
                 .map((part) => part.trim())
@@ -337,7 +467,7 @@ function SettingControl({
               .split(/\s+or\s+/i)
               .map((part) => part.trim())
               .filter(Boolean);
-            onSave(keys.length === 0 ? '' : keys.length === 1 ? (keys[0] ?? '') : keys);
+            onChange(keys.length === 0 ? '' : keys.length === 1 ? (keys[0] ?? '') : keys);
           }}
         />
       );
@@ -352,7 +482,7 @@ function SettingControl({
           disabled={disabled}
           onCommit={(text) => {
             const number = Number(text);
-            if (text.trim() !== '' && Number.isInteger(number)) onSave(number);
+            if (text.trim() !== '' && Number.isInteger(number)) onChange(number);
           }}
         />
       );
@@ -362,13 +492,13 @@ function SettingControl({
           id={id}
           value={current == null ? '' : String(current)}
           disabled={disabled}
-          onCommit={(text) => onSave(text)}
+          onCommit={(text) => onChange(text)}
         />
       );
   }
 }
 
-/** Saves on Enter or when focus leaves, and only when the text changed. */
+/** Commits on Enter or blur when the text changed; does not hit the API. */
 function TextField({
   id,
   value,
@@ -388,11 +518,11 @@ function TextField({
   disabled: boolean;
   onCommit: (text: string) => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const shown = draft ?? value;
+  const [local, setLocal] = useState<string | null>(null);
+  const shown = local ?? value;
   function commit() {
-    if (draft != null && draft !== value) onCommit(draft);
-    setDraft(null);
+    if (local != null && local !== value) onCommit(local);
+    setLocal(null);
   }
   return (
     <div className="w-full max-w-md">
@@ -403,14 +533,14 @@ function TextField({
         min={min}
         max={max}
         disabled={disabled}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => setLocal(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
             event.preventDefault();
             commit();
           } else if (event.key === 'Escape') {
-            setDraft(null);
+            setLocal(null);
           }
         }}
       />
@@ -424,13 +554,13 @@ function OptionList({
   options,
   selected,
   disabled,
-  onSave,
+  onChange,
 }: {
   id: string;
   options: string[];
   selected: string[];
   disabled: boolean;
-  onSave: (value: TomlValue) => void;
+  onChange: (value: TomlValue) => void;
 }) {
   return (
     <div id={id} role="group" className="flex flex-wrap gap-x-4 gap-y-2">
@@ -444,7 +574,7 @@ function OptionList({
             checked={selected.includes(option)}
             disabled={disabled}
             onChange={(event) =>
-              onSave(
+              onChange(
                 event.target.checked
                   ? options.filter((item) => item === option || selected.includes(item))
                   : selected.filter((item) => item !== option),

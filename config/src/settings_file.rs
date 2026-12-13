@@ -212,29 +212,47 @@ fn check_logs_retention(text: &str) -> Result<(), ConfigTextError> {
 
 /// True when applying `after` needs a process restart.
 ///
-/// Connector settings are rebuilt in-process, except OpenCode's command and
-/// serve hostname, which are fixed when that helper is started.
+/// Live keys match [`crate::settings_catalog::setting_applies_live`]: connectors
+/// (except OpenCode command / serve hostname), keybindings, log retention, and
+/// worker count. Everything else needs a restart.
 pub fn changes_need_restart(before: &AppConfig, after: &AppConfig) -> bool {
-    if before.agent.connectors.opencode.command != after.agent.connectors.opencode.command
-        || before.agent.connectors.opencode.serve_hostname
-            != after.agent.connectors.opencode.serve_hostname
-    {
-        return true;
-    }
     let mut before = before.clone();
     let mut after = after.clone();
-    before.agent.connectors = crate::AgentConnectorsConfig::default();
-    after.agent.connectors = crate::AgentConnectorsConfig::default();
-    // Shortcut overrides apply in the open app, the same way connector flags do.
-    before.keybindings = crate::keybindings::Keybindings::default();
-    after.keybindings = crate::keybindings::Keybindings::default();
-    // The sweep reads retention_days from disk on its next pass.
-    before.logs.retention_days = 0;
-    after.logs.retention_days = 0;
+    mask_live_settings(&mut before);
+    mask_live_settings(&mut after);
     // Only where a path points matters, not how it was spelled.
     before.written_paths.clear();
     after.written_paths.clear();
     before != after
+}
+
+/// Zero live-applied fields so equality ignores settings that do not need a restart.
+fn mask_live_settings(config: &mut AppConfig) {
+    let opencode_command = config.agent.connectors.opencode.command.clone();
+    let opencode_hostname = config.agent.connectors.opencode.serve_hostname.clone();
+    config.agent.connectors = crate::AgentConnectorsConfig::default();
+    config.agent.connectors.opencode.command = opencode_command;
+    config.agent.connectors.opencode.serve_hostname = opencode_hostname;
+    config.keybindings = crate::keybindings::Keybindings::default();
+    config.logs.retention_days = 0;
+    config.agent.worker_count = 0;
+}
+
+/// Catalog settings in `changed_paths` that need a restart, with UI labels.
+pub fn restart_settings_for_paths(
+    changed_paths: &[Vec<String>],
+    desktop: bool,
+) -> Vec<crate::settings_catalog::RestartSetting> {
+    crate::settings_catalog::catalog(desktop)
+        .into_iter()
+        .filter(|spec| {
+            spec.restart && changed_paths.iter().any(|path| path == &spec.path)
+        })
+        .map(|spec| crate::settings_catalog::RestartSetting {
+            key: spec.key(),
+            label: crate::settings_catalog::setting_label(&spec.path),
+        })
+        .collect()
 }
 
 /// Validate `text`, then replace `path` with those exact bytes.
@@ -646,6 +664,33 @@ port = 5000
         assert!(!outcome.restart_required);
         assert_eq!(outcome.parsed.logs.retention_days, 30);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), next);
+    }
+
+    #[test]
+    fn worker_count_change_does_not_need_a_restart() {
+        let before = validate_config_text("[agent]\nworker_count = 2\n").unwrap();
+        let after = validate_config_text("[agent]\nworker_count = 4\n").unwrap();
+        assert!(!changes_need_restart(&before, &after));
+        assert_eq!(
+            restart_settings_for_paths(
+                &[vec!["agent".into(), "worker_count".into()]],
+                false
+            ),
+            Vec::<crate::settings_catalog::RestartSetting>::new()
+        );
+        assert_eq!(
+            restart_settings_for_paths(
+                &[vec![
+                    "storage".into(),
+                    "run_artifacts_retention_days".into()
+                ]],
+                false
+            ),
+            vec![crate::settings_catalog::RestartSetting {
+                key: "storage.run_artifacts_retention_days".into(),
+                label: "Run artifacts retention days".into(),
+            }]
+        );
     }
 
     #[test]

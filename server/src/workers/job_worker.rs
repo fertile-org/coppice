@@ -71,12 +71,24 @@ impl std::fmt::Display for JobCancelled {
 
 impl std::error::Error for JobCancelled {}
 
+/// Start workers up to the current pool target (from config at boot, then
+/// Settings saves via [`set_worker_count`]).
 pub fn spawn_workers(state: Arc<AppState>) {
-    let count = state.config.agent.worker_count.max(1);
-    for i in 0..count {
+    fill_to_target(state);
+}
+
+/// Resize the live pool after a Settings save. Raising starts new loops;
+/// lowering only updates the target — surplus workers exit after their job.
+pub fn set_worker_count(state: &Arc<AppState>, count: u32) {
+    state.worker_pool.set_target(count);
+    fill_to_target(state.clone());
+}
+
+fn fill_to_target(state: Arc<AppState>) {
+    while let Some(slot) = state.worker_pool.try_reserve() {
         let state = state.clone();
         tokio::spawn(async move {
-            let worker_id = format!("worker-{i}");
+            let worker_id = format!("worker-{slot}");
             loop {
                 if let Err(err) = process_one(&state, &worker_id).await {
                     // Prefer the anyhow chain (where the failure happened) over a bare
@@ -87,6 +99,10 @@ pub fn spawn_workers(state: Arc<AppState>) {
                         backtrace = %err.backtrace(),
                         "job worker error"
                     );
+                }
+                if state.worker_pool.release_if_surplus() {
+                    tracing::info!(%worker_id, "job worker stopped after worker_count decrease");
+                    return;
                 }
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }

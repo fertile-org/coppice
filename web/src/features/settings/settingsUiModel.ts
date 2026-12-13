@@ -55,6 +55,10 @@ export type ConfigUi = z.infer<typeof configUiSchema>;
 export const saveResultSchema = z.object({
   revision: z.string(),
   restartRequired: z.boolean(),
+  restartSettings: z
+    .array(z.object({ key: z.string(), label: z.string() }))
+    .default([]),
+  backupAvailable: z.boolean().optional(),
 });
 
 export const SETTINGS_UI_COPY = {
@@ -62,10 +66,23 @@ export const SETTINGS_UI_COPY = {
   noMatches: 'No settings match.',
   reset: 'Reset',
   modified: 'Modified',
-  saved: 'Saved.',
-  savedRestart: 'Saved. Restart Coppice to apply.',
-  restartHint: 'Needs a restart.',
-  conflict: 'config.toml changed outside Settings. Try again.',
+  unsaved: '● Unsaved',
+  appliesLive: 'Applies right away',
+  needsRestart: 'Needs restart',
+  savedApplied: 'Saved and applied.',
+  savedRestart: (names: string) =>
+    `Saved. Restart Coppice to apply: ${names}.`,
+  conflict:
+    'config.toml changed since you opened it. Your edits are kept — review them and click Save again.',
+  leaveConfirm: 'You have unsaved settings. Leave without saving?',
+  unsavedRegion: 'Unsaved settings',
+  discard: 'Discard',
+  save: 'Save',
+  savingButton: 'Saving…',
+  changeCount: (n: number) => `${n} unsaved change${n === 1 ? '' : 's'}.`,
+  restartCount: (n: number) => `${n} need${n === 1 ? 's' : ''} a restart.`,
+  saving: (n: number) => `Saving ${n} change${n === 1 ? '' : 's'}…`,
+  was: (text: string) => `Was ${text}`,
   fileError: (message: string) =>
     `config.toml can't be read: ${message}. Turn on Edit as TOML to fix it.`,
   listHint: 'Separate values with commas.',
@@ -108,7 +125,7 @@ export function listText(value: TomlValue | null): string {
   return Array.isArray(value) ? value.map(String).join(', ') : '';
 }
 
-function formatValue(kind: SettingKind, value: TomlValue | null): string {
+export function valueText(kind: SettingKind, value: TomlValue | null): string {
   if (value == null) return '';
   switch (kind.type) {
     case 'bool':
@@ -124,7 +141,7 @@ function formatValue(kind: SettingKind, value: TomlValue | null): string {
 }
 
 export function defaultText(setting: Setting): string {
-  return setting.defaultLabel ?? formatValue(setting.kind, setting.default);
+  return setting.defaultLabel ?? valueText(setting.kind, setting.default);
 }
 
 export function matches(setting: Setting, query: string): boolean {

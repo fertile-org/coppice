@@ -27,7 +27,10 @@ use crate::sessions::opencode_run_server::OpenCodeRunServers;
 pub struct SavedConfigFile {
     pub revision: String,
     pub restart_required: bool,
+    pub restart_settings: Vec<coppice_config::settings_catalog::RestartSetting>,
     pub backup_available: bool,
+    /// Parsed worker count after save (for live pool resize).
+    pub worker_count: u32,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -254,15 +257,29 @@ impl ConnectorsRuntime {
         value: Option<&toml::Value>,
         base_revision: &str,
     ) -> Result<SavedConfigFile, ConfigFileError> {
+        self.save_settings(&[(path.to_vec(), value.cloned())], base_revision)
+    }
+
+    /// Apply many Settings UI edits in one write and one revision bump.
+    pub fn save_settings(
+        &self,
+        changes: &[(Vec<String>, Option<toml::Value>)],
+        base_revision: &str,
+    ) -> Result<SavedConfigFile, ConfigFileError> {
+        if changes.is_empty() {
+            return Err(ConfigFileError::Setting(
+                "Choose at least one setting to save.".into(),
+            ));
+        }
         let desktop = self.config().auth.desktop_mode;
-        let spec = coppice_config::settings_catalog::catalog(desktop)
-            .into_iter()
-            .find(|spec| spec.path == path)
-            .ok_or_else(|| {
+        let catalog = coppice_config::settings_catalog::catalog(desktop);
+        for (path, value) in changes {
+            let spec = catalog.iter().find(|spec| &spec.path == path).ok_or_else(|| {
                 ConfigFileError::Setting("That isn't a setting Coppice knows.".into())
             })?;
-        if let Some(value) = value {
-            spec.check(value).map_err(ConfigFileError::Setting)?;
+            if let Some(value) = value {
+                spec.check(value).map_err(ConfigFileError::Setting)?;
+            }
         }
         let (_, document) = self.read_config_document()?;
         if document.revision != base_revision {
@@ -271,8 +288,17 @@ impl ConnectorsRuntime {
                 revision: document.revision,
             });
         }
-        let text = settings_file::set_setting(&document.text, path, value)?;
-        self.save_config_text(&text, base_revision)
+        let mut text = document.text;
+        let mut changed_paths = Vec::with_capacity(changes.len());
+        for (path, value) in changes {
+            text = settings_file::set_setting(&text, path, value.as_ref())?;
+            changed_paths.push(path.clone());
+        }
+        let mut saved = self.save_config_text(&text, base_revision)?;
+        saved.restart_settings =
+            settings_file::restart_settings_for_paths(&changed_paths, desktop);
+        saved.restart_required = !saved.restart_settings.is_empty();
+        Ok(saved)
     }
 
     /// Write `text` exactly, then rebuild the connector registry from it.
@@ -296,15 +322,18 @@ impl ConnectorsRuntime {
                     SaveError::Io(error) => ConfigFileError::Io(error),
                 }
             })?;
-        guard.config.agent.connectors = outcome.parsed.agent.connectors;
-        guard.config.keybindings = outcome.parsed.keybindings;
+        guard.config.agent.connectors = outcome.parsed.agent.connectors.clone();
+        guard.config.keybindings = outcome.parsed.keybindings.clone();
+        let worker_count = outcome.parsed.agent.worker_count;
         rebuild(&mut guard, &self.opencode_runs);
         drop(guard);
         self.bump();
         Ok(SavedConfigFile {
             revision: outcome.revision,
             restart_required: outcome.restart_required,
+            restart_settings: Vec::new(),
             backup_available: outcome.backup_available,
+            worker_count,
         })
     }
 
