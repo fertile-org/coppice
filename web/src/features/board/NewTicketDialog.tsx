@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Button } from '../../components/ui/button';
 import { Combobox } from '../../components/ui/combobox';
 import {
@@ -29,15 +29,26 @@ export type NewTicketDialogRepo = {
   verificationStatus?: string;
 };
 
+function presetRepoId(
+  defaultRepoId: string | null,
+  repos: NewTicketDialogRepo[],
+): string {
+  return defaultRepoId && repos.some((repo) => repo.id === defaultRepoId)
+    ? defaultRepoId
+    : '';
+}
+
 export function NewTicketDialog({
   open,
   repos,
+  defaultRepoId = null,
   isPending,
   onClose,
   onCreate,
 }: {
   open: boolean;
   repos: NewTicketDialogRepo[];
+  defaultRepoId?: string | null;
   isPending: boolean;
   onClose: () => void;
   onCreate: (input: CreateTicketInput) => Promise<unknown>;
@@ -52,20 +63,27 @@ export function NewTicketDialog({
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [repoId, setRepoId] = useState('');
+  const [repoId, setRepoId] = useState(() =>
+    open ? presetRepoId(defaultRepoId, repos) : '',
+  );
   const [priority, setPriority] = useState<TicketPriorityValue>('medium');
   const [error, setError] = useState<string | null>(null);
+  const [wasOpen, setWasOpen] = useState(open);
 
-  useEffect(() => {
-    if (!open) {
+  // Reset when the dialog closes, and pre-select again the next time it opens.
+  // Doing this during render keeps the field in sync before paint.
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setRepoId(presetRepoId(defaultRepoId, repos));
+    } else {
       setTitle('');
       setDescription('');
       setRepoId('');
       setPriority('medium');
       setError(null);
-      submittingRef.current = false;
     }
-  }, [open]);
+  }
 
   const trimmedTitle = title.trim();
   const canSubmit = trimmedTitle.length > 0 && !isPending;

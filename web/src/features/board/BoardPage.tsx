@@ -747,6 +747,7 @@ export function BoardPage() {
         open={settingsOpen}
         boardId={boardId}
         capacity={reviewCapacity}
+        repos={repos}
         onClose={() => setSettingsOpen(false)}
       />
 
@@ -761,6 +762,7 @@ export function BoardPage() {
       <NewTicketDialog
         open={newTicketOpen}
         repos={repos ?? []}
+        defaultRepoId={reviewCapacity.saved?.defaultRepoId}
         isPending={createTicket.isPending}
         onClose={() => setNewTicketOpen(false)}
         onCreate={handleNewTicketCreate}

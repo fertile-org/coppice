@@ -475,10 +475,9 @@ impl<'a> TicketService<'a> {
     ) -> Result<TicketWithDisplay, TicketError> {
         self.ensure_board_exists(board_id).await?;
 
-        let repo_id = match repo_id {
-            Some(id) => Some(id),
-            None => self.default_repo_id().await?,
-        };
+        let repo_id = self
+            .resolve_repo_id(board_id, repo_id, source_chat_session_id)
+            .await?;
 
         let id = Id::new();
         let status = TicketStatus::Backlog;
@@ -532,10 +531,9 @@ impl<'a> TicketService<'a> {
         created_by_id: Id,
         source_chat_session_id: Option<Id>,
     ) -> Result<Ticket, TicketError> {
-        let repo_id = match repo_id {
-            Some(id) => Some(id),
-            None => self.default_repo_id().await?,
-        };
+        let repo_id = self
+            .resolve_repo_id(board_id, repo_id, source_chat_session_id)
+            .await?;
         let id = Id::new();
         let status = TicketStatus::Backlog;
         let priority_str = priority_to_str(priority_for_create(priority));
@@ -1467,6 +1465,35 @@ impl<'a> TicketService<'a> {
         Ok(())
     }
 
+    /// Chat create (a source session, no repo yet) uses the board default, then
+    /// the single-repo helper. HTTP create has no source, so it stays on the helper:
+    /// an explicit "None" is not replaced by the board default.
+    async fn resolve_repo_id(
+        &self,
+        board_id: Id,
+        repo_id: Option<Id>,
+        source_chat_session_id: Option<Id>,
+    ) -> Result<Option<Id>, TicketError> {
+        if let Some(id) = repo_id {
+            return Ok(Some(id));
+        }
+        if source_chat_session_id.is_some() {
+            if let Some(id) = self.board_default_repo_id(board_id).await? {
+                return Ok(Some(id));
+            }
+        }
+        self.default_repo_id().await
+    }
+
+    async fn board_default_repo_id(&self, board_id: Id) -> Result<Option<Id>, TicketError> {
+        let selected =
+            sqlx::query_scalar::<_, Option<Id>>("SELECT default_repo_id FROM boards WHERE id = $1")
+                .bind(board_id)
+                .fetch_optional(self.pool)
+                .await?;
+        Ok(selected.flatten())
+    }
+
     async fn default_repo_id(&self) -> Result<Option<Id>, TicketError> {
         let ids = sqlx::query_scalar::<_, Id>("SELECT id FROM repos LIMIT 2")
             .fetch_all(self.pool)
@@ -1887,12 +1914,13 @@ mod tests {
         );
         let wins = usize::from(left.is_ok()) + usize::from(right.is_ok());
         assert_eq!(wins, 1);
-        let err = left.as_ref().err().or(right.as_ref().err()).expect("one refusal");
+        let err = left
+            .as_ref()
+            .err()
+            .or(right.as_ref().err())
+            .expect("one refusal");
         assert!(
-            matches!(
-                err,
-                crate::services::accept_service::AcceptError::Conflict
-            ),
+            matches!(err, crate::services::accept_service::AcceptError::Conflict),
             "{err:?}"
         );
         let person_won = left.is_ok();

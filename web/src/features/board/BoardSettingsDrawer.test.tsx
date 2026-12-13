@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api';
+import { selectComboboxOption } from '../../test/combobox';
 import { useBoards } from '../boards/useBoards';
 import { BoardSettingsButton, BoardSettingsDrawer } from './BoardSettingsDrawer';
 import { ReviewWaitingChip } from './ReviewWaitingChip';
@@ -33,7 +34,13 @@ const board = {
     'How many tickets can wait for your review at once. Leave it empty for no cap.',
   countInReviewLabel: 'Also count In Review',
   reviewCapInvalid: invalid,
+  defaultRepoId: null as string | null,
 };
+
+const REPOS = [
+  { id: 'repo-1', name: 'coppice' },
+  { id: 'repo-2', name: 'other' },
+];
 
 let savedBoard = { ...board, slug: 'alpha' };
 
@@ -50,7 +57,11 @@ function PickerNames() {
   );
 }
 
-function Harness() {
+function Harness({
+  repos = REPOS,
+}: {
+  repos?: { id: string; name: string }[];
+}) {
   const capacity = useReviewCapacity('board-1');
   const [open, setOpen] = useState(false);
   return (
@@ -62,19 +73,20 @@ function Harness() {
         open={open}
         boardId="board-1"
         capacity={capacity}
+        repos={repos}
         onClose={() => setOpen(false)}
       />
     </>
   );
 }
 
-function renderSettings() {
+function renderSettings(repos?: { id: string; name: string }[]) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <Harness />
+      <Harness repos={repos} />
     </QueryClientProvider>,
   );
 }
@@ -107,8 +119,17 @@ async function mockApi(url: string, init?: RequestInit) {
     };
   }
   if (url === '/api/boards/board-1' && init?.method === 'PATCH') {
-    const body = JSON.parse(String(init.body)) as { name: string };
-    savedBoard = { ...savedBoard, name: body.name, slug: 'beta' };
+    const body = JSON.parse(String(init.body)) as {
+      name?: string;
+      defaultRepoId?: string | null;
+    };
+    savedBoard = {
+      ...savedBoard,
+      ...(body.name !== undefined ? { name: body.name, slug: 'beta' } : {}),
+      ...('defaultRepoId' in body
+        ? { defaultRepoId: body.defaultRepoId ?? null }
+        : {}),
+    };
     return { json: async () => savedBoard };
   }
   if (init?.method === 'PUT') {
@@ -289,6 +310,112 @@ describe('BoardSettingsDrawer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     finish(new ApiError(409, JSON.stringify({ message: conflict })));
     expect(await screen.findByRole('alert')).toHaveTextContent(conflict);
+    expect(
+      screen.getByRole('dialog', { name: 'Board settings' }),
+    ).toBeInTheDocument();
+    expect(patchCalls()).toHaveLength(1);
+  });
+
+  it('shows the saved default repository after load', async () => {
+    savedBoard = { ...savedBoard, defaultRepoId: 'repo-1' };
+    renderSettings();
+    await openSettings();
+    expect(screen.getByLabelText('Default repository')).toHaveTextContent(
+      'coppice',
+    );
+    expect(
+      screen.getByText(
+        'New tickets on this board start with this repository. You can still change it on each ticket.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('saves the default repository on change without dropping the review cap', async () => {
+    renderSettings();
+    await openSettings();
+    selectComboboxOption(screen.getByLabelText('Default repository'), 'other');
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith(
+        '/api/boards/board-1',
+        expect.objectContaining({
+          method: 'PATCH',
+          body: JSON.stringify({ defaultRepoId: 'repo-2' }),
+        }),
+      );
+    });
+    expect(screen.getByLabelText('Review cap')).toHaveValue(2);
+    expect(screen.getByLabelText('Default repository')).toHaveTextContent(
+      'other',
+    );
+  });
+
+  it('clears the default repository', async () => {
+    savedBoard = { ...savedBoard, defaultRepoId: 'repo-1' };
+    renderSettings();
+    await openSettings();
+    selectComboboxOption(screen.getByLabelText('Default repository'), 'None');
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith(
+        '/api/boards/board-1',
+        expect.objectContaining({
+          method: 'PATCH',
+          body: JSON.stringify({ defaultRepoId: null }),
+        }),
+      );
+    });
+  });
+
+  it('explains when the board has no repositories', async () => {
+    renderSettings([]);
+    await openSettings();
+    expect(screen.getByLabelText('Default repository')).toBeDisabled();
+    expect(
+      screen.getByText(
+        'No repositories yet. Add one in Settings → Repositories.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('keeps the drawer open when saving the default repository fails', async () => {
+    apiFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH' && String(init.body).includes('defaultRepoId')) {
+        throw new ApiError(404, '');
+      }
+      return mockApi(url, init);
+    });
+    renderSettings();
+    await openSettings();
+    selectComboboxOption(screen.getByLabelText('Default repository'), 'coppice');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Couldn't save the default repository. Try again.",
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(
+      screen.getByRole('dialog', { name: 'Board settings' }),
+    ).toBeInTheDocument();
+  });
+
+  it('keeps the drawer open when Done is clicked while a default repository save is in flight', async () => {
+    let finish!: (error: unknown) => void;
+    apiFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH' && String(init.body).includes('defaultRepoId')) {
+        await new Promise<never>((_, reject) => {
+          finish = reject;
+        });
+      }
+      return mockApi(url, init);
+    });
+    renderSettings();
+    await openSettings();
+    selectComboboxOption(screen.getByLabelText('Default repository'), 'coppice');
+    await waitFor(() => {
+      expect(patchCalls()).toHaveLength(1);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    finish(new ApiError(500, ''));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Couldn't save the default repository. Try again.",
+    );
     expect(
       screen.getByRole('dialog', { name: 'Board settings' }),
     ).toBeInTheDocument();

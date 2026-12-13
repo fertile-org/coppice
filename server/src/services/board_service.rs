@@ -28,7 +28,7 @@ impl<'a> BoardService<'a> {
     pub async fn list_boards(&self) -> Result<Vec<Board>, BoardError> {
         let rows = sqlx::query(
             r#"
-            SELECT id, name, slug, created_at, review_cap, review_cap_counts_in_review
+            SELECT id, name, slug, created_at, review_cap, review_cap_counts_in_review, default_repo_id
             FROM boards
             ORDER BY created_at ASC
             "#,
@@ -46,7 +46,7 @@ impl<'a> BoardService<'a> {
             r#"
             INSERT INTO boards (id, name, slug)
             VALUES ($1, $2, $3)
-            RETURNING id, name, slug, created_at, review_cap, review_cap_counts_in_review
+            RETURNING id, name, slug, created_at, review_cap, review_cap_counts_in_review, default_repo_id
             "#,
         )
         .bind(id)
@@ -61,7 +61,7 @@ impl<'a> BoardService<'a> {
     pub async fn get_board(&self, board_id: Id) -> Result<Board, BoardError> {
         let row = sqlx::query(
             r#"
-            SELECT id, name, slug, created_at, review_cap, review_cap_counts_in_review
+            SELECT id, name, slug, created_at, review_cap, review_cap_counts_in_review, default_repo_id
             FROM boards
             WHERE id = $1
             "#,
@@ -78,6 +78,7 @@ impl<'a> BoardService<'a> {
         &self,
         board_id: Id,
         name: Option<&str>,
+        default_repo_id: Option<Option<Id>>,
     ) -> Result<Board, BoardError> {
         let current = self.get_board(board_id).await?;
         let (name, slug) = if let Some(provided) = name {
@@ -93,31 +94,58 @@ impl<'a> BoardService<'a> {
         } else {
             (current.name.clone(), slugify(&current.name))
         };
+        let default_repo_id = match default_repo_id {
+            None => current.default_repo_id,
+            Some(None) => None,
+            Some(Some(repo_id)) => {
+                self.ensure_repo_exists(repo_id).await?;
+                Some(repo_id)
+            }
+        };
 
         let row = sqlx::query(
             r#"
             UPDATE boards
-            SET name = $2, slug = $3
+            SET name = $2, slug = $3, default_repo_id = $4
             WHERE id = $1
-            RETURNING id, name, slug, created_at, review_cap, review_cap_counts_in_review
+            RETURNING id, name, slug, created_at, review_cap, review_cap_counts_in_review, default_repo_id
             "#,
         )
         .bind(board_id)
         .bind(&name)
         .bind(&slug)
+        .bind(default_repo_id)
         .fetch_optional(self.pool)
         .await
-        .map_err(map_slug_conflict)?
+        .map_err(map_board_write_error)?
         .ok_or(BoardError::BoardNotFound)?;
 
         Ok(row_to_board(&row))
     }
+
+    async fn ensure_repo_exists(&self, repo_id: Id) -> Result<(), BoardError> {
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM repos WHERE id = $1)")
+            .bind(repo_id)
+            .fetch_one(self.pool)
+            .await?;
+        if exists {
+            Ok(())
+        } else {
+            Err(BoardError::RepoNotFound)
+        }
+    }
 }
 
-fn map_slug_conflict(err: sqlx::Error) -> BoardError {
+fn map_board_write_error(err: sqlx::Error) -> BoardError {
     if let sqlx::Error::Database(db_err) = &err {
         if let Some("boards_slug_key" | "projects_slug_key") = db_err.constraint() {
             return BoardError::NameConflict;
+        }
+        // Repo deleted between the existence check and the write stays a 4xx.
+        if db_err.constraint() == Some("boards_default_repo_id_fkey")
+            || db_err.code().as_deref() == Some("23503")
+        {
+            return BoardError::RepoNotFound;
         }
     }
     BoardError::Database(err)
@@ -131,6 +159,7 @@ fn row_to_board(row: &sqlx::postgres::PgRow) -> Board {
         created_at: row.get("created_at"),
         review_cap: row.get("review_cap"),
         count_in_review: row.get("review_cap_counts_in_review"),
+        default_repo_id: row.get("default_repo_id"),
     }
 }
 

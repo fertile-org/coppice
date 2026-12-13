@@ -158,4 +158,67 @@ describe('NewTicketDialog', () => {
     expect(dialog.getByLabelText('Description')).toHaveValue('Draft body');
     expect(screen.getByRole('dialog', { name: 'New ticket' })).toBeInTheDocument();
   });
+
+  it('pre-selects the board default when that repository is still listed', () => {
+    renderDialog({
+      defaultRepoId: 'repo-2',
+      repos: [
+        { id: 'repo-1', name: 'coppice', verificationStatus: 'ready' },
+        { id: 'repo-2', name: 'other', verificationStatus: 'ready' },
+      ],
+    });
+    expect(screen.getByLabelText('Repository')).toHaveTextContent('other');
+  });
+
+  it('leaves the repository empty when the board default is not in the list', () => {
+    renderDialog({
+      defaultRepoId: 'missing',
+      repos: [
+        { id: 'repo-1', name: 'coppice', verificationStatus: 'ready' },
+        { id: 'repo-2', name: 'other', verificationStatus: 'ready' },
+      ],
+    });
+    expect(screen.getByLabelText('Repository')).toHaveTextContent('None');
+  });
+
+  it('sends no repo when None is chosen over the board default', async () => {
+    const { onCreate } = renderDialog({
+      defaultRepoId: 'repo-1',
+      repos: [
+        { id: 'repo-1', name: 'coppice', verificationStatus: 'ready' },
+        { id: 'repo-2', name: 'other', verificationStatus: 'ready' },
+      ],
+    });
+    const dialog = within(screen.getByRole('dialog', { name: 'New ticket' }));
+    expect(dialog.getByLabelText('Repository')).toHaveTextContent('coppice');
+    selectComboboxOption(dialog.getByLabelText('Repository'), 'None');
+    fireEvent.change(dialog.getByLabelText('Title'), {
+      target: { value: 'No repo' },
+    });
+    fireEvent.click(dialog.getByRole('button', { name: 'Create ticket' }));
+    await waitFor(() => {
+      expect(onCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'No repo', repoId: null }),
+      );
+    });
+  });
+
+  it('pre-selects the board default again the next time the dialog opens', () => {
+    const repos = [
+      { id: 'repo-1', name: 'coppice', verificationStatus: 'ready' },
+      { id: 'repo-2', name: 'other', verificationStatus: 'ready' },
+    ];
+    const props = {
+      repos,
+      defaultRepoId: 'repo-2',
+      isPending: false,
+      onClose: vi.fn(),
+      onCreate: vi.fn(),
+    };
+    const { rerender } = render(<NewTicketDialog open {...props} />);
+    selectComboboxOption(screen.getByLabelText('Repository'), 'None');
+    rerender(<NewTicketDialog open={false} {...props} />);
+    rerender(<NewTicketDialog open {...props} />);
+    expect(screen.getByLabelText('Repository')).toHaveTextContent('other');
+  });
 });

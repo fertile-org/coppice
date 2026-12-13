@@ -2133,6 +2133,101 @@ async fn accept_ticket_proposal_from_repo_less_chat_uses_the_only_repo() {
 }
 
 #[tokio::test]
+async fn accept_ticket_proposal_uses_board_default_when_chat_has_no_repo() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+
+    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
+    let pool = state.db.as_ref().expect("db");
+    let board_id = common::create_test_board(&app, &cookie, &csrf).await;
+    let agent_id =
+        common::create_agent_with_preset_key(&app, "backend_engineer", "BE", &cookie, &csrf).await;
+    let (_git_a, path_a) = common::create_temp_git_checkout();
+    let (_git_b, path_b) = common::create_temp_git_checkout();
+    let default_repo =
+        common::register_test_repo(&app, &path_a.display().to_string(), &cookie, &csrf).await;
+    common::register_test_repo(&app, &path_b.display().to_string(), &cookie, &csrf).await;
+    let set = app
+        .clone()
+        .oneshot(common::json_request(
+            "PATCH",
+            &format!("/api/boards/{board_id}"),
+            &serde_json::json!({ "defaultRepoId": default_repo }).to_string(),
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(set.status(), StatusCode::OK);
+
+    let session_id = start_chat_session(&app, &cookie, &csrf, &agent_id, Some(&board_id)).await;
+    let (message_id, proposal_id) = seed_agent_proposal(
+        pool,
+        &session_id,
+        serde_json::json!({ "type": "create_ticket", "title": "Board default chat ticket", "status": "pending" }),
+    )
+    .await;
+
+    let accepted = app
+        .clone()
+        .oneshot(common::json_request(
+            "POST",
+            &proposal_url(&session_id, &message_id, &proposal_id, "accept"),
+            "{}",
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(accepted.status(), StatusCode::OK);
+    let body: serde_json::Value = common::json_body(accepted).await;
+    assert_eq!(body["ticket"]["repoId"], default_repo);
+}
+
+#[tokio::test]
+async fn accept_ticket_proposal_without_board_default_stays_repo_less_when_several_repos_exist() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+
+    let (state, app, cookie, csrf) = common::bootstrap_and_login_with_state().await;
+    let pool = state.db.as_ref().expect("db");
+    let board_id = common::create_test_board(&app, &cookie, &csrf).await;
+    let agent_id =
+        common::create_agent_with_preset_key(&app, "backend_engineer", "BE", &cookie, &csrf).await;
+    let (_git_a, path_a) = common::create_temp_git_checkout();
+    let (_git_b, path_b) = common::create_temp_git_checkout();
+    common::register_test_repo(&app, &path_a.display().to_string(), &cookie, &csrf).await;
+    common::register_test_repo(&app, &path_b.display().to_string(), &cookie, &csrf).await;
+
+    let session_id = start_chat_session(&app, &cookie, &csrf, &agent_id, Some(&board_id)).await;
+    let (message_id, proposal_id) = seed_agent_proposal(
+        pool,
+        &session_id,
+        serde_json::json!({ "type": "create_ticket", "title": "No board default", "status": "pending" }),
+    )
+    .await;
+
+    let accepted = app
+        .clone()
+        .oneshot(common::json_request(
+            "POST",
+            &proposal_url(&session_id, &message_id, &proposal_id, "accept"),
+            "{}",
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(accepted.status(), StatusCode::OK);
+    let body: serde_json::Value = common::json_body(accepted).await;
+    assert!(body["ticket"]["repoId"].is_null());
+}
+
+#[tokio::test]
 async fn accept_knowledge_proposal_creates_knowledge_item() {
     let _guard = common::DB_TEST_LOCK.lock().await;
     if !common::db_available().await {

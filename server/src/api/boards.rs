@@ -17,7 +17,7 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::sync::Arc;
 use time::format_description::well_known::Rfc3339;
 pub fn routes() -> Router<Arc<AppState>> {
@@ -39,6 +39,7 @@ struct BoardResponse {
     created_at: String,
     review_cap: Option<i32>,
     count_in_review: bool,
+    default_repo_id: Option<Id>,
     waiting_on_review: Option<String>,
     board_settings_label: &'static str,
     name_label: &'static str,
@@ -82,10 +83,21 @@ struct CreateBoardBody {
     name: String,
 }
 
+fn deserialize_present_nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Some(Option::<T>::deserialize(deserializer)?))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UpdateBoardBody {
     name: Option<String>,
+    /// Missing keeps the saved default. JSON `null` clears it.
+    #[serde(default, deserialize_with = "deserialize_present_nullable")]
+    default_repo_id: Option<Option<Id>>,
 }
 
 fn board_to_response(board: Board, waiting_on_review: Option<String>) -> BoardResponse {
@@ -96,6 +108,7 @@ fn board_to_response(board: Board, waiting_on_review: Option<String>) -> BoardRe
         created_at: board.created_at.format(&Rfc3339).unwrap_or_default(),
         review_cap: board.review_cap,
         count_in_review: board.count_in_review,
+        default_repo_id: board.default_repo_id,
         waiting_on_review,
         board_settings_label: BOARD_SETTINGS_LABEL,
         name_label: BOARD_NAME_LABEL,
@@ -172,7 +185,7 @@ async fn update_board(
     let pool = pool_from_state(&state).map_err(BoardApiError::Status)?;
     let service = BoardService::new(pool);
     let board = service
-        .update_board(board_id, body.name.as_deref())
+        .update_board(board_id, body.name.as_deref(), body.default_repo_id)
         .await
         .map_err(map_board_error)?;
     Ok(Json(response_for(pool, board).await?))

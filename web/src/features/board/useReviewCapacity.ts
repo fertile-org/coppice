@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { z } from 'zod';
 import { apiFetch, parseApiErrorMessage } from '../../lib/api';
 
-const reviewCapacitySchema = z.object({
+export const reviewCapacitySchema = z.object({
   name: z.string(),
   nameLabel: z.string(),
   reviewCap: z.number().int().nullable(),
@@ -14,6 +14,7 @@ const reviewCapacitySchema = z.object({
   reviewCapHint: z.string(),
   countInReviewLabel: z.string(),
   reviewCapInvalid: z.string(),
+  defaultRepoId: z.string().nullable(),
 });
 
 export function reviewCapacityQueryKey(boardId: string) {
