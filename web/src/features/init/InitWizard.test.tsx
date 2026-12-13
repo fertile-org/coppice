@@ -168,7 +168,7 @@ describe('InitWizard', () => {
   it('sends apply-all model fields and a per-member override', async () => {
     const { onCreated } = await goToTeamStep();
     const model = await screen.findByLabelText(INIT_COPY.model);
-    await waitFor(() => expect(model).not.toBeDisabled());
+    await waitFor(() => expect(model).toBeInstanceOf(HTMLSelectElement));
     fireEvent.change(model, {
       target: { value: `${'anthropic'}\u001fclaude-opus` },
     });
@@ -190,6 +190,83 @@ describe('InitWizard', () => {
         presetKey: 'qc',
         modelProvider: 'anthropic',
         model: 'claude-sonnet',
+      },
+    ]);
+  });
+
+  it('member CLI override defaults to that CLI and does not inherit the team model', async () => {
+    fetchMock.mockImplementation((path: string, init?: RequestInit) => {
+      if (path === '/api/init') {
+        if (init?.method === 'POST') {
+          return jsonResponse({
+            boardId: '00000000-0000-4000-8000-0000000000b1',
+            repositoryId: '00000000-0000-4000-8000-0000000000b2',
+            connectorId: 'claude-code',
+            connectorDisplayName: 'Claude Code',
+            connectorTurnedOn: true,
+            agents: [],
+          });
+        }
+        return jsonResponse({
+          ...previewReady,
+          connectors: [
+            { id: 'claude-code', displayName: 'Claude Code' },
+            { id: 'cursor', displayName: 'Cursor' },
+          ],
+        });
+      }
+      if (path.match(/\/api\/tools\/connectors\/[^/]+$/) && init?.method === 'PATCH') {
+        const id = String(path).split('/').pop();
+        return jsonResponse(
+          toolConnectorStatus({
+            id: id ?? 'claude-code',
+            displayName: id === 'cursor' ? 'Cursor' : 'Claude Code',
+            readiness: 'ready',
+            found: true,
+          }),
+        );
+      }
+      if (path.includes('/model-providers') && !path.includes('/models')) {
+        if (path.includes('cursor')) return jsonResponse({ items: [{ id: 'cursor' }] });
+        return jsonResponse({ items: [{ id: 'anthropic' }] });
+      }
+      if (path.includes('/models')) {
+        if (path.includes('cursor')) {
+          return jsonResponse({ items: [{ id: 'composer', name: 'composer' }] });
+        }
+        return jsonResponse({
+          items: [
+            { id: 'claude-opus', name: 'claude-opus' },
+            { id: 'claude-sonnet', name: 'claude-sonnet' },
+          ],
+        });
+      }
+      return defaultFetchMock(path, init);
+    });
+    const { onCreated } = await goToTeamStep();
+    const teamModel = await screen.findByLabelText(INIT_COPY.model);
+    await waitFor(() => expect(teamModel).toBeInstanceOf(HTMLSelectElement));
+    fireEvent.change(teamModel, {
+      target: { value: `${'anthropic'}\u001fclaude-opus` },
+    });
+
+    fireEvent.click(screen.getByText(INIT_COPY.customizePerMember));
+    fireEvent.change(screen.getByLabelText('QC CLI'), { target: { value: 'cursor' } });
+    expect(screen.getByLabelText('QC model')).toHaveValue('__default__');
+    await waitFor(() =>
+      expect(screen.getByLabelText('QC model')).toHaveTextContent(/composer|Cursor's default/),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: INIT_COPY.create }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+    const body = JSON.parse(String(postCall()?.[1]?.body));
+    expect(body.model).toBe('claude-opus');
+    expect(body.memberOverrides).toEqual([
+      {
+        presetKey: 'qc',
+        connectorId: 'cursor',
+        modelProvider: '',
+        model: '',
       },
     ]);
   });
@@ -453,6 +530,30 @@ describe('InitWizard', () => {
       await screen.findByText("Couldn't get Claude Code's models. Using Claude Code's default for now."),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: INIT_COPY.create })).toBeEnabled();
+  });
+
+  it('does not enable a CLI until the team step', async () => {
+    renderWizard();
+    fireEvent.click(await screen.findByRole('button', { name: INIT_COPY.browse }));
+    const next = screen.getByRole('button', { name: INIT_COPY.next });
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
+    expect(
+      fetchMockCalls().filter(
+        (call) =>
+          String(call[0]).match(/\/api\/tools\/connectors\/[^/]+$/) &&
+          call[1]?.method === 'PATCH',
+      ),
+    ).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: INIT_COPY.next }));
+    await waitFor(() =>
+      expect(
+        fetchMockCalls().some(
+          (call) =>
+            call[0] === '/api/tools/connectors/claude-code' && call[1]?.method === 'PATCH',
+        ),
+      ).toBe(true),
+    );
   });
 });
 

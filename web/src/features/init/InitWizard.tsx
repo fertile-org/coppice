@@ -15,6 +15,7 @@ import {
   CONNECTORS_QUERY_KEY,
   useConnectorModels,
   useConnectors,
+  type ModelGroup,
 } from '../agents/useAgents';
 import {
   decodeModelValue,
@@ -81,7 +82,10 @@ export function InitWizard({
 }) {
   const created = useRef(false);
   const checkingAgainRef = useRef(false);
-  const enabledConnectors = useRef(new Set<string>());
+  const enablingRef = useRef(new Set<string>());
+  const enableMutateRef = useRef<
+    (args: { id: string; enabled: boolean }) => Promise<unknown>
+  >(async () => undefined);
   const [step, setStep] = useState<Step>(0);
   const [localPath, setLocalPath] = useState('');
   const [name, setName] = useState('');
@@ -92,6 +96,7 @@ export function InitWizard({
   const [connectorId, setConnectorId] = useState<string | null>(null);
   const [modelValue, setModelValue] = useState('');
   const [memberChoices, setMemberChoices] = useState<Record<string, MemberChoice>>({});
+  const [enabledIds, setEnabledIds] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [checkingAgain, setCheckingAgain] = useState(false);
   const inspectPath = useInspectRepoPath();
@@ -100,18 +105,36 @@ export function InitWizard({
   const connectors = useConnectors({ enabled: open });
   const setConnectorEnabled = useSetConnectorEnabled();
   const queryClient = useQueryClient();
+  enableMutateRef.current = setConnectorEnabled.mutateAsync;
 
   const readyConnectors = preview.data?.status === 'ready' ? preview.data.connectors : [];
   const chosen =
     readyConnectors.find((connector) => connector.id === connectorId) ??
     readyConnectors[0] ??
     null;
-  const models = useConnectorModels(chosen?.id);
+  const teamModelsUnlocked = Boolean(
+    step === 2 && chosen && enabledIds.includes(chosen.id),
+  );
+  const models = useConnectorModels(teamModelsUnlocked ? chosen?.id : undefined);
+
+  async function ensureConnectorEnabled(id: string) {
+    if (enabledIds.includes(id) || enablingRef.current.has(id)) return;
+    enablingRef.current.add(id);
+    try {
+      await enableMutateRef.current({ id, enabled: true });
+      // A turned-off 409 may already sit in the cache; reload after enable.
+      await queryClient.invalidateQueries({ queryKey: ['model-providers', id] });
+      await queryClient.invalidateQueries({ queryKey: ['models', id] });
+      setEnabledIds((current) => (current.includes(id) ? current : [...current, id]));
+    } catch {
+      enablingRef.current.delete(id);
+    }
+  }
 
   useEffect(() => {
     if (!open) return;
     created.current = false;
-    enabledConnectors.current = new Set();
+    enablingRef.current = new Set();
     setStep(0);
     setLocalPath('');
     setName('');
@@ -122,19 +145,20 @@ export function InitWizard({
     setConnectorId(null);
     setModelValue('');
     setMemberChoices({});
+    setEnabledIds([]);
     setError(null);
     checkingAgainRef.current = false;
     setCheckingAgain(false);
   }, [open]);
 
+  // Enable only on the team step so Skip on repository never turns a CLI on.
   useEffect(() => {
-    if (!chosen) return;
-    if (enabledConnectors.current.has(chosen.id)) return;
-    enabledConnectors.current.add(chosen.id);
-    void setConnectorEnabled.mutateAsync({ id: chosen.id, enabled: true }).catch(() => {
-      enabledConnectors.current.delete(chosen.id);
-    });
-  }, [chosen, setConnectorEnabled]);
+    if (step !== 2 || !chosen) return;
+    void ensureConnectorEnabled(chosen.id);
+    // ensureConnectorEnabled reads latest enabledIds/enablingRef; omit it from deps
+    // so mutateAsync identity changes do not re-fire enable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- step + chosen.id only
+  }, [step, chosen?.id]);
 
   function handleOpenChange(next: boolean) {
     if (next) return;
@@ -200,9 +224,13 @@ export function InitWizard({
       const modelChanged = choice.modelValue !== SAME_AS_TEAM;
       if (!connectorChanged && !modelChanged) continue;
       const entry: MemberOverrideInput = { presetKey: member.presetKey };
-      if (connectorChanged) entry.connectorId = choice.connectorId;
-      if (modelChanged) {
-        if (choice.modelValue === MEMBER_CLI_DEFAULT) {
+      if (connectorChanged) {
+        entry.connectorId = choice.connectorId;
+        // Another CLI must not inherit the team's model id.
+        if (
+          choice.modelValue === SAME_AS_TEAM ||
+          choice.modelValue === MEMBER_CLI_DEFAULT
+        ) {
           entry.modelProvider = '';
           entry.model = '';
         } else {
@@ -210,7 +238,19 @@ export function InitWizard({
           if (decoded) {
             entry.modelProvider = decoded.provider;
             entry.model = decoded.model;
+          } else {
+            entry.modelProvider = '';
+            entry.model = '';
           }
+        }
+      } else if (choice.modelValue === MEMBER_CLI_DEFAULT) {
+        entry.modelProvider = '';
+        entry.model = '';
+      } else {
+        const decoded = decodeModelValue(choice.modelValue);
+        if (decoded) {
+          entry.modelProvider = decoded.provider;
+          entry.model = decoded.model;
         }
       }
       overrides.push(entry);
@@ -433,7 +473,9 @@ export function InitWizard({
                       >
                         {INIT_COPY.model}
                       </label>
-                      {models.isLoading && !models.groups.some((group) => group.models.length > 0) ? (
+                      {!teamModelsUnlocked ||
+                      (models.isLoading &&
+                        !models.groups.some((group) => group.models.length > 0)) ? (
                         <div
                           role="status"
                           aria-label={`Loading ${chosen.displayName}'s models`}
@@ -461,12 +503,12 @@ export function InitWizard({
                       )}
                     </div>
                   </div>
-                  {models.isLoading && (
+                  {(!teamModelsUnlocked || models.isLoading) && (
                     <p className="font-body text-sm text-text-secondary">
                       {modelsLoadingLine(chosen.displayName)}
                     </p>
                   )}
-                  {models.isError && (
+                  {teamModelsUnlocked && models.isError && (
                     <p
                       role="alert"
                       className="rounded-md bg-danger-muted px-3 py-2 font-body text-sm text-danger"
@@ -500,74 +542,28 @@ export function InitWizard({
                                 modelValue: SAME_AS_TEAM,
                               };
                               return (
-                                <tr key={member.presetKey} className="border-t border-border">
-                                  <td className="px-3 py-2 font-body text-bark-900">
-                                    {member.name}
-                                  </td>
-                                  <td className="px-2 py-2">
-                                    <select
-                                      aria-label={`${member.name} CLI`}
-                                      value={choice.connectorId}
-                                      onChange={(event) => {
-                                        const nextId = event.target.value;
-                                        setMemberChoices((current) => ({
-                                          ...current,
-                                          [member.presetKey]: {
-                                            connectorId: nextId,
-                                            modelValue: SAME_AS_TEAM,
-                                          },
-                                        }));
-                                        if (nextId && nextId !== SAME_AS_TEAM) {
-                                          if (!enabledConnectors.current.has(nextId)) {
-                                            enabledConnectors.current.add(nextId);
-                                            void setConnectorEnabled
-                                              .mutateAsync({ id: nextId, enabled: true })
-                                              .catch(() => {
-                                                enabledConnectors.current.delete(nextId);
-                                              });
-                                          }
-                                        }
-                                      }}
-                                      className="field-control w-full px-2 py-2 font-body text-sm"
-                                    >
-                                      <option value={SAME_AS_TEAM}>{INIT_COPY.sameAsTeam}</option>
-                                      {readyConnectors.map((connector) => (
-                                        <option key={connector.id} value={connector.id}>
-                                          {connector.displayName}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </td>
-                                  <td className="px-2 py-2">
-                                    <select
-                                      aria-label={`${member.name} model`}
-                                      value={choice.modelValue}
-                                      onChange={(event) =>
-                                        setMemberChoices((current) => ({
-                                          ...current,
-                                          [member.presetKey]: {
-                                            ...choice,
-                                            modelValue: event.target.value,
-                                          },
-                                        }))
-                                      }
-                                      className="field-control w-full px-2 py-2 font-body text-sm"
-                                    >
-                                      <option value={SAME_AS_TEAM}>{INIT_COPY.sameAsTeam}</option>
-                                      <option value={MEMBER_CLI_DEFAULT}>{defaultModelLabel}</option>
-                                      {models.groups.map((group) =>
-                                        group.models.map((entry) => (
-                                          <option
-                                            key={`${member.presetKey}:${group.provider}:${entry.id}`}
-                                            value={encodeModelValue(group.provider, entry.id)}
-                                          >
-                                            {entry.name || entry.id}
-                                          </option>
-                                        )),
-                                      )}
-                                    </select>
-                                  </td>
-                                </tr>
+                                <MemberOverrideRow
+                                  key={member.presetKey}
+                                  memberName={member.name}
+                                  presetKey={member.presetKey}
+                                  choice={choice}
+                                  readyConnectors={readyConnectors}
+                                  teamDefaultLabel={defaultModelLabel}
+                                  teamModelGroups={models.groups}
+                                  modelsUnlocked={
+                                    choice.connectorId === SAME_AS_TEAM ||
+                                    enabledIds.includes(choice.connectorId)
+                                  }
+                                  onChoice={(next) =>
+                                    setMemberChoices((current) => ({
+                                      ...current,
+                                      [member.presetKey]: next,
+                                    }))
+                                  }
+                                  onEnableConnector={(id) => {
+                                    void ensureConnectorEnabled(id);
+                                  }}
+                                />
                               );
                             })}
                           </tbody>
@@ -683,6 +679,97 @@ export function InitWizard({
         {form}
       </DialogContent>
     </Dialog>
+  );
+}
+
+function MemberOverrideRow({
+  memberName,
+  presetKey,
+  choice,
+  readyConnectors,
+  teamDefaultLabel,
+  teamModelGroups,
+  modelsUnlocked,
+  onChoice,
+  onEnableConnector,
+}: {
+  memberName: string;
+  presetKey: string;
+  choice: MemberChoice;
+  readyConnectors: { id: string; displayName: string }[];
+  teamDefaultLabel: string;
+  teamModelGroups: ModelGroup[];
+  modelsUnlocked: boolean;
+  onChoice: (choice: MemberChoice) => void;
+  onEnableConnector: (id: string) => void;
+}) {
+  const overrideId =
+    choice.connectorId !== SAME_AS_TEAM ? choice.connectorId : undefined;
+  const overrideConnector = readyConnectors.find(
+    (connector) => connector.id === overrideId,
+  );
+  const overrideModels = useConnectorModels(
+    overrideId && modelsUnlocked ? overrideId : undefined,
+  );
+  const usingOverrideCli = Boolean(overrideId);
+  const modelGroups = usingOverrideCli ? overrideModels.groups : teamModelGroups;
+  const defaultLabel = usingOverrideCli
+    ? connectorDefaultModelLabel(overrideConnector?.displayName ?? overrideId ?? 'CLI')
+    : teamDefaultLabel;
+
+  return (
+    <tr className="border-t border-border">
+      <td className="px-3 py-2 font-body text-bark-900">{memberName}</td>
+      <td className="px-2 py-2">
+        <select
+          aria-label={`${memberName} CLI`}
+          value={choice.connectorId}
+          onChange={(event) => {
+            const nextId = event.target.value;
+            if (nextId === SAME_AS_TEAM) {
+              onChoice({ connectorId: SAME_AS_TEAM, modelValue: SAME_AS_TEAM });
+              return;
+            }
+            // Other CLI defaults to that CLI's model, not the team's.
+            onChoice({ connectorId: nextId, modelValue: MEMBER_CLI_DEFAULT });
+            onEnableConnector(nextId);
+          }}
+          className="field-control w-full px-2 py-2 font-body text-sm"
+        >
+          <option value={SAME_AS_TEAM}>{INIT_COPY.sameAsTeam}</option>
+          {readyConnectors.map((connector) => (
+            <option key={connector.id} value={connector.id}>
+              {connector.displayName}
+            </option>
+          ))}
+        </select>
+      </td>
+      <td className="px-2 py-2">
+        <select
+          aria-label={`${memberName} model`}
+          value={choice.modelValue}
+          onChange={(event) =>
+            onChoice({ ...choice, modelValue: event.target.value })
+          }
+          className="field-control w-full px-2 py-2 font-body text-sm"
+        >
+          {!usingOverrideCli && (
+            <option value={SAME_AS_TEAM}>{INIT_COPY.sameAsTeam}</option>
+          )}
+          <option value={MEMBER_CLI_DEFAULT}>{defaultLabel}</option>
+          {modelGroups.map((group) =>
+            group.models.map((entry) => (
+              <option
+                key={`${presetKey}:${group.provider}:${entry.id}`}
+                value={encodeModelValue(group.provider, entry.id)}
+              >
+                {entry.name || entry.id}
+              </option>
+            )),
+          )}
+        </select>
+      </td>
+    </tr>
   );
 }
 
