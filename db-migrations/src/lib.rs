@@ -1,3 +1,4 @@
+use anyhow::Context;
 use sqlx::PgPool;
 
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../server/migrations");
@@ -23,8 +24,102 @@ pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
             "updated checksums of migrations rewritten to drop pgvector"
         );
     }
+    repair_colliding_version_94(pool).await?;
     MIGRATOR.run(pool).await?;
     Ok(())
+}
+
+/// Versions 94, 95, and 96 shipped together as three files all numbered 94.
+/// SQLx applies the first file and commits it, then the next insert into
+/// `_sqlx_migrations` hits the primary key and rolls that file back. A database
+/// that started during that window has version 94 recorded as whichever file
+/// the directory order ran first, and is missing the other two.
+///
+/// `094_agent_roster_archive.sql` stays version 94, so a database that already
+/// recorded that file keeps a matching checksum. When version 94 is one of the
+/// other two checksums, apply the roster migration, point the row at it, and
+/// record the file that already ran under 95 or 96 so it is not applied twice.
+async fn repair_colliding_version_94(pool: &PgPool) -> anyhow::Result<()> {
+    let has_migrations_table: bool =
+        sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
+            .fetch_one(pool)
+            .await?;
+    if !has_migrations_table {
+        return Ok(());
+    }
+
+    let stored: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT checksum FROM _sqlx_migrations WHERE version = 94")
+            .fetch_optional(pool)
+            .await?;
+    let Some(stored) = stored else {
+        return Ok(());
+    };
+
+    let roster = migration(94)?;
+    if stored.as_slice() == roster.checksum.as_ref() {
+        return Ok(());
+    }
+
+    let mut already = None;
+    for version in [95_i64, 96] {
+        let candidate = migration(version)?;
+        if stored.as_slice() == candidate.checksum.as_ref() {
+            already = Some(candidate);
+            break;
+        }
+    }
+    let Some(already) = already else {
+        return Ok(());
+    };
+
+    let mut tx = pool
+        .begin()
+        .await
+        .context("begin version 94 collision repair")?;
+    sqlx::raw_sql(roster.sql.as_ref())
+        .execute(&mut *tx)
+        .await
+        .context("apply roster migration while repairing version 94")?;
+    sqlx::query(
+        r#"
+        UPDATE _sqlx_migrations
+        SET checksum = $1, description = $2
+        WHERE version = 94
+        "#,
+    )
+    .bind(roster.checksum.as_ref())
+    .bind(roster.description.as_ref())
+    .execute(&mut *tx)
+    .await
+    .context("retarget version 94 at the roster migration")?;
+    sqlx::query(
+        r#"
+        INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+        VALUES ($1, $2, TRUE, $3, -1)
+        "#,
+    )
+    .bind(already.version)
+    .bind(already.description.as_ref())
+    .bind(already.checksum.as_ref())
+    .execute(&mut *tx)
+    .await
+    .context("record the migration that already ran under version 94")?;
+    tx.commit()
+        .await
+        .context("commit version 94 collision repair")?;
+    tracing::info!(
+        applied_version = already.version,
+        "repaired a database that stored another migration as version 94"
+    );
+    Ok(())
+}
+
+fn migration(version: i64) -> anyhow::Result<&'static sqlx::migrate::Migration> {
+    MIGRATOR
+        .iter()
+        .find(|migration| migration.version == version)
+        .ok_or_else(|| anyhow::anyhow!("migration {version} is not in the migrator"))
 }
 
 /// Replaces pre-rewrite checksums with the current ones so `MIGRATOR.run` accepts old databases.
