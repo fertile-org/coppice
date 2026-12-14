@@ -269,7 +269,7 @@ export function SettingsUi({ search }: { search: string }) {
                 </>
               )}
             </p>
-            <Button type="button" variant="outline" disabled={saving} onClick={discard}>
+            <Button type="button" variant="secondary" disabled={saving} onClick={discard}>
               {SETTINGS_UI_COPY.discard}
             </Button>
             <Button type="button" disabled={saving} onClick={() => void save()}>
