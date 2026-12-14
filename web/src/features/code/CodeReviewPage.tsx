@@ -45,7 +45,15 @@ function worktreeLabel(path: string, branch: string, ticketTitle?: string | null
   return `${shortPath} · ${branch}`;
 }
 
-export function CodeReviewPage() {
+export function CodeReviewPage({
+  seedInlineComments,
+}: {
+  /**
+   * When set, these comments are shown instead of the page's own draft.
+   * The marketing tour drives the line comment from the frame. Omit it in the app.
+   */
+  seedInlineComments?: InlineCommentDraft[];
+} = {}) {
   const [searchParams, setSearchParams] = useSearchParams();
   const repoId = searchParams.get('repoId') ?? undefined;
   const ticketId = searchParams.get('ticketId') ?? undefined;
@@ -69,6 +77,7 @@ export function CodeReviewPage() {
   const [inlineComments, setInlineComments] = useState<InlineCommentDraft[]>(
     [],
   );
+  const shownComments = seedInlineComments ?? inlineComments;
   const [submitOpen, setSubmitOpen] = useState(false);
 
   const defaultBranch =
@@ -403,7 +412,7 @@ export function CodeReviewPage() {
                 filePath={selectedFile}
                 viewType={viewType}
                 ignoreWhitespace={hideWhitespace}
-                inlineComments={inlineComments}
+                inlineComments={shownComments}
                 onInlineCommentsChange={setInlineComments}
               />
             </div>
@@ -422,7 +431,7 @@ export function CodeReviewPage() {
           headBranch={headBranch}
           headSha={headSha}
           ticketId={ticketId}
-          inlineComments={inlineComments}
+          inlineComments={shownComments}
           onSubmitted={() => setInlineComments([])}
         />
       )}

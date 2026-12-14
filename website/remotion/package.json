@@ -3,9 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "render": "node render.mjs"
+    "render": "node render.mjs",
+    "marketing": "node render-marketing.mjs"
   },
   "dependencies": {
+    "@fontsource/roboto": "^5.2.5",
     "@remotion/cli": "^4.0.400",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
