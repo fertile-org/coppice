@@ -102,6 +102,8 @@ export const pluginTestToolSchema = z.object({
   readOnly: z.boolean(),
 });
 
+export type PluginTestTool = z.infer<typeof pluginTestToolSchema>;
+
 export const pluginTestServerSchema = z.object({
   name: z.string(),
   kind: pluginMcpServerKindSchema,

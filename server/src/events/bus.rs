@@ -28,6 +28,15 @@ pub enum AppEvent {
         agent_id: Id,
         status: String,
         error_message: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agent_name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ticket_title: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ticket_status: Option<String>,
+        /// Run outcome for display; `blocked` + `blocked_by_error` becomes `"failed"`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        outcome: Option<String>,
     },
     #[serde(rename = "comment.created")]
     CommentCreated {
@@ -90,8 +99,36 @@ mod tests {
             agent_id: Id::nil(),
             status: "succeeded".into(),
             error_message: None,
+            agent_name: None,
+            ticket_title: None,
+            ticket_status: None,
+            outcome: None,
         };
         let raw = serde_json::to_string(&event).unwrap();
         assert!(raw.contains("agent_run.finished"));
+        // Optional enrichment fields stay omitted when None.
+        assert!(!raw.contains("agent_name"));
+        assert!(!raw.contains("ticket_title"));
+        assert!(!raw.contains("outcome"));
+    }
+
+    #[test]
+    fn agent_run_finished_serializes_enrichment() {
+        let event = AppEvent::AgentRunFinished {
+            run_id: Id::nil(),
+            ticket_id: Id::nil(),
+            agent_id: Id::nil(),
+            status: "blocked".into(),
+            error_message: None,
+            agent_name: Some("Frontend Engineer".into()),
+            ticket_title: Some("Improve the notification content".into()),
+            ticket_status: Some("in_progress".into()),
+            outcome: Some("failed".into()),
+        };
+        let raw = serde_json::to_string(&event).unwrap();
+        assert!(raw.contains("\"agent_name\":\"Frontend Engineer\""));
+        assert!(raw.contains("\"ticket_title\":\"Improve the notification content\""));
+        assert!(raw.contains("\"ticket_status\":\"in_progress\""));
+        assert!(raw.contains("\"outcome\":\"failed\""));
     }
 }

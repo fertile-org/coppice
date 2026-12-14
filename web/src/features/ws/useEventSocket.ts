@@ -29,6 +29,11 @@ export interface AgentRunFinishedPayload {
   agent_id: string;
   status: string;
   error_message?: string | null;
+  agent_name?: string | null;
+  ticket_title?: string | null;
+  ticket_status?: string | null;
+  /** Display outcome; `blocked` + `blocked_by_error` is `"failed"`. */
+  outcome?: string | null;
 }
 
 interface EventSocketListener {

@@ -518,8 +518,12 @@ fn row_to_notification(row: &sqlx::postgres::PgRow) -> Notification {
 }
 
 /// Prefer the ticket outcome over the run status string when a blocked run
-/// left the ticket Failed (`blocked_by_error`).
-fn run_finished_wording<'a>(status: &'a str, ticket_substatus: Option<&str>) -> &'a str {
+/// left the ticket Failed (`blocked_by_error`). Shared by bell notifications
+/// and the `agent_run.finished` WS event so toast and bell stay aligned.
+pub(crate) fn run_finished_wording<'a>(
+    status: &'a str,
+    ticket_substatus: Option<&str>,
+) -> &'a str {
     if status == "blocked" && ticket_substatus == Some("blocked_by_error") {
         "failed"
     } else {

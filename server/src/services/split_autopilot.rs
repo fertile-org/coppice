@@ -240,7 +240,7 @@ impl<'a> SplitAutopilot<'a> {
             })?;
         Ok(candidates
             .into_iter()
-            .filter(|id| waiting.get(id).map_or(true, |w| w.is_empty()))
+            .filter(|id| waiting.get(id).is_none_or(|w| w.is_empty()))
             .collect())
     }
 

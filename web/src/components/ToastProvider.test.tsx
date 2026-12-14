@@ -70,4 +70,61 @@ describe('ToastProvider', () => {
     });
     expect(screen.queryByTestId('toast-progress')).not.toBeInTheDocument();
   });
+
+  it('shows detail and status pill, and success/warning clicks open the ticket', () => {
+    const onClick = vi.fn();
+    let api: ReturnType<typeof useToast> | null = null;
+
+    renderWithToast((toast) => {
+      api = toast;
+    });
+
+    act(() => {
+      api!.success('Frontend Engineer run succeeded', {
+        detail: 'Improve the notification content',
+        detailTitle: 'Improve the notification content',
+        statusPill: 'In Review',
+        onClick,
+      });
+    });
+
+    expect(screen.getByText('Frontend Engineer run succeeded')).toBeInTheDocument();
+    expect(screen.getByText('In Review')).toBeInTheDocument();
+    expect(
+      screen.getByText('Improve the notification content'),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Open ticket Improve the notification content',
+      }),
+    );
+    expect(onClick).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      api!.warning('QC run blocked', {
+        detail: 'CI build',
+        statusPill: 'In QA',
+        onClick,
+      });
+    });
+    expect(screen.getByText('QC run blocked')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open ticket CI build' }));
+    expect(onClick).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders warning variant distinctly from success', () => {
+    let api: ReturnType<typeof useToast> | null = null;
+
+    renderWithToast((toast) => {
+      api = toast;
+    });
+
+    act(() => {
+      api!.warning('Agent run blocked', { detail: 'Needs human' });
+    });
+
+    const status = screen.getByRole('status');
+    expect(status.className).toContain('text-warning');
+    expect(status.className).not.toContain('text-success');
+  });
 });
