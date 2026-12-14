@@ -35,7 +35,7 @@ const html = `<!doctype html>
     <div class="brand"><img src="${dataUri('public/logo.svg', 'image/svg+xml')}" alt="" />Coppice</div>
     <h1>The desktop app for multi-agent coding</h1>
     <p>Agents plan, build and review on one board. You stay in the loop.</p>
-    <div class="tags">Claude Code · Codex · Cursor · OpenCode · and more</div>
+    <div class="tags">Claude Code · Codex · Cursor · and 6 more</div>
     <img class="shot" src="${dataUri('public/assets/hero-screenshot.png', 'image/png')}" alt="" />
   </div>
 </body>

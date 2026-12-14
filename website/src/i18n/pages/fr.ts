@@ -7,8 +7,10 @@ export const pages: Pages = {
   home: {
     title: 'Coppice : application de bureau pour le codage multi-agent',
     description:
-      'Coppice est une application de bureau pour le codage multi-agent. Vous approuvez le plan et le diff. Claude Code, Codex et d’autres tournent sur votre machine.',
+      'Coppice : application de bureau multi-agent. Vous approuvez le plan et le diff. Claude Code, Codex, Cursor et 6 de plus tournent sur votre machine.',
     worksWith: 'Fonctionne avec',
+    agentsNamed: 'Claude Code, Codex, Cursor et ',
+    agentsMore: '6 de plus',
     h1: 'Recrutez des spécialistes. Gardez le dernier mot.',
     lede: 'Une application de bureau pour le codage multi-agent. Votre agent PM rédige le plan. Des agents spécialisés construisent en parallèle. Vous restez dans la boucle.',
     hero: {
@@ -70,7 +72,7 @@ export const pages: Pages = {
       },
       {
         title: 'Pas de deuxième abonnement.',
-        body: 'Coppice pilote les CLI que vous payez déjà : Claude Code, Codex, Cursor, OpenCode, Kilo Code, GitHub Copilot, Qwen Code, Kimi Code et Grok.',
+        body: 'Coppice pilote les CLI que vous payez déjà : Claude Code, Codex, Cursor et 6 de plus.',
       },
     ],
     notTitle: 'Ce que ce n’est pas',

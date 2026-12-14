@@ -9,6 +9,7 @@ import { withBase } from '../lib/url';
 import DownloadLinks from './DownloadLinks.astro';
 import HeroMedia from './HeroMedia.astro';
 import HomeSketches from './HomeSketches.astro';
+import MoreLink from './MoreLink.astro';
 
 const shots = [
   { src: '/home/plan.png', width: 1440, height: 800 },
@@ -27,6 +28,7 @@ const stepMedia = {
 
 const ctx = useI18n(Astro);
 const copy = pagesFor(ctx.locale).home;
+const providersHref = hrefFor(ctx.locale, '/docs/providers');
 ---
 
 <Base
@@ -54,7 +56,7 @@ const copy = pagesFor(ctx.locale).home;
     </div>
 
     <p class="works-with">
-      {copy.worksWith} <a href={hrefFor(ctx.locale, '/docs/providers')}>{AGENT_CLIS.join(' · ')}</a>
+      {copy.worksWith} {copy.agentsNamed}<a href={providersHref}>{copy.agentsMore}</a>
     </p>
 
     {ctx.locale === 'en' && <HeroMedia stillAlt={copy.hero.stillAlt} videoAlt={copy.hero.videoAlt} />}
@@ -84,9 +86,24 @@ const copy = pagesFor(ctx.locale).home;
                     >
                       <source src={withBase(media.src)} type="video/mp4" />
                     </video>
+                    {
+                      step.sketch === 'agents' && (
+                        <a class="step-more" href={providersHref}>
+                          <span class="visually-hidden">See all supported agents</span>
+                        </a>
+                      )
+                    }
                   </div>
                   <h3>{step.title}</h3>
-                  <p>{step.body}</p>
+                  <p>
+                    {
+                      step.sketch === 'agents' ? (
+                        <MoreLink text={step.body} label={copy.agentsMore} href={providersHref} />
+                      ) : (
+                        step.body
+                      )
+                    }
+                  </p>
                 </article>
               );
             })}
@@ -104,7 +121,15 @@ const copy = pagesFor(ctx.locale).home;
               <article class="preview-card">
                 <HomeSketches name={feature.sketch} />
                 <h3>{feature.title}</h3>
-                <p>{feature.body}</p>
+                <p>
+                  {
+                    feature.sketch === 'models' ? (
+                      <MoreLink text={feature.body} label={copy.agentsMore} href={providersHref} />
+                    ) : (
+                      feature.body
+                    )
+                  }
+                </p>
               </article>
             ))}
           </div>
@@ -146,7 +171,9 @@ const copy = pagesFor(ctx.locale).home;
           copy.reasons.map((reason) => (
             <article>
               <h3>{reason.title}</h3>
-              <p>{reason.body}</p>
+              <p>
+                <MoreLink text={reason.body} label={copy.agentsMore} href={providersHref} />
+              </p>
             </article>
           ))
         }

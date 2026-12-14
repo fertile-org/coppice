@@ -70,7 +70,7 @@ export function softwareApplication(
       'Chat to explore, tickets to ship',
       'Isolated worktrees for parallel work',
       'Local-first and open source',
-      `Works with ${AGENT_CLIS.join(', ')}`,
+      'Works with Claude Code, Codex, Cursor, and 6 more',
     ],
     publisher: { '@id': ids.organization(ref) },
   };

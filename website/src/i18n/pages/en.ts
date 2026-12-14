@@ -7,6 +7,8 @@ export const pages = {
     description:
       'A desktop app for multi-agent coding. Your PM agent drafts the plan. Specialist agents build in parallel. You stay in the loop.',
     worksWith: 'Works with',
+    agentsNamed: 'Claude Code, Codex, Cursor, and ',
+    agentsMore: '6 more',
     h1: 'Manage your coding agents from one board',
     lede: 'A desktop app for multi-agent coding. Your PM agent drafts the plan. Specialist agents build in parallel. You stay in the loop.',
     hero: {
@@ -69,7 +71,7 @@ export const pages = {
       },
       {
         title: 'The CLIs stay on your machine.',
-        body: 'Coppice runs Claude Code, Codex, Cursor, OpenCode, Kilo Code, GitHub Copilot, Qwen Code, Kimi Code, and Grok. It does not ask for or store a provider API key.',
+        body: 'Coppice runs Claude Code, Codex, Cursor, and 6 more. It does not ask for or store a provider API key.',
       },
     ],
     notTitle: 'What it is not',
@@ -136,7 +138,7 @@ export const homeEntry = {
     {
       sketch: 'agents',
       title: '2. Pick your repo and agents',
-      body: 'Point Coppice at a local repository and select the CLI agents already signed in on your computer, like Claude Code or Codex.',
+      body: 'Point Coppice at a local repository and select the CLI agents already signed in on your computer, such as Claude Code, Codex, Cursor, and 6 more.',
     },
     {
       sketch: 'ticket',
@@ -154,7 +156,7 @@ export const homeEntry = {
     {
       sketch: 'models',
       title: 'Pick the model for each role',
-      body: 'Use a stronger model to plan and review while a faster one writes code. Mix Claude Code, Codex, Cursor, and OpenCode on the same board.',
+      body: 'Use a stronger model to plan and review while a faster one writes code. Mix Claude Code, Codex, Cursor, and 6 more CLI agents on the same board.',
     },
     {
       sketch: 'mockups',

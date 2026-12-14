@@ -670,10 +670,26 @@ html[data-theme='light'] .theme-toggle svg.theme-icon-moon {
 }
 
 .path-visual {
+  position: relative;
   overflow: hidden;
   border-radius: 22px;
   background: #18181b;
   aspect-ratio: 16 / 10;
+}
+
+.step-more {
+  position: absolute;
+  left: 51.2%;
+  top: 60.5%;
+  width: 40.2%;
+  height: 29%;
+  border-radius: 16px;
+  z-index: 1;
+}
+
+.step-more:focus-visible {
+  outline: 3px solid #8fb89a;
+  outline-offset: 2px;
 }
 
 .path-visual video {

@@ -1,5 +1,6 @@
 import React from 'react';
 import { AbsoluteFill, interpolate, useCurrentFrame } from 'remotion';
+import { ClaudeMark, CodexMark, CursorMark } from './logos';
 import { DIFF_DURATION, DURATION, STEP_DURATION, theme as t } from './theme';
 
 const font = 'ui-sans-serif, system-ui, sans-serif';
@@ -141,10 +142,10 @@ export function AgentsScene() {
   }, 0);
   const focus = frame < 56 ? 0 : 1;
   const cards = [
-    { label: SHOWN_AGENTS[0], on: ons[0] ?? 0 },
-    { label: SHOWN_AGENTS[1], on: ons[1] ?? 0 },
-    { label: SHOWN_AGENTS[2], on: 0 },
-    { label: '+6 more', on: 0 },
+    { label: SHOWN_AGENTS[0], on: ons[0] ?? 0, mark: <ClaudeMark /> },
+    { label: SHOWN_AGENTS[1], on: ons[1] ?? 0, mark: <CodexMark /> },
+    { label: SHOWN_AGENTS[2], on: 0, mark: <CursorMark /> },
+    { label: '+6 more', on: 0, mark: null },
   ];
 
   return (
@@ -195,12 +196,16 @@ export function AgentsScene() {
                   background: on > 0.5 ? t.mossSoft : t.field,
                   border: `2px solid ${on > 0.5 ? t.moss : t.border}`,
                   color: more ? t.muted : t.text,
-                  fontSize: 36,
+                  fontSize: 34,
                   fontWeight: 650,
+                  gap: 14,
                 }}
               >
-                <span>{card.label}</span>
-                <span style={{ color: t.moss, opacity: on, fontSize: 34 }}>{on > 0.45 ? '✓' : ''}</span>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+                  {card.mark}
+                  <span>{card.label}</span>
+                </span>
+                <span style={{ color: t.moss, opacity: on, fontSize: 34, flex: 'none' }}>{on > 0.45 ? '✓' : ''}</span>
               </div>
             );
           })}

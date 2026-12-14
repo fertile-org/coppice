@@ -7,8 +7,10 @@ export const pages: Pages = {
   home: {
     title: 'Coppice: ứng dụng desktop cho multi-agent coding',
     description:
-      'Coppice là ứng dụng desktop cho multi-agent coding. Bạn viết ticket, duyệt kế hoạch và chấp nhận diff. Claude Code, Codex và các CLI khác chạy trên máy bạn.',
+      'Coppice là ứng dụng desktop cho multi-agent coding. Bạn duyệt kế hoạch và chấp nhận diff. Claude Code, Codex, Cursor và 6 CLI khác chạy trên máy bạn.',
     worksWith: 'Dùng được với',
+    agentsNamed: 'Claude Code, Codex, Cursor và ',
+    agentsMore: '6 CLI khác',
     h1: 'Thuê chuyên gia. Bạn là người quyết định cuối cùng.',
     lede: 'Ứng dụng desktop cho multi-agent coding. Agent PM soạn kế hoạch. Các agent chuyên môn làm song song. Bạn vẫn theo sát.',
     hero: {
@@ -68,7 +70,7 @@ export const pages: Pages = {
       },
       {
         title: 'Không phải mua thêm gói nào.',
-        body: 'Coppice dùng luôn các CLI bạn đang trả phí: Claude Code, Codex, Cursor, OpenCode, Kilo Code, GitHub Copilot, Qwen Code, Kimi Code và Grok.',
+        body: 'Coppice dùng luôn các CLI bạn đang trả phí: Claude Code, Codex, Cursor và 6 CLI khác.',
       },
     ],
     notTitle: 'Coppice không phải là',

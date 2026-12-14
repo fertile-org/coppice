@@ -46,7 +46,7 @@ Grab the macOS `.dmg` or Linux `.deb` installer and open Coppice. Everything run
 
 ### 2. Pick your repo and agents
 
-Point Coppice at a local repository and select the CLI agents already signed in on your computer, like Claude Code or Codex.
+Point Coppice at a local repository and select the CLI agents already signed in on your computer, such as Claude Code, Codex, Cursor, and [6 more](https://getcoppice.app/docs/providers).
 
 ### 3. Create a ticket and approve the plan
 
@@ -62,7 +62,7 @@ Specialist agents build and test in an isolated git worktree, then hand you one 
 
 ## On the board
 
-- **Pick the model for each role.** Use a stronger model to plan and review while a faster one writes code. Mix Claude Code, Codex, Cursor, and OpenCode on the same board.
+- **Pick the model for each role.** Use a stronger model to plan and review while a faster one writes code. Mix Claude Code, Codex, Cursor, and [6 more](https://getcoppice.app/docs/providers) CLI agents on the same board.
 - **Click through UI mockups first.** For visual changes, the agent sketches 2–3 clickable layouts before writing code so you pick the direction up front.
 - **Comment straight on the diff.** Leave feedback on any line in the built-in diff editor and send it right back to the agent, without copy-pasting into terminals.
 - **Chat to explore, tickets to ship.** Talk through an idea in chat first, then turn it into a ticket with its own git worktree when it's ready to build.
