@@ -31,6 +31,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         )
         .route("/api/settings/config/ui", get(get_config_ui))
         .route("/api/settings/config/value", put(put_config_value))
+        .route("/api/settings/config/values", put(put_config_values))
         .route("/api/keybindings", get(get_keybindings))
         .route("/api/settings/config/backup", get(get_config_backup))
 }
@@ -161,6 +162,8 @@ struct SaveConfigBody {
 struct SaveConfigResponse {
     revision: String,
     restart_required: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    restart_settings: Vec<coppice_config::settings_catalog::RestartSetting>,
     backup_available: bool,
 }
 
@@ -192,6 +195,21 @@ struct SaveValueBody {
     /// `null` removes the key so the default applies.
     value: Option<serde_json::Value>,
     base_revision: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveValuesBody {
+    changes: Vec<SaveValueChange>,
+    base_revision: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveValueChange {
+    path: Vec<String>,
+    /// `null` removes the key so the default applies.
+    value: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -303,9 +321,11 @@ async fn put_config_file(
     let saved = state
         .connectors
         .save_config_text(&body.text, &body.base_revision)?;
+    crate::workers::job_worker::set_worker_count(&state, saved.worker_count);
     Ok(Json(SaveConfigResponse {
         revision: saved.revision,
         restart_required: saved.restart_required,
+        restart_settings: saved.restart_settings,
         backup_available: saved.backup_available,
     }))
 }
@@ -351,9 +371,38 @@ async fn put_config_value(
     let saved = state
         .connectors
         .save_setting(&body.path, value.as_ref(), &body.base_revision)?;
+    crate::workers::job_worker::set_worker_count(&state, saved.worker_count);
     Ok(Json(SaveConfigResponse {
         revision: saved.revision,
         restart_required: saved.restart_required,
+        restart_settings: saved.restart_settings,
+        backup_available: saved.backup_available,
+    }))
+}
+
+async fn put_config_values(
+    State(state): State<Arc<AppState>>,
+    AdminUser(_admin): AdminUser,
+    Json(body): Json<SaveValuesBody>,
+) -> Result<Json<SaveConfigResponse>, ConfigApiError> {
+    let mut changes = Vec::with_capacity(body.changes.len());
+    for change in body.changes {
+        let value = match change.value {
+            None | Some(serde_json::Value::Null) => None,
+            Some(json) => Some(toml::Value::try_from(json).map_err(|_| {
+                ConfigFileError::Setting("That isn't a value a setting can hold.".into())
+            })?),
+        };
+        changes.push((change.path, value));
+    }
+    let saved = state
+        .connectors
+        .save_settings(&changes, &body.base_revision)?;
+    crate::workers::job_worker::set_worker_count(&state, saved.worker_count);
+    Ok(Json(SaveConfigResponse {
+        revision: saved.revision,
+        restart_required: saved.restart_required,
+        restart_settings: saved.restart_settings,
         backup_available: saved.backup_available,
     }))
 }

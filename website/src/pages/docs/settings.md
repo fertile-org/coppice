@@ -21,16 +21,17 @@ A folder setting can be relative, like `./worktrees`. It then starts at the fold
 ## Edit it in the app
 Open **System → Settings** in the sidebar. It lists every setting below, grouped like this page, with a search box.
 
-- If your file doesn't include a setting, the page shows that setting's default. When you change it, Coppice writes that one line to `config.toml`. The setting is then **Modified**, even if you picked the default value.
-- **Reset** removes the line again, so the default applies.
-- Each change is saved right away and checked first. A bad value isn't saved, and the setting says why.
+- If your file doesn't include a setting, the page shows that setting's default. Edits stay on the page until you click **Save** on the fixed bar at the bottom. **Discard** clears those edits.
+- Each row shows **Applies right away** or **Needs restart**. After Save, live settings take effect in the open app. Restart-only settings keep working with the old value until you restart Coppice; the page names those settings in the notice.
+- **Reset** marks the key for removal so the default applies on Save. The setting shows **Modified** when the file already sets it.
+- A bad value isn't written. If `config.toml` changed elsewhere, your draft stays on screen so you can review it and Save again.
 
 Turn on **Edit as TOML** to see the file as text instead. Your comments are kept in both modes.
 
 - **Save** checks the file before writing it. A bad value isn't saved.
 - **Restore last good version** undoes a bad change.
 
-The Settings page remembers which mode you used last. Some changes apply right away. Others show "Saved. Restart Coppice to apply."
+The Settings page remembers which mode you used last. TOML mode still saves the whole file with its own Save button.
 
 You can also edit the file in any text editor. Your edits survive upgrades.
 
@@ -88,7 +89,7 @@ Kilo Code, GitHub Copilot, Qwen Code and Kimi Code are on once Coppice finds the
 | Field | Type | Default | What it does |
 | --- | --- | --- | --- |
 | `worktrees_path` | string | `<data-dir>/worktrees` | Folder where each ticket gets its own git worktree. |
-| `worker_count` | integer | `8` | Total cap on agent jobs across all connectors. Below 1 runs as 1. An old config that still has `worker_count = 2` keeps the old total cap and can block other connectors until you raise or delete the line. |
+| `worker_count` | integer | `8` | Total cap on agent jobs across all connectors. Below 1 runs as 1. Raising it starts more workers without a restart; lowering it lets surplus workers finish their current job first. An old config that still has `worker_count = 2` keeps the old total cap and can block other connectors until you raise or delete the line. |
 | `health_check_interval_secs` | integer | `60` | Seconds between agent health checks. Below 10 runs as 10. |
 
 `<data-dir>` is the folder that holds `config.toml`: `~/.config/Coppice` on Linux and WSL, and `~/Library/Application Support/Coppice` on macOS.

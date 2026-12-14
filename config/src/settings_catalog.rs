@@ -51,8 +51,63 @@ pub struct SettingSpec {
     /// `default_label` says what happens instead.
     pub default: Option<Value>,
     pub default_label: Option<String>,
-    /// Changing it needs a restart.
+    /// Changing it needs a restart. Driven by [`setting_applies_live`].
     pub restart: bool,
+}
+
+/// One setting that needs a process restart after Save.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestartSetting {
+    pub key: String,
+    pub label: String,
+}
+
+/// Settings that apply in-process after Save (catalog `restart` is false).
+///
+/// OpenCode's `command` and `serve_hostname` stay restart-required; other
+/// connector fields, keybindings, log retention, and worker count do not.
+pub fn setting_applies_live(path: &[String]) -> bool {
+    let parts: Vec<&str> = path.iter().map(String::as_str).collect();
+    match parts.as_slice() {
+        ["logs", "retention_days"] => true,
+        ["agent", "worker_count"] => true,
+        ["keybindings", ..] => true,
+        ["agent", "connectors", "opencode", "command"] => false,
+        ["agent", "connectors", "opencode", "serve_hostname"] => false,
+        ["agent", "connectors", _, ..] => true,
+        _ => false,
+    }
+}
+
+/// Short label for notices (matches the Settings UI title style).
+pub fn setting_label(path: &[String]) -> String {
+    if path.first().map(String::as_str) == Some(crate::keybindings::SECTION) {
+        return path.get(1).cloned().unwrap_or_else(|| path.join("."));
+    }
+    let nested = matches!(
+        path.first().map(String::as_str),
+        Some("workflow" | "knowledge")
+    ) && path.len() > 2;
+    let parts = if nested {
+        &path[1..]
+    } else if let Some(last) = path.last() {
+        std::slice::from_ref(last)
+    } else {
+        &[]
+    };
+    parts
+        .iter()
+        .map(|segment| {
+            let words = segment.replace(['_', '-'], " ");
+            let mut chars = words.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 impl SettingSpec {
@@ -185,7 +240,6 @@ struct Fixed {
     group: &'static str,
     description: &'static str,
     kind: SettingKind,
-    restart: bool,
 }
 
 const fn fixed(
@@ -199,14 +253,6 @@ const fn fixed(
         group,
         description,
         kind,
-        restart: false,
-    }
-}
-
-const fn needs_restart(fixed: Fixed) -> Fixed {
-    Fixed {
-        restart: true,
-        ..fixed
     }
 }
 
@@ -219,30 +265,30 @@ const FIXED_BEFORE_CONNECTORS: &[Fixed] = &[
             options: &[3, 7, 14, 30],
         },
     ),
-    needs_restart(fixed(
+    fixed(
         "logs.dir",
         "Logs",
         "Folder for logs. The desktop app uses its own folder and ignores this.",
         SettingKind::String,
-    )),
-    needs_restart(fixed(
+    ),
+    fixed(
         "storage.run_artifacts_retention_days",
         "Storage",
         "Days a finished run's console and terminal log are kept. Archiving a ticket removes its runs' files right away.",
         POSITIVE,
-    )),
-    needs_restart(fixed(
+    ),
+    fixed(
         "storage.run_console_max_bytes",
         "Storage",
         "Most bytes one run keeps for its console, and the same again for its terminal log. The oldest part goes first.",
         POSITIVE,
-    )),
-    needs_restart(fixed(
+    ),
+    fixed(
         "storage.wiki_dir",
         "Storage",
         "Folder for global wiki pages that apply to every repository. Machine-local; not imported with settings.",
         SettingKind::String,
-    )),
+    ),
     fixed(
         "agent.worktrees_path",
         "Agent",
@@ -518,6 +564,7 @@ pub fn catalog(desktop: bool) -> Vec<SettingSpec> {
     let mut specs = Vec::new();
     let push_fixed = |specs: &mut Vec<SettingSpec>, entry: &Fixed| {
         let path: Vec<String> = entry.key.split('.').map(str::to_string).collect();
+        let restart = !setting_applies_live(&path);
         specs.push(SettingSpec {
             default: lookup(&defaults, &path).cloned(),
             path,
@@ -525,7 +572,7 @@ pub fn catalog(desktop: bool) -> Vec<SettingSpec> {
             description: entry.description.to_string(),
             kind: entry.kind.clone(),
             default_label: None,
-            restart: entry.restart,
+            restart,
         });
     };
     for entry in FIXED_BEFORE_CONNECTORS {
@@ -581,46 +628,38 @@ fn connector_settings(defaults: &Value, id: &str, name: &str) -> Vec<SettingSpec
         },
         default: None,
         default_label: Some("Automatic".into()),
-        restart: false,
+        restart: !setting_applies_live(&path("enabled")),
     }];
-    let fields: &[(&str, &str, SettingKind, bool)] = &[
-        (
-            "command",
-            "The CLI binary to run.",
-            SettingKind::String,
-            id == "opencode",
-        ),
+    let fields: &[(&str, &str, SettingKind)] = &[
+        ("command", "The CLI binary to run.", SettingKind::String),
         (
             "serve_hostname",
             "Hostname for OpenCode's helper during a run.",
             SettingKind::String,
-            true,
         ),
         (
             "model_providers",
             "Model providers for this connector. Filled in when you turn it on.",
             SettingKind::StringList { options: None },
-            false,
         ),
         (
             "run_timeout_secs",
             "Seconds before a run on this connector fails.",
             POSITIVE,
-            false,
         ),
         (
             "max_concurrent_runs",
             "How many jobs this connector may run at once. Extra jobs stay queued and start oldest-first.",
             POSITIVE,
-            false,
         ),
     ];
-    for (key, description, kind, restart) in fields {
+    for (key, description, kind) in fields {
         let path = path(key);
         // Only fields this connector has, such as `command` (not Claude Code).
         let Some(default) = lookup(defaults, &path) else {
             continue;
         };
+        let restart = !setting_applies_live(&path);
         specs.push(SettingSpec {
             default: Some(default.clone()),
             path,
@@ -628,7 +667,7 @@ fn connector_settings(defaults: &Value, id: &str, name: &str) -> Vec<SettingSpec
             description: description.to_string(),
             kind: kind.clone(),
             default_label: None,
-            restart: *restart,
+            restart,
         });
     }
     specs
@@ -649,6 +688,7 @@ fn status_settings(defaults: &Value) -> Vec<SettingSpec> {
                 .map(|s| s.to_string())
                 .collect();
             let default = lookup(defaults, &path).cloned();
+            let restart = !setting_applies_live(&path);
             specs.push(SettingSpec {
                 default_label: default
                     .is_none()
@@ -660,7 +700,7 @@ fn status_settings(defaults: &Value) -> Vec<SettingSpec> {
                 kind: SettingKind::OptionalBool {
                     unset_label: "Uses default",
                 },
-                restart: false,
+                restart,
             });
         }
     }
@@ -670,14 +710,18 @@ fn status_settings(defaults: &Value) -> Vec<SettingSpec> {
 fn shortcut_settings() -> Vec<SettingSpec> {
     crate::keybindings::default_commands()
         .into_iter()
-        .map(|(command, keys)| SettingSpec {
-            description: command.clone(),
-            path: vec![crate::keybindings::SECTION.into(), command],
-            group: "Keyboard shortcuts".into(),
-            kind: SettingKind::Shortcut,
-            default: Some(Value::Array(keys.into_iter().map(Value::String).collect())),
-            default_label: None,
-            restart: false,
+        .map(|(command, keys)| {
+            let path = vec![crate::keybindings::SECTION.into(), command];
+            let restart = !setting_applies_live(&path);
+            SettingSpec {
+                description: path[1].clone(),
+                path,
+                group: "Keyboard shortcuts".into(),
+                kind: SettingKind::Shortcut,
+                default: Some(Value::Array(keys.into_iter().map(Value::String).collect())),
+                default_label: None,
+                restart,
+            }
         })
         .collect()
 }
@@ -787,6 +831,35 @@ mod tests {
             .find(|s| s.key() == "git.push_enabled")
             .unwrap();
         assert_eq!(push.default, Some(Value::Boolean(true)));
+    }
+
+    #[test]
+    fn every_catalog_restart_flag_matches_the_shared_live_key_list() {
+        for spec in catalog(false).into_iter().chain(catalog(true)) {
+            assert_eq!(
+                spec.restart,
+                !setting_applies_live(&spec.path),
+                "{} restart flag drifted from setting_applies_live",
+                spec.key()
+            );
+        }
+        assert!(setting_applies_live(&["agent".into(), "worker_count".into()]));
+        assert!(!setting_applies_live(&[
+            "agent".into(),
+            "worktrees_path".into()
+        ]));
+        assert!(!setting_applies_live(&[
+            "agent".into(),
+            "connectors".into(),
+            "opencode".into(),
+            "command".into()
+        ]));
+        assert!(setting_applies_live(&[
+            "agent".into(),
+            "connectors".into(),
+            "claude-code".into(),
+            "enabled".into()
+        ]));
     }
 
     #[test]

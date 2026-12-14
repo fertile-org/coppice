@@ -66,9 +66,15 @@ pub struct AppState {
     pub git_chain_locks: crate::services::git_chain::GitChainLocks,
     /// Folder-name → disk size for the Repositories → Worktrees tab.
     pub worktree_sizes: Arc<crate::services::worktree_admin_service::WorktreeSizeCache>,
+    /// Live agent job worker cap (`agent.worker_count`); resized on Settings save.
+    pub worker_pool: Arc<crate::workers::WorkerPool>,
 }
 
 impl AppState {
+    pub fn worker_pool_from_config(config: &AppConfig) -> Arc<crate::workers::WorkerPool> {
+        crate::workers::WorkerPool::new(config.agent.worker_count)
+    }
+
     pub fn share_database_url(url: &str) -> Arc<RwLock<String>> {
         Arc::new(RwLock::new(url.to_string()))
     }
@@ -313,6 +319,7 @@ pub async fn test_state() -> Arc<AppState> {
         marketplace: Arc::new(crate::services::marketplace_service::MarketplaceCatalog::new()),
         git_chain_locks: Default::default(),
         worktree_sizes: Arc::new(crate::services::worktree_admin_service::WorktreeSizeCache::new()),
+        worker_pool: AppState::worker_pool_from_config(&config),
         config: config.clone(),
         database_url: AppState::share_database_url(&config.database.url),
         db: None,

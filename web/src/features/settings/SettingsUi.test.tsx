@@ -58,6 +58,7 @@ const ui = {
       kind: { type: 'integerChoice', options: [3, 7, 14, 30] },
       default: 14,
       value: 7,
+      restart: false,
     }),
     setting({
       key: 'git.push_enabled',
@@ -66,6 +67,7 @@ const ui = {
       description: 'Lets Coppice push branches.',
       kind: { type: 'bool' },
       default: false,
+      restart: true,
     }),
     setting({
       key: 'agent.worker_count',
@@ -74,6 +76,16 @@ const ui = {
       description: 'Total cap on agent jobs.',
       kind: { type: 'integer', min: 1, max: null },
       default: 8,
+      restart: false,
+    }),
+    setting({
+      key: 'storage.run_artifacts_retention_days',
+      path: ['storage', 'run_artifacts_retention_days'],
+      group: 'Storage',
+      description: 'Days a finished run keeps artifacts.',
+      kind: { type: 'integer', min: 1, max: null },
+      default: 30,
+      restart: true,
     }),
     setting({
       key: 'agent.connectors.opencode.enabled',
@@ -83,6 +95,7 @@ const ui = {
       kind: { type: 'optionalBool', unsetLabel: 'Automatic' },
       default: null,
       defaultLabel: 'Automatic',
+      restart: false,
     }),
     setting({
       key: 'keybindings.palette.open',
@@ -91,6 +104,7 @@ const ui = {
       description: 'palette.open',
       kind: { type: 'shortcut' },
       default: ['Mod+K'],
+      restart: false,
     }),
   ],
 };
@@ -119,9 +133,9 @@ function renderPage() {
   );
 }
 
-function puts() {
+function batchPuts() {
   return mocks.apiFetch.mock.calls
-    .filter(([path]) => path === '/api/settings/config/value')
+    .filter(([path]) => path === '/api/settings/config/values')
     .map(([, init]) => JSON.parse((init as RequestInit).body as string));
 }
 
@@ -134,11 +148,12 @@ describe('Settings UI mode', () => {
       if (path === '/api/settings/config') return jsonResponse(disk);
       if (path === '/api/settings/config/ui') return jsonResponse({ ...ui, revision });
       if (path === '/api/keybindings') return jsonResponse({ overrides: {}, warnings: [] });
-      if (path === '/api/settings/config/value' && init?.method === 'PUT') {
+      if (path === '/api/settings/config/values' && init?.method === 'PUT') {
         revision = 'rev-2';
         return jsonResponse({
           revision,
           restartRequired: false,
+          restartSettings: [],
           backupAvailable: true,
         });
       }
@@ -211,59 +226,121 @@ describe('Settings UI mode', () => {
     ).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('marks a key the file sets and resets it to the default', async () => {
+  it('keeps edits in a draft until Save and Discard restores saved values', async () => {
     renderPage();
 
     const retention = await screen.findByTestId('setting-logs.retention_days');
     expect(within(retention).getByText('Modified')).toBeVisible();
-    expect(within(retention).getByText('Default: 14')).toBeVisible();
+    expect(within(retention).getByText('Applies right away')).toBeVisible();
     fireEvent.click(
       within(retention).getByRole('button', {
         name: 'Reset logs.retention_days',
       }),
     );
-
-    await waitFor(() =>
-      expect(puts()).toEqual([
-        {
-          path: ['logs', 'retention_days'],
-          value: null,
-          baseRevision: 'rev-1',
-        },
-      ]),
+    expect(batchPuts()).toEqual([]);
+    expect(within(retention).getByText('● Unsaved')).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Unsaved settings' })).toHaveTextContent(
+      '1 unsaved change',
     );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(within(retention).queryByText('● Unsaved')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Unsaved settings' })).not.toBeInTheDocument();
+    expect(batchPuts()).toEqual([]);
   });
 
-  it('writes a default-valued setting when you change it', async () => {
+  it('saves multiple edits in one batch and shows Saved and applied for live keys', async () => {
     renderPage();
 
-    const push = await screen.findByTestId('setting-git.push_enabled');
-    fireEvent.click(within(push).getByRole('switch'));
-    await waitFor(() =>
-      expect(puts()).toEqual([
-        { path: ['git', 'push_enabled'], value: true, baseRevision: 'rev-1' },
-      ]),
+    const retention = await screen.findByTestId('setting-logs.retention_days');
+    fireEvent.click(
+      within(retention).getByRole('button', { name: 'Reset logs.retention_days' }),
     );
-    expect(await within(push).findByText('Saved.')).toBeVisible();
 
     const workers = within(screen.getByTestId('setting-agent.worker_count')).getByRole(
       'spinbutton',
     );
-    fireEvent.change(workers, { target: { value: '8' } });
-    fireEvent.keyDown(workers, { key: 'Enter' });
-    expect(puts()).toHaveLength(1);
     fireEvent.change(workers, { target: { value: '4' } });
     fireEvent.keyDown(workers, { key: 'Enter' });
+    expect(batchPuts()).toEqual([]);
+    expect(screen.getByRole('region', { name: 'Unsaved settings' })).toHaveTextContent(
+      '2 unsaved changes',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
-      expect(puts()[1]).toEqual({
-        path: ['agent', 'worker_count'],
-        value: 4,
-        baseRevision: 'rev-2',
-      }),
+      expect(batchPuts()).toEqual([
+        {
+          changes: [
+            { path: ['logs', 'retention_days'], value: null },
+            { path: ['agent', 'worker_count'], value: 4 },
+          ],
+          baseRevision: 'rev-1',
+        },
+      ]),
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent('Saved and applied.');
+  });
+
+  it('names restart settings after Save when the batch needs a restart', async () => {
+    mocks.apiFetch.mockImplementation((path: string, init?: RequestInit) => {
+      if (path === '/api/settings/config') return jsonResponse(disk);
+      if (path === '/api/settings/config/ui') return jsonResponse(ui);
+      if (path === '/api/keybindings') return jsonResponse({ overrides: {}, warnings: [] });
+      if (path === '/api/settings/config/values' && init?.method === 'PUT') {
+        return jsonResponse({
+          revision: 'rev-2',
+          restartRequired: true,
+          restartSettings: [
+            {
+              key: 'storage.run_artifacts_retention_days',
+              label: 'Run artifacts retention days',
+            },
+          ],
+          backupAvailable: true,
+        });
+      }
+      throw new Error(`unexpected ${path}`);
+    });
+    renderPage();
+
+    const retention = await screen.findByTestId('setting-storage.run_artifacts_retention_days');
+    const input = within(retention).getByRole('spinbutton');
+    fireEvent.change(input, { target: { value: '14' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Saved. Restart Coppice to apply: Run artifacts retention days.',
     );
   });
 
-  it('names shortcuts and saves several keys as a list', async () => {
+  it('keeps the draft on a 409 conflict', async () => {
+    mocks.apiFetch.mockImplementation((path: string, init?: RequestInit) => {
+      if (path === '/api/settings/config') return jsonResponse(disk);
+      if (path === '/api/settings/config/ui') return jsonResponse(ui);
+      if (path === '/api/keybindings') return jsonResponse({ overrides: {}, warnings: [] });
+      if (path === '/api/settings/config/values' && init?.method === 'PUT') {
+        return Promise.reject(
+          new ApiError(409, JSON.stringify({ text: 'other', revision: 'rev-other' })),
+        );
+      }
+      throw new Error(`unexpected ${path}`);
+    });
+    renderPage();
+
+    const push = await screen.findByTestId('setting-git.push_enabled');
+    fireEvent.click(within(push).getByRole('switch'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'config.toml changed since you opened it. Your edits are kept — review them and click Save again.',
+    );
+    expect(within(push).getByText('● Unsaved')).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Unsaved settings' })).toBeVisible();
+  });
+
+  it('names shortcuts and drafts several keys as a list', async () => {
     renderPage();
 
     const row = await screen.findByTestId('setting-keybindings.palette.open');
@@ -273,11 +350,17 @@ describe('Settings UI mode', () => {
     fireEvent.change(input, { target: { value: 'Mod+P or Mod+K' } });
     fireEvent.blur(input);
 
+    expect(batchPuts()).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
-      expect(puts()).toEqual([
+      expect(batchPuts()).toEqual([
         {
-          path: ['keybindings', 'palette.open'],
-          value: ['Mod+P', 'Mod+K'],
+          changes: [
+            {
+              path: ['keybindings', 'palette.open'],
+              value: ['Mod+P', 'Mod+K'],
+            },
+          ],
           baseRevision: 'rev-1',
         },
       ]),
@@ -288,7 +371,7 @@ describe('Settings UI mode', () => {
     mocks.apiFetch.mockImplementation((path: string, init?: RequestInit) => {
       if (path === '/api/settings/config') return jsonResponse(disk);
       if (path === '/api/settings/config/ui') return jsonResponse(ui);
-      if (path === '/api/settings/config/value' && init?.method === 'PUT') {
+      if (path === '/api/settings/config/values' && init?.method === 'PUT') {
         return Promise.reject(
           new ApiError(
             400,
@@ -304,7 +387,8 @@ describe('Settings UI mode', () => {
 
     const push = await screen.findByTestId('setting-git.push_enabled');
     fireEvent.click(within(push).getByRole('switch'));
-    expect(await within(push).findByRole('alert')).toHaveTextContent(
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
       'Set git.push_enabled to true or false.',
     );
   });
