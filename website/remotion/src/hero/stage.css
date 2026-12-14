@@ -1,3 +1,29 @@
+/*
+ * Remotion paints each frame on its own. A CSS transition or a focus ring
+ * would be caught mid-way and flicker. Motion comes from the frame clock.
+ */
+*,
+*::before,
+*::after {
+  transition: none !important;
+  animation: none !important;
+  caret-color: transparent !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+}
+
+*:focus,
+*:focus-visible {
+  outline: none !important;
+}
+
+.keyboard-focus:focus-visible,
+.field-control:focus-visible,
+.markdown-editor:focus-within {
+  box-shadow: none !important;
+  border-color: inherit;
+}
+
 #hero-board {
   scrollbar-width: none;
 }

@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AbsoluteFill, continueRender, delayRender, useCurrentFrame } from 'remotion';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AppShell } from '../../../../web/src/components/AppShell';
@@ -60,6 +60,20 @@ const session = {
   logout: async () => {},
 };
 
+function scrollingAncestor(node: HTMLElement): HTMLElement | null {
+  let current = node.parentElement;
+  while (current) {
+    const scrolls = /(auto|scroll)/.test(getComputedStyle(current).overflowY);
+    if (scrolls && current.scrollHeight > current.clientHeight + 24) return current;
+    current = current.parentElement;
+  }
+  return null;
+}
+
+function scrollOffset(scroller: HTMLElement, focus: HTMLElement, padding: number): number {
+  return scroller.scrollTop + focus.getBoundingClientRect().top - scroller.getBoundingClientRect().top - padding;
+}
+
 function HeroStage() {
   const frame = useCurrentFrame();
   const scene = sceneAt(frame);
@@ -110,16 +124,17 @@ function HeroStage() {
       (button.textContent ?? '').trim().startsWith('Approve'),
     );
     const plan = document.querySelector('[data-testid="pending-plan"]');
-    const focus = scene.approve > 0.2 && approveButton instanceof HTMLElement ? approveButton : plan;
-    if (focus instanceof HTMLElement && scene.drawer > 0.85) {
-      const sheet = document.querySelector('[aria-label="Ticket detail"]');
-      const nodes = sheet ? [...sheet.querySelectorAll('*')] : [];
-      for (const node of nodes) {
-        if (!(node instanceof HTMLElement)) continue;
-        if (node.scrollHeight <= node.clientHeight + 24) continue;
-        const delta = focus.getBoundingClientRect().top - node.getBoundingClientRect().top;
-        const target = scene.approve > 0.2 ? 48 : 36;
-        if (Math.abs(delta - target) > 8) node.scrollTop += delta - target;
+    if (plan instanceof HTMLElement && scene.drawer > 0.02) {
+      const scroller = scrollingAncestor(plan);
+      if (scroller) {
+        const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        const clamp = (value: number) => Math.min(max, Math.max(0, value));
+        const planAt = clamp(scrollOffset(scroller, plan, 36));
+        const buttonAt =
+          approveButton instanceof HTMLElement && scroller.contains(approveButton)
+            ? clamp(scrollOffset(scroller, approveButton, 48))
+            : planAt;
+        scroller.scrollTop = planAt + (buttonAt - planAt) * scene.drawerScroll;
       }
     }
 
@@ -133,6 +148,11 @@ function HeroStage() {
           : '';
     }
 
+  });
+
+  useEffect(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body) active.blur();
   });
 
   return (

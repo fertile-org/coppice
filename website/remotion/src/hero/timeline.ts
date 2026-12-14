@@ -202,6 +202,8 @@ export interface Scene {
   design: number;
   showDesign: boolean;
   approve: number;
+  /** 0 keeps the plan in view. 1 has eased the drawer to the Approve button. */
+  drawerScroll: number;
   review: number;
   accept: number;
   showAccept: boolean;
@@ -238,6 +240,7 @@ export function sceneAt(frame: number): Scene {
     design,
     showDesign: frame >= 210 && frame <= 380,
     approve: fade(frame, 392, 448, 14),
+    drawerScroll: ease(frame, 396, 411),
     review: fade(frame, 736, 900),
     accept,
     showAccept: frame >= 916 && frame <= 1068,
