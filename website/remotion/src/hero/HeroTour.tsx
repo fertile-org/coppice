@@ -95,8 +95,8 @@ function HeroStage() {
     const root = document.documentElement;
     root.setAttribute('data-theme', 'dark');
     root.style.setProperty('--hero-drawer-x', `${(1 - scene.drawer) * 100}%`);
+    root.style.setProperty('--hero-drawer-veil', String(scene.drawer));
     root.style.setProperty('--hero-dialog', String(Math.max(scene.design, scene.accept)));
-    root.style.setProperty('--hero-veil', String(Math.max(scene.drawer, scene.design, scene.accept)));
     for (const img of document.querySelectorAll('img[alt="Coppice"]')) {
       if (img instanceof HTMLImageElement) {
         img.src = logoDark;

@@ -236,7 +236,7 @@ export function sceneAt(frame: number): Scene {
     drawer,
     showDrawer: frame >= 92 && frame < 478,
     design,
-    showDesign: frame >= 222 && frame <= 372,
+    showDesign: frame >= 210 && frame <= 380,
     approve: fade(frame, 392, 448, 14),
     review: fade(frame, 736, 900),
     accept,

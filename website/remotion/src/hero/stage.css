@@ -53,10 +53,16 @@
   opacity: var(--hero-dialog, 0) !important;
 }
 
+/* Dialog scrims fade with the dialog. The ticket scrim stays with the drawer. */
 .bg-overlay {
   animation: none !important;
   transition: none !important;
-  opacity: var(--hero-veil, 0) !important;
+  opacity: var(--hero-dialog, 0) !important;
+}
+
+.bg-overlay:has(~ [aria-label='Ticket detail']),
+.bg-overlay:has(~ * [aria-label='Ticket detail']) {
+  opacity: var(--hero-drawer-veil, 0) !important;
 }
 
 .hero-review-fit > div {
