@@ -39,7 +39,8 @@ export function HeroBoard({ scene, story, others }: HeroBoardProps) {
     if (Math.abs(top - slotTop) > 1) setSlotTop(top);
   }, [slotTop]);
 
-  const shift = Math.max(0, scene.column * STRIDE - 280);
+  // Keep the card in the left third of the board, and pan only as far as that needs.
+  const shift = Math.max(0, scene.column * STRIDE + 8 - 1080 * 0.3);
 
   const padStyle = Object.fromEntries(
     scene.pads.map((pad, index) => [`--pad-${index}`, `${Math.round(pad * cardHeight)}px`]),

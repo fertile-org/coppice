@@ -2,6 +2,21 @@
   scrollbar-width: none;
 }
 
+/* The pan is a transform. Lock the real column size so tracks cannot shrink inside it. */
+#hero-board-grid {
+  width: calc(8 * 18rem + 7 * 1rem);
+  min-width: calc(8 * 18rem + 7 * 1rem);
+}
+
+#hero-board-grid > header,
+#hero-board-grid > section {
+  width: 18rem !important;
+  min-width: 18rem !important;
+  max-width: 18rem !important;
+  flex-shrink: 0 !important;
+  box-sizing: border-box;
+}
+
 #hero-board::-webkit-scrollbar {
   display: none;
 }

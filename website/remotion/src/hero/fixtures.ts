@@ -347,8 +347,8 @@ export const planCacheTicket = storyTicket('plan_review', CLAUDE_ID, false);
 export const reviewCacheTicket = storyTicket('wait_for_final_review', CURSOR_ID, false);
 
 export function assigneeForColumn(column: number): string {
-  if (column < 2.5) return CLAUDE_ID;
-  if (column < 3.5) return CODEX_ID;
+  if (column < 2) return CLAUDE_ID;
+  if (column < 4) return CODEX_ID;
   return CURSOR_ID;
 }
 

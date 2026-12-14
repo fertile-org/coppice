@@ -39,7 +39,13 @@ import {
   storyTicket,
   supportingTickets,
 } from './fixtures';
-import { LINE_COMMENT, sceneAt } from './timeline';
+import {
+  LINE_COMMENT,
+  REVIEW_MOUNT_FRAME,
+  REVIEW_PHASE_FRAME,
+  appearanceColumn,
+  sceneAt,
+} from './timeline';
 
 installHeroEnvironment();
 const client = createHeroClient();
@@ -65,7 +71,7 @@ function HeroStage() {
   const frame = useCurrentFrame();
   const scene = sceneAt(frame);
   const phaseRef = useRef<'plan' | 'review'>('plan');
-  const phase = frame >= 1000 ? 'review' : 'plan';
+  const phase = frame >= REVIEW_PHASE_FRAME ? 'review' : 'plan';
   if (phaseRef.current !== phase) {
     phaseRef.current = phase;
     client.setQueryData(
@@ -74,10 +80,9 @@ function HeroStage() {
     );
   }
 
-  const columnIndex = Math.max(0, Math.min(7, Math.round(scene.column)));
-  const status = BOARD_COLUMNS[columnIndex]!.status;
-  const moving = scene.move.fromCol !== scene.move.toCol;
-  const assignee = assigneeForColumn(moving ? scene.move.toCol : scene.column);
+  const shown = appearanceColumn(scene.move);
+  const status = BOARD_COLUMNS[shown]!.status;
+  const assignee = assigneeForColumn(shown);
   const story = storyTicket(status, assignee, scene.live);
   const typed = LINE_COMMENT.slice(0, Math.max(1, Math.ceil(scene.comment * LINE_COMMENT.length)));
   const seedComments: InlineCommentDraft[] | undefined =
@@ -157,7 +162,7 @@ function HeroStage() {
       {scene.design > 0.02 && (
         <DesignDialog design={designSet} scope={STORY_ID} onClose={() => {}} />
       )}
-      {frame >= 1020 && (
+      {frame >= REVIEW_MOUNT_FRAME && (
         <div
           className="hero-review-fit"
           style={{

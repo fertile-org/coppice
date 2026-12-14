@@ -1,8 +1,10 @@
 import { Easing, interpolate } from 'remotion';
 
 export const FPS = 30;
-/** 46 seconds. Each caption stays long enough to read, and moves overlap the holds. */
-export const HERO_FRAMES = 1380;
+/** 56.7 seconds. Holds stay readable, and the Ready → In Progress move is slow enough to watch. */
+export const HERO_FRAMES = 1700;
+/** How long a caption takes to fade in or out. Neighbours overlap by this many frames. */
+export const CAPTION_FADE = 18;
 
 const easeInOut = Easing.inOut(Easing.cubic);
 
@@ -27,25 +29,27 @@ interface Stop {
 }
 
 /**
- * Column index of the story ticket. Holds are flat. Moves ease from one
- * column to the next, including the glide from Plan Review across Ready
- * into In Progress.
+ * Column index of the story ticket. The drawer finishes closing while the
+ * card is still in Plan Review. It then eases into Ready, holds, and only
+ * then slides into In Progress with the camera.
  */
 const STOPS: Stop[] = [
   { at: 0, col: 0 },
-  { at: 120, col: 0 },
+  { at: 110, col: 0 },
   { at: 175, col: 1 },
-  { at: 530, col: 1 },
-  { at: 610, col: 3 },
-  { at: 730, col: 3 },
-  { at: 785, col: 4 },
-  { at: 860, col: 4 },
-  { at: 915, col: 5 },
-  { at: 980, col: 5 },
-  { at: 1035, col: 6 },
-  { at: 1288, col: 6 },
-  { at: 1348, col: 7 },
-  { at: 1380, col: 7 },
+  { at: 620, col: 1 },
+  { at: 700, col: 2 },
+  { at: 790, col: 2 },
+  { at: 910, col: 3 },
+  { at: 1000, col: 3 },
+  { at: 1070, col: 4 },
+  { at: 1140, col: 4 },
+  { at: 1210, col: 5 },
+  { at: 1270, col: 5 },
+  { at: 1340, col: 6 },
+  { at: 1560, col: 6 },
+  { at: 1640, col: 7 },
+  { at: 1700, col: 7 },
 ];
 
 export interface Move {
@@ -79,15 +83,25 @@ export function storyColumn(frame: number): number {
   return move.fromCol + (move.toCol - move.fromCol) * move.t;
 }
 
+/** Card chrome stays with the column it left until the slide is mostly done. */
+export function appearanceColumn(move: Move): number {
+  if (move.fromCol === move.toCol || move.t >= 0.72) return move.toCol;
+  return move.fromCol;
+}
+
 export const CAPTIONS = [
-  { text: 'Write a ticket.', from: 0, to: 130 },
-  { text: 'Your PM agent drafts a plan.', from: 140, to: 310 },
-  { text: 'It shows you design options.', from: 320, to: 470 },
-  { text: 'You approve it.', from: 480, to: 590 },
-  { text: 'Agents build, review, and test.', from: 590, to: 1000 },
-  { text: 'Review the diff. Comment on any line.', from: 1010, to: 1188 },
-  { text: 'Nothing is done until you accept it.', from: 1198, to: 1380 },
+  { text: 'Write a ticket.', from: 0, to: 168 },
+  { text: 'Your PM agent drafts a plan.', from: 150, to: 360 },
+  { text: 'It shows you design options.', from: 342, to: 520 },
+  { text: 'You approve it.', from: 502, to: 820 },
+  { text: 'Agents build, review, and test.', from: 802, to: 1320 },
+  { text: 'Review the diff. Comment on any line.', from: 1302, to: 1520 },
+  { text: 'Nothing is done until you accept it.', from: 1502, to: 1700 },
 ] as const;
+
+/** Mount the diff a few frames before it fades in, so the file is selected. */
+export const REVIEW_PHASE_FRAME = 1320;
+export const REVIEW_MOUNT_FRAME = 1335;
 
 export const LINE_COMMENT = 'Use the existing theme hook.';
 
@@ -111,23 +125,30 @@ export function sceneAt(frame: number): Scene {
   const move = storyMove(frame);
   const column = move.fromCol + (move.toCol - move.fromCol) * move.t;
   const pads = Array.from({ length: 8 }, () => 0);
-  pads[move.fromCol] = (pads[move.fromCol] ?? 0) + (1 - move.t);
-  pads[move.toCol] = (pads[move.toCol] ?? 0) + move.t;
+  if (move.fromCol === move.toCol) {
+    pads[move.toCol] = 1;
+  } else {
+    // Both columns keep a full slot while the card crosses, so it never covers another card.
+    const grow = Math.min(1, move.t / 0.18);
+    const shrink = Math.min(1, (1 - move.t) / 0.18);
+    pads[move.fromCol] = shrink;
+    pads[move.toCol] = grow;
+  }
 
   return {
     move,
     column,
     pads,
-    drawer: Math.min(ease(frame, 168, 208), 1 - ease(frame, 500, 548)),
-    design: fade(frame, 318, 468, 16),
-    approve: fade(frame, 478, 545, 14),
-    review: fade(frame, 1048, 1188, 16),
-    accept: fade(frame, 1204, 1308, 14),
-    comment: ease(frame, 1088, 1136),
-    live: column > 2.55 && column < 3.55,
+    drawer: Math.min(ease(frame, 190, 240), 1 - ease(frame, 545, 610)),
+    design: fade(frame, 330, 510, CAPTION_FADE),
+    approve: fade(frame, 500, 560, 14),
+    review: fade(frame, 1350, 1500, CAPTION_FADE),
+    accept: fade(frame, 1510, 1600, 16),
+    comment: ease(frame, 1385, 1445),
+    live: appearanceColumn(move) === 3 && (move.fromCol === move.toCol || move.t > 0.8),
     captions: CAPTIONS.map((caption) => ({
       text: caption.text,
-      opacity: fade(frame, caption.from, caption.to, 10),
+      opacity: fade(frame, caption.from, caption.to, CAPTION_FADE),
     })).filter((caption) => caption.opacity > 0.01),
   };
 }
