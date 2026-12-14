@@ -1,10 +1,17 @@
 import { Easing, interpolate } from 'remotion';
 
 export const FPS = 30;
-/** 56.7 seconds. Holds stay readable, and the Ready → In Progress move is slow enough to watch. */
-export const HERO_FRAMES = 1700;
-/** How long a caption takes to fade in or out. Neighbours overlap by this many frames. */
-export const CAPTION_FADE = 18;
+/** 38 seconds. Pans and slides are 0.6s. Holds last long enough to read the caption. */
+export const HERO_FRAMES = 1140;
+/** Dialog and review-panel fades. Captions do not use this: their words never share the pill. */
+const PANEL_FADE = 18;
+/** Words leave, the pill eases to the next width, then the next words arrive. */
+const WORD_OUT = 5;
+const PILL_RESIZE = 12;
+const WORD_IN = 5;
+const HANDOFF = WORD_OUT + PILL_RESIZE + WORD_IN;
+/** Camera pans and card slides. */
+const MOVE = 18;
 
 const easeInOut = Easing.inOut(Easing.cubic);
 
@@ -17,7 +24,7 @@ export function ease(frame: number, start: number, end: number): number {
   });
 }
 
-export function fade(frame: number, start: number, end: number, edge = 12): number {
+export function fade(frame: number, start: number, end: number, edge = PANEL_FADE): number {
   const inn = ease(frame, start, start + edge);
   const out = 1 - ease(frame, end - edge, end);
   return Math.min(inn, out);
@@ -29,27 +36,26 @@ interface Stop {
 }
 
 /**
- * Column index of the story ticket. The drawer finishes closing while the
- * card is still in Plan Review. It then eases into Ready, holds, and only
- * then slides into In Progress with the camera.
+ * Column index of the story ticket. Each move is 0.6s. The drawer finishes
+ * closing while the card is still in Plan Review, then the card eases into Ready.
  */
 const STOPS: Stop[] = [
   { at: 0, col: 0 },
-  { at: 110, col: 0 },
-  { at: 175, col: 1 },
-  { at: 620, col: 1 },
-  { at: 700, col: 2 },
-  { at: 790, col: 2 },
-  { at: 910, col: 3 },
-  { at: 1000, col: 3 },
-  { at: 1070, col: 4 },
-  { at: 1140, col: 4 },
-  { at: 1210, col: 5 },
-  { at: 1270, col: 5 },
-  { at: 1340, col: 6 },
-  { at: 1560, col: 6 },
-  { at: 1640, col: 7 },
-  { at: 1700, col: 7 },
+  { at: 70, col: 0 },
+  { at: 70 + MOVE, col: 1 },
+  { at: 466, col: 1 },
+  { at: 466 + MOVE, col: 2 },
+  { at: 508, col: 2 },
+  { at: 508 + MOVE, col: 3 },
+  { at: 560, col: 3 },
+  { at: 560 + MOVE, col: 4 },
+  { at: 608, col: 4 },
+  { at: 608 + MOVE, col: 5 },
+  { at: 652, col: 5 },
+  { at: 652 + MOVE, col: 6 },
+  { at: 1058, col: 6 },
+  { at: 1058 + MOVE, col: 7 },
+  { at: HERO_FRAMES, col: 7 },
 ];
 
 export interface Move {
@@ -89,19 +95,99 @@ export function appearanceColumn(move: Move): number {
   return move.fromCol;
 }
 
-export const CAPTIONS = [
-  { text: 'Write a ticket.', from: 0, to: 168 },
-  { text: 'Your PM agent drafts a plan.', from: 150, to: 360 },
-  { text: 'It shows you design options.', from: 342, to: 520 },
-  { text: 'You approve it.', from: 502, to: 820 },
-  { text: 'Agents build, review, and test.', from: 802, to: 1320 },
-  { text: 'Review the diff. Comment on any line.', from: 1302, to: 1520 },
-  { text: 'Nothing is done until you accept it.', from: 1502, to: 1700 },
+export const CAPTION_TEXTS = [
+  'Write a ticket.',
+  'Your PM agent drafts a plan.',
+  'It shows you design options.',
+  'You approve it.',
+  'Agents build, review, and test.',
+  'Review the diff. Comment on any line.',
+  'Nothing is done until you accept it.',
 ] as const;
 
-/** Mount the diff a few frames before it fades in, so the file is selected. */
-export const REVIEW_PHASE_FRAME = 1320;
-export const REVIEW_MOUNT_FRAME = 1335;
+/** Last frame each caption's words are fully opaque. The next handoff starts after this. */
+const SOLID_TO = [62, 210, 360, 470, 700, 900, HERO_FRAMES] as const;
+
+function solidFrom(index: number): number {
+  if (index === 0) return WORD_IN;
+  return SOLID_TO[index - 1]! + HANDOFF;
+}
+
+export interface CaptionPill {
+  /** The only words in the pill. Empty while it resizes between captions. */
+  words: string;
+  wordOpacity: number;
+  fromText: string;
+  toText: string;
+  /** 0 is the outgoing caption's width, 1 is the incoming caption's width. */
+  widthMix: number;
+  pillOpacity: number;
+}
+
+export function captionPill(frame: number): CaptionPill {
+  const first = CAPTION_TEXTS[0]!;
+  const hold = (text: string): CaptionPill => ({
+    words: text,
+    wordOpacity: 1,
+    fromText: text,
+    toText: text,
+    widthMix: 0,
+    pillOpacity: 1,
+  });
+
+  if (frame < solidFrom(0)) {
+    const t = ease(frame, 0, solidFrom(0));
+    return { words: first, wordOpacity: t, fromText: first, toText: first, widthMix: 0, pillOpacity: t };
+  }
+
+  for (let i = 0; i < CAPTION_TEXTS.length; i++) {
+    const text = CAPTION_TEXTS[i]!;
+    const to = SOLID_TO[i]!;
+    if (frame <= to) return hold(text);
+    const next = CAPTION_TEXTS[i + 1];
+    if (!next) return hold(text);
+    const outEnd = to + WORD_OUT;
+    const resizeEnd = outEnd + PILL_RESIZE;
+    const inEnd = resizeEnd + WORD_IN;
+    if (frame <= outEnd) {
+      return {
+        words: text,
+        wordOpacity: 1 - ease(frame, to, outEnd),
+        fromText: text,
+        toText: next,
+        widthMix: 0,
+        pillOpacity: 1,
+      };
+    }
+    if (frame <= resizeEnd) {
+      return {
+        words: '',
+        wordOpacity: 0,
+        fromText: text,
+        toText: next,
+        widthMix: ease(frame, outEnd, resizeEnd),
+        pillOpacity: 1,
+      };
+    }
+    if (frame < inEnd) {
+      return {
+        words: next,
+        wordOpacity: ease(frame, resizeEnd, inEnd),
+        fromText: next,
+        toText: next,
+        widthMix: 1,
+        pillOpacity: 1,
+      };
+    }
+  }
+
+  return hold(CAPTION_TEXTS[CAPTION_TEXTS.length - 1]!);
+}
+
+/** Switch the cached ticket to the review copy before the diff is on screen. */
+export const REVIEW_PHASE_FRAME = 700;
+/** Mount the diff while it is still invisible, so the file is selected before the fade. */
+export const REVIEW_MOUNT_FRAME = 712;
 
 export const LINE_COMMENT = 'Use the existing theme hook.';
 
@@ -111,14 +197,18 @@ export interface Scene {
   /** 0–1 weight of the hole reserved in each column for the flying card. */
   pads: number[];
   drawer: number;
+  /** Mount the drawer while it is off-screen, so the first painted frame already has its content. */
+  showDrawer: boolean;
   design: number;
+  showDesign: boolean;
   approve: number;
   review: number;
   accept: number;
+  showAccept: boolean;
   /** 0–1 of the line comment that is on screen. */
   comment: number;
   live: boolean;
-  captions: { text: string; opacity: number }[];
+  caption: CaptionPill;
 }
 
 export function sceneAt(frame: number): Scene {
@@ -128,27 +218,31 @@ export function sceneAt(frame: number): Scene {
   if (move.fromCol === move.toCol) {
     pads[move.toCol] = 1;
   } else {
-    // Both columns keep a full slot while the card crosses, so it never covers another card.
-    const grow = Math.min(1, move.t / 0.18);
-    const shrink = Math.min(1, (1 - move.t) / 0.18);
+    // The slot opens while the eased card is still mostly in the column it left.
+    const grow = Math.min(1, move.t / 0.35);
+    const shrink = Math.min(1, (1 - move.t) / 0.35);
     pads[move.fromCol] = shrink;
     pads[move.toCol] = grow;
   }
+
+  const drawer = Math.min(ease(frame, 100, 118), 1 - ease(frame, 448, 466));
+  const design = fade(frame, 240, 370);
+  const accept = fade(frame, 940, 1052);
 
   return {
     move,
     column,
     pads,
-    drawer: Math.min(ease(frame, 190, 240), 1 - ease(frame, 545, 610)),
-    design: fade(frame, 330, 510, CAPTION_FADE),
-    approve: fade(frame, 500, 560, 14),
-    review: fade(frame, 1350, 1500, CAPTION_FADE),
-    accept: fade(frame, 1510, 1600, 16),
-    comment: ease(frame, 1385, 1445),
+    drawer,
+    showDrawer: frame >= 92 && frame < 478,
+    design,
+    showDesign: frame >= 222 && frame <= 372,
+    approve: fade(frame, 392, 448, 14),
+    review: fade(frame, 736, 900),
+    accept,
+    showAccept: frame >= 916 && frame <= 1068,
+    comment: ease(frame, 788, 838),
     live: appearanceColumn(move) === 3 && (move.fromCol === move.toCol || move.t > 0.8),
-    captions: CAPTIONS.map((caption) => ({
-      text: caption.text,
-      opacity: fade(frame, caption.from, caption.to, CAPTION_FADE),
-    })).filter((caption) => caption.opacity > 0.01),
+    caption: captionPill(frame),
   };
 }

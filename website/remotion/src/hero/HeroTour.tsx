@@ -1,6 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { useLayoutEffect, useRef } from 'react';
-import { AbsoluteFill, useCurrentFrame } from 'remotion';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { AbsoluteFill, continueRender, delayRender, useCurrentFrame } from 'remotion';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AppShell } from '../../../../web/src/components/AppShell';
 import { ToastProvider } from '../../../../web/src/components/ToastProvider';
@@ -40,11 +40,13 @@ import {
   supportingTickets,
 } from './fixtures';
 import {
+  CAPTION_TEXTS,
   LINE_COMMENT,
   REVIEW_MOUNT_FRAME,
   REVIEW_PHASE_FRAME,
   appearanceColumn,
   sceneAt,
+  type CaptionPill,
 } from './timeline';
 
 installHeroEnvironment();
@@ -57,15 +59,6 @@ const session = {
   establishSession: () => {},
   logout: async () => {},
 };
-
-function styleByTitle(title: string, opacity: number) {
-  for (const dialog of document.querySelectorAll('[role="dialog"]')) {
-    if (!(dialog instanceof HTMLElement)) continue;
-    if (!dialog.textContent?.includes(title)) continue;
-    dialog.style.animation = 'none';
-    dialog.style.opacity = String(opacity);
-  }
-}
 
 function HeroStage() {
   const frame = useCurrentFrame();
@@ -99,7 +92,11 @@ function HeroStage() {
       : undefined;
 
   useLayoutEffect(() => {
-    document.documentElement.setAttribute('data-theme', 'dark');
+    const root = document.documentElement;
+    root.setAttribute('data-theme', 'dark');
+    root.style.setProperty('--hero-drawer-x', `${(1 - scene.drawer) * 100}%`);
+    root.style.setProperty('--hero-dialog', String(Math.max(scene.design, scene.accept)));
+    root.style.setProperty('--hero-veil', String(Math.max(scene.drawer, scene.design, scene.accept)));
     for (const img of document.querySelectorAll('img[alt="Coppice"]')) {
       if (img instanceof HTMLImageElement) {
         img.src = logoDark;
@@ -108,12 +105,6 @@ function HeroStage() {
     }
     const pulse = scene.live ? 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(frame / 9)) : 1;
     document.documentElement.style.setProperty('--hero-pulse', String(pulse));
-
-    const sheet = document.querySelector('[aria-label="Ticket detail"]');
-    if (sheet instanceof HTMLElement) {
-      sheet.style.animation = 'none';
-      sheet.style.transform = `translateX(${(1 - scene.drawer) * 72}%)`;
-    }
 
     const approveButton = [...document.querySelectorAll('button')].find((button) =>
       (button.textContent ?? '').trim().startsWith('Approve'),
@@ -142,24 +133,15 @@ function HeroStage() {
           : '';
     }
 
-    styleByTitle('Design options', scene.design);
-    styleByTitle('Accept this ticket?', scene.accept);
-    const veil = Math.max(scene.drawer, scene.design, scene.accept);
-    for (const node of document.querySelectorAll('[data-state="open"]')) {
-      if (!(node instanceof HTMLElement)) continue;
-      if (!node.className.includes('inset-0')) continue;
-      node.style.animation = 'none';
-      node.style.opacity = String(veil);
-    }
   });
 
   return (
     <>
       <HeroBoard scene={scene} story={story} others={supportingTickets} />
-      {scene.drawer > 0.02 && (
+      {scene.showDrawer && (
         <TicketDrawer open ticketId={STORY_ID} onClose={() => {}} />
       )}
-      {scene.design > 0.02 && (
+      {scene.showDesign && (
         <DesignDialog design={designSet} scope={STORY_ID} onClose={() => {}} />
       )}
       {frame >= REVIEW_MOUNT_FRAME && (
@@ -182,18 +164,77 @@ function HeroStage() {
           <CodeReviewPage seedInlineComments={seedComments} />
         </div>
       )}
-      {scene.accept > 0.02 && (
+      {scene.showAccept && (
         <AcceptTicketDialog ticketId={STORY_ID} open onClose={() => {}} />
       )}
-      {scene.captions.map((caption) => (
+      <HeroCaption pill={scene.caption} />
+    </>
+  );
+}
+
+function HeroCaption({ pill }: { pill: CaptionPill }) {
+  const measureRef = useRef<HTMLDivElement>(null);
+  const continued = useRef(false);
+  const [widths, setWidths] = useState<Record<string, number> | null>(null);
+  const [handle] = useState(() => delayRender('caption-widths'));
+
+  useLayoutEffect(() => {
+    let cancel = false;
+    const measure = () => {
+      if (cancel || !measureRef.current) return;
+      const next: Record<string, number> = {};
+      measureRef.current.querySelectorAll('[data-caption-measure]').forEach((node) => {
+        const el = node as HTMLElement;
+        next[el.dataset.captionMeasure ?? ''] = el.offsetWidth;
+      });
+      setWidths(next);
+    };
+    const fonts = document.fonts;
+    if (!fonts) {
+      measure();
+      return;
+    }
+    fonts
+      .load('600 28px Roboto')
+      .then(measure)
+      .catch(measure);
+    return () => {
+      cancel = true;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (widths && !continued.current) {
+      continued.current = true;
+      continueRender(handle);
+    }
+  }, [handle, widths]);
+
+  const fromW = widths?.[pill.fromText] ?? 0;
+  const toW = widths?.[pill.toText] ?? fromW;
+  const width = fromW + (toW - fromW) * pill.widthMix;
+
+  return (
+    <>
+      <div
+        ref={measureRef}
+        aria-hidden
+        style={{ position: 'absolute', visibility: 'hidden', height: 0, overflow: 'hidden' }}
+      >
+        {CAPTION_TEXTS.map((text) => (
+          <span key={text} data-caption-measure={text} className="hero-caption-measure">
+            {text}
+          </span>
+        ))}
+      </div>
+      {pill.pillOpacity > 0.01 && width > 0 && (
         <p
-          key={caption.text}
           className="hero-caption"
-          style={{ opacity: caption.opacity, transform: 'translateX(-50%)' }}
+          style={{ opacity: pill.pillOpacity, width, transform: 'translateX(-50%)' }}
         >
-          {caption.text}
+          <span style={{ opacity: pill.wordOpacity }}>{pill.words}</span>
         </p>
-      ))}
+      )}
     </>
   );
 }

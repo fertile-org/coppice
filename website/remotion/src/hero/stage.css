@@ -35,9 +35,43 @@
   opacity: var(--hero-pulse, 1);
 }
 
+/*
+ * Radix fades sheets and dialogs on the wall clock. A render frame can catch
+ * that fade at full size before the tour's own slide is applied. These rules
+ * win on the first paint: the drawer starts off-screen, and dialogs start invisible.
+ */
+[aria-label='Ticket detail'] {
+  animation: none !important;
+  transition: none !important;
+  opacity: 1 !important;
+  transform: translateX(var(--hero-drawer-x, 100%)) !important;
+}
+
+[role='dialog']:not([aria-label='Ticket detail']) {
+  animation: none !important;
+  transition: none !important;
+  opacity: var(--hero-dialog, 0) !important;
+}
+
+.bg-overlay {
+  animation: none !important;
+  transition: none !important;
+  opacity: var(--hero-veil, 0) !important;
+}
+
 .hero-review-fit > div {
   height: 100% !important;
   min-height: 0 !important;
+}
+
+.hero-caption,
+.hero-caption-measure {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 12px 22px;
+  font: 600 28px/1.25 Roboto, ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
 }
 
 .hero-caption {
@@ -45,15 +79,18 @@
   left: 50%;
   bottom: 28px;
   z-index: 80;
-  max-width: calc(100% - 64px);
-  margin: 0;
-  padding: 12px 22px;
+  height: 59px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
   border-radius: 999px;
   background: rgba(231, 246, 236, 0.96);
   color: #102018;
-  font: 600 28px/1.25 Roboto, ui-sans-serif, system-ui, sans-serif;
-  letter-spacing: -0.015em;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
   pointer-events: none;
-  white-space: nowrap;
+}
+
+.hero-caption-measure {
+  display: inline-block;
 }
