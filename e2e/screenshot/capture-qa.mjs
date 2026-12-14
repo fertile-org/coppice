@@ -2,7 +2,7 @@
 /**
  * QA evidence stills for the homepage and the review-ui blog note.
  *
- * Same stack as `make screenshot` (desktop mode). Seeds one acme-web ticket
+ * Same stack as `make screenshot` (desktop mode). Seeds one awesome-app ticket
  * in Wait for Human Review, with an approved plan, a real commit, and
  * screenshots under the ticket's qa-evidence folder.
  *
@@ -14,7 +14,8 @@
  *   website/public/blog/review-ui-changes/screen.png  the opened screenshot
  */
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +29,7 @@ const API = process.env.COPPICE_API_URL ?? 'http://127.0.0.1:5000';
 const WEB = process.env.COPPICE_WEB_URL ?? 'http://127.0.0.1:5001';
 const LOCAL = process.env.COPPICE_SCREENSHOT_LOCAL === '1';
 const PROJECT = process.env.COPPICE_COMPOSE_PROJECT ?? 'coppice-screenshot';
-const REPO_NAME = 'acme-web';
+const REPO_NAME = 'awesome-app';
 const REPO_PATH = '/tmp/coppice-screenshot-repo';
 const TICKET_TITLE = 'Add a dark mode toggle to Settings';
 const VIEWPORT = { width: 1440, height: 900 };
@@ -217,7 +218,7 @@ function settingsHtml({ on, dark }) {
 <body style="margin:0;background:${page};color:${ink};font-family:Georgia,serif">
   <div style="padding:36px 40px">
     <h1 style="margin:0 0 6px;font-size:28px">Settings</h1>
-    <p style="margin:0 0 22px;color:${muted};font-family:system-ui,sans-serif;font-size:14px">Preferences for acme-web on this machine.</p>
+    <p style="margin:0 0 22px;color:${muted};font-family:system-ui,sans-serif;font-size:14px">Preferences for awesome-app on this machine.</p>
     <div style="background:${card};border-radius:12px;padding:16px 18px;display:flex;justify-content:space-between;align-items:center;gap:24px">
       <div>
         <div style="font-family:system-ui,sans-serif;font-weight:650">Dark mode</div>
@@ -292,13 +293,11 @@ async function main() {
   if (repo.verificationStatus !== 'ready') {
     fail(`repo is not ready: ${repo.verificationStatus} ${repo.verificationError ?? ''}`);
   }
-  const presets = await api('GET', '/api/agent-presets', auth);
-  const qc = (presets.items ?? []).find((preset) => preset.key === 'qc');
-  if (!qc) fail('qc preset is missing');
-  const agent = await api('POST', '/api/agents', auth, {
+  const existing = await api('GET', '/api/agents', auth);
+  const qcAgent = (existing.items ?? []).find((agent) => agent.presetSource === 'qc');
+  if (!qcAgent) fail('qc roster agent is missing');
+  const agent = await api('PATCH', `/api/agents/${qcAgent.id}`, auth, {
     name: 'QA',
-    presetId: qc.id,
-    connector: 'claude-code',
     enabled: true,
   });
   const board = await api('POST', '/api/boards', auth, { name: REPO_NAME });
@@ -318,7 +317,21 @@ async function main() {
   const short = ticket.id.split('-')[0];
   const worktree = await heroGit('worktree', short);
   if (!worktree?.startsWith('/data/worktrees/')) fail(`worktree path missing: ${worktree}`);
-  const sha = (await run('git', ['-C', worktree, 'rev-parse', 'HEAD'])).trim();
+  const uid = process.env.COPPICE_UID ?? String(process.getuid?.() ?? 1000);
+  const gid = process.env.COPPICE_GID ?? String(process.getgid?.() ?? 1000);
+  const [gitBin, gitArgs] = composeArgs([
+    'exec',
+    '-T',
+    '-u',
+    `${uid}:${gid}`,
+    'server',
+    'git',
+    '-C',
+    worktree,
+    'rev-parse',
+    'HEAD',
+  ]);
+  const sha = (await run(gitBin, gitArgs)).trim();
   if (!/^[0-9a-f]{40}$/.test(sha)) fail(`worktree HEAD is not a sha: ${sha}`);
 
   const version = (
@@ -338,19 +351,23 @@ async function main() {
   `);
 
   const evidenceDir = `/data/artifacts/tickets/${ticket.id}/qa-evidence`;
-  await mkdir(evidenceDir, { recursive: true });
-  await writeThumbs(evidenceDir);
+  const localEvidence = await mkdtemp(path.join(tmpdir(), 'coppice-qa-'));
+  await writeThumbs(localEvidence);
+  const [mkdirBin, mkdirArgs] = composeArgs(['exec', '-T', '-u', '0:0', 'server', 'mkdir', '-p', evidenceDir]);
+  await run(mkdirBin, mkdirArgs);
+  const [cpBin, cpArgs] = composeArgs(['cp', `${localEvidence}/.`, `server:${evidenceDir}`]);
+  await run(cpBin, cpArgs);
 
   const browser = await launchBrowser();
   try {
     const page = await browser.newPage({
       viewport: VIEWPORT,
       deviceScaleFactor: 1,
-      colorScheme: 'light',
+      colorScheme: 'dark',
       locale: 'en-US',
     });
     await page.addInitScript(() => {
-      localStorage.setItem('coppice.theme', 'light');
+      localStorage.setItem('coppice.theme', 'dark');
       localStorage.setItem('coppice.sidebar.collapsed', '1');
       localStorage.setItem('coppice.plugins.guideOpen', '0');
     });

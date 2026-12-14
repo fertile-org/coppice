@@ -30,7 +30,7 @@ ${head}
 <body>
 <main>
 <h1>Settings</h1>
-<p class="lede">Preferences for acme-web on this machine.</p>
+<p class="lede">Preferences for awesome-app on this machine.</p>
 ${body}
 </main>
 </body>

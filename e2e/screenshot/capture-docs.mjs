@@ -266,15 +266,10 @@ async function seedDocsWorkspace(auth) {
   await resetMarketingWorkspace();
   await seedCheckout();
   const existing = await api('GET', '/api/agents', auth);
-  for (const agent of existing.items ?? []) {
-    await api('DELETE', `/api/agents/${agent.id}`, auth);
-  }
-  const presets = await api('GET', '/api/agent-presets', auth);
-  const pm = (presets.items ?? []).find((preset) => preset.key === 'pm');
-  if (!pm) fail('PM preset is missing');
-  const agent = await api('POST', '/api/agents', auth, {
+  const pmAgent = (existing.items ?? []).find((agent) => agent.presetSource === 'pm');
+  if (!pmAgent) fail('PM roster agent is missing');
+  const agent = await api('PATCH', `/api/agents/${pmAgent.id}`, auth, {
     name: 'PM',
-    presetId: pm.id,
     connector: 'cursor',
     enabled: true,
   });

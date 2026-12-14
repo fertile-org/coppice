@@ -14,7 +14,7 @@ export const pages: Pages = {
     h1: '僱用專家，你來拍板。',
     lede: '這是多代理程式設計的桌面軟件。你的 PM 代理起草計劃。專業代理並行構建。全程由你把關。',
     hero: {
-      stillAlt: 'Coppice 看板，上面是 acme-web 倉庫的工單',
+      stillAlt: 'Coppice 看板，上面是 awesome-app 倉庫的工單',
       videoAlt:
         'Coppice：寫一個工單，比較設計方案，批准 PM 代理起草的計劃，讓代理構建和測試，然後對 diff 發表評論。全程由你把關。',
     },

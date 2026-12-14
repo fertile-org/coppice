@@ -14,7 +14,7 @@ export const pages: Pages = {
     h1: 'Recrutez des spécialistes. Gardez le dernier mot.',
     lede: 'Une application de bureau pour le codage multi-agent. Votre agent PM rédige le plan. Des agents spécialisés construisent en parallèle. Vous restez dans la boucle.',
     hero: {
-      stillAlt: 'Tableau Coppice avec des tickets pour le dépôt acme-web',
+      stillAlt: 'Tableau Coppice avec des tickets pour le dépôt awesome-app',
       videoAlt:
         'Coppice : écrivez un ticket, comparez les options de design, approuvez le plan rédigé par un agent PM, laissez les agents construire et tester, puis commentez le diff. Vous restez dans la boucle.',
     },

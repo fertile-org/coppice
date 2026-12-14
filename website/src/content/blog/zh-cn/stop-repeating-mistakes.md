@@ -51,9 +51,9 @@ skill 是一份简短的说明文件。任务吻合时，或你调用它时，�
 
 之后一张标题为 Add a dark mode toggle to Settings 的工单与这些词相同，所以这条笔记会被列出。全文留在提示之外，直到智能体去读。智能体也可以搜索已批准的笔记。Coppice 以外的终端永远看不到这条笔记。[核心概念](/docs/concepts#knowledge)说明了 Knowledge。
 
-![添加 Knowledge 的对话框。标题是 Settings theme controls use the existing theme hook，类型是 Review feedback，看板是 acme-web，笔记写明深色模式开关沿用现有的 theme hook，并包含一项设置测试。](/blog/stop-repeating-mistakes/add-note.png "笔记点出 theme hook，放在 acme-web 看板上。")
+![添加 Knowledge 的对话框。标题是 Settings theme controls use the existing theme hook，类型是 Review feedback，看板是 awesome-app，笔记写明深色模式开关沿用现有的 theme hook，并包含一项设置测试。](/blog/stop-repeating-mistakes/add-note.png "笔记点出 theme hook，放在 awesome-app 看板上。")
 
-![acme-web 看板上一条待批准的 Knowledge 笔记。标题是 Settings theme controls use the existing theme hook，卡片上有 Approve。](/blog/stop-repeating-mistakes/pending-note.png "你批准之前，笔记一直待批准。")
+![awesome-app 看板上一条待批准的 Knowledge 笔记。标题是 Settings theme controls use the existing theme hook，卡片上有 Approve。](/blog/stop-repeating-mistakes/pending-note.png "你批准之前，笔记一直待批准。")
 
 ## 该选哪一种
 

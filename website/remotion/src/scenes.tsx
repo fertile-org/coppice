@@ -169,7 +169,7 @@ export function AgentsScene() {
         <div>
           <div style={{ color: t.muted, fontSize: 22 }}>Repository</div>
           <div style={{ color: t.text, fontSize: 44, fontWeight: 700, letterSpacing: '-0.03em', marginTop: 4 }}>
-            acme-web
+            awesome-app
           </div>
         </div>
         <div

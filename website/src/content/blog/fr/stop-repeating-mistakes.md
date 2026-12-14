@@ -52,9 +52,9 @@ Une note peut couvrir tous les tableaux, un seul tableau, ou un agent sur un tab
 
 Un ticket ultérieur intitulé Add a dark mode toggle to Settings partage ces mots, donc la note est listée. Le texte complet reste hors du prompt tant que l’agent ne l’a pas lu. L’agent peut aussi chercher dans les notes approuvées. Un terminal en dehors de Coppice ne voit jamais la note. [Concepts](/docs/concepts#knowledge) décrit Knowledge.
 
-![Dialogue d’ajout Knowledge. Le titre est Settings theme controls use the existing theme hook, le type est Review feedback, le tableau est acme-web, et la note dit qu’un interrupteur de mode sombre utilise le theme hook existant et inclut un test des réglages.](/blog/stop-repeating-mistakes/add-note.png "La note nomme le theme hook, sur le tableau acme-web.")
+![Dialogue d’ajout Knowledge. Le titre est Settings theme controls use the existing theme hook, le type est Review feedback, le tableau est awesome-app, et la note dit qu’un interrupteur de mode sombre utilise le theme hook existant et inclut un test des réglages.](/blog/stop-repeating-mistakes/add-note.png "La note nomme le theme hook, sur le tableau awesome-app.")
 
-![Une note Knowledge en attente sur le tableau acme-web. Le titre est Settings theme controls use the existing theme hook, et Approve est sur la carte.](/blog/stop-repeating-mistakes/pending-note.png "La note reste en attente tant que vous ne l’approuvez pas.")
+![Une note Knowledge en attente sur le tableau awesome-app. Le titre est Settings theme controls use the existing theme hook, et Approve est sur la carte.](/blog/stop-repeating-mistakes/pending-note.png "La note reste en attente tant que vous ne l’approuvez pas.")
 
 ## Lequel choisir
 

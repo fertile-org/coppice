@@ -3,7 +3,7 @@
  * Homepage and README hero.
  *
  * Same stack as `make screenshot`: Compose project coppice-screenshot,
- * desktop mode, 1440×900. Seeds the acme-web repo and a small board, then
+ * desktop mode, 1440×900. Seeds the awesome-app repo and a small board, then
  * records the core-flow storyboard. Card moves stay instant. Shots hold
  * still. A later column is a straight cut to a whole-column scroll, never a
  * pan or zoom. A crossfade joins only shots that share framing and scale,
@@ -30,7 +30,7 @@
  * Run after the screenshot stack is up (`make screenshot` prepares it).
  * `make screenshot` exports COPPICE_SCREENSHOT_CONFIG to a private file.
  *
- * The seed is fictional (`acme-web`, hero@coppice.local). It does not read
+ * The seed is fictional (`awesome-app`, hero@coppice.local). It does not read
  * host SSH keys or a CLI login, and it does not show a second ticket
  * updating after the first one merges. See docs/development.md.
  *
@@ -69,7 +69,7 @@ const PROJECT = process.env.COPPICE_COMPOSE_PROJECT ?? 'coppice-screenshot';
 
 const VIEWPORT = { width: 1440, height: 900 };
 const GIF_WIDTH = 960;
-const REPO_NAME = 'acme-web';
+const REPO_NAME = 'awesome-app';
 const REPO_PATH = '/tmp/coppice-screenshot-repo';
 const TICKET_TITLE = 'Add a dark mode toggle to Settings';
 const LINE_COMMENT = 'Use the existing theme hook.';
@@ -387,28 +387,34 @@ async function heroGit(mode, short) {
 }
 
 async function seedAgents(auth) {
+  // The roster is fixed: create and delete both return 403. Reuse the
+  // bootstrapped agents and hide the ones this story does not assign.
   const existing = await api('GET', '/api/agents', auth);
-  for (const agent of existing.items ?? []) {
-    await api('DELETE', `/api/agents/${agent.id}`, auth);
-  }
-  const presets = await api('GET', '/api/agent-presets', auth);
-  const byKey = new Map((presets.items ?? []).map((preset) => [preset.key, preset]));
+  const byPreset = new Map((existing.items ?? []).map((agent) => [agent.presetSource, agent]));
   const wanted = [
     ['PM', 'pm'],
     ['Frontend', 'frontend_engineer'],
     ['QA', 'qc'],
   ];
   const ids = {};
+  const keep = new Set();
   for (const [name, key] of wanted) {
-    const preset = byKey.get(key);
-    if (!preset) fail(`preset ${key} is missing`);
-    const created = await api('POST', '/api/agents', auth, {
+    const agent = byPreset.get(key);
+    if (!agent) fail(`roster agent ${key} is missing`);
+    const updated = await api('PATCH', `/api/agents/${agent.id}`, auth, {
       name,
-      presetId: preset.id,
-      connector: 'claude-code',
       enabled: true,
     });
-    ids[name] = created.id;
+    ids[name] = updated.id;
+    keep.add(updated.id);
+  }
+  const extras = (existing.items ?? [])
+    .map((agent) => agent.id)
+    .filter((id) => !keep.has(id));
+  if (extras.length > 0) {
+    await psql(
+      `UPDATE agents SET archived_at = NOW() WHERE id IN (${extras.map((id) => sqlQuote(id)).join(', ')});`,
+    );
   }
   return ids;
 }
@@ -2022,7 +2028,7 @@ async function record(scene) {
     await cutScene(MARKERS[2], async () => {
       await planCard.click();
       await page.getByRole('button', { name: /^Approve/ }).waitFor({ timeout: 15_000 });
-      await page.getByText('acme-web', { exact: true }).first().waitFor();
+      await page.getByText('awesome-app', { exact: true }).first().waitFor();
       await page.getByText('Add the Settings toggle').waitFor();
       await page.locator('[aria-label="Proposed plan"]').getByRole('button', { name: 'Open', exact: true }).first().waitFor();
       const proposed = page.getByRole('heading', { name: 'Proposed plan' });
@@ -2201,7 +2207,7 @@ async function record(scene) {
       review.searchParams.set('baseBranch', 'main');
       await page.goto(review.href, { waitUntil: 'domcontentloaded' });
       await page.getByText('Code review', { exact: true }).waitFor({ timeout: 30_000 });
-      await page.getByText('acme-web', { exact: true }).first().waitFor();
+      await page.getByText('awesome-app', { exact: true }).first().waitFor();
       await page.getByText('src/settings/ThemeToggle.tsx').waitFor();
       await page.getByRole('button', { name: 'Unified' }).click();
       await page.getByText("useState('light')").first().waitFor({ timeout: 20_000 });

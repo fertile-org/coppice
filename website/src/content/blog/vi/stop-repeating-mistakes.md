@@ -52,9 +52,9 @@ Một ghi chú có thể phủ mọi bảng, một bảng, hoặc một agent tr
 
 Một ticket sau có tiêu đề Add a dark mode toggle to Settings dùng chung các từ đó, nên ghi chú được liệt kê. Toàn văn nằm ngoài prompt cho tới khi agent đọc. Agent cũng có thể tìm các ghi chú đã duyệt. Terminal ngoài Coppice không bao giờ thấy ghi chú. [Khái niệm](/docs/concepts#knowledge) giải thích Knowledge.
 
-![Hộp thoại thêm Knowledge. Tiêu đề là Settings theme controls use the existing theme hook, loại là Review feedback, bảng là acme-web, và ghi chú nói công tắc dark mode dùng theme hook sẵn có và gồm một bài test phần thiết lập.](/blog/stop-repeating-mistakes/add-note.png "Ghi chú nêu theme hook, trên bảng acme-web.")
+![Hộp thoại thêm Knowledge. Tiêu đề là Settings theme controls use the existing theme hook, loại là Review feedback, bảng là awesome-app, và ghi chú nói công tắc dark mode dùng theme hook sẵn có và gồm một bài test phần thiết lập.](/blog/stop-repeating-mistakes/add-note.png "Ghi chú nêu theme hook, trên bảng awesome-app.")
 
-![Một ghi chú Knowledge đang chờ trên bảng acme-web. Tiêu đề là Settings theme controls use the existing theme hook, và Approve nằm trên thẻ.](/blog/stop-repeating-mistakes/pending-note.png "Ghi chú ở trạng thái chờ cho tới khi bạn duyệt.")
+![Một ghi chú Knowledge đang chờ trên bảng awesome-app. Tiêu đề là Settings theme controls use the existing theme hook, và Approve nằm trên thẻ.](/blog/stop-repeating-mistakes/pending-note.png "Ghi chú ở trạng thái chờ cho tới khi bạn duyệt.")
 
 ## Chọn cách nào
 
