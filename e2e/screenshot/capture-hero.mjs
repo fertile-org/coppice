@@ -2132,14 +2132,15 @@ async function record(scene) {
     });
     await assertClean(page, 'scene design');
     await grabHome('design');
-    await hold(page, 200);
+    // About two extra seconds in the finished 1.25× edit, split across the three options.
+    await hold(page, 1000);
     await showOption('B', 'Theme');
     await designDialog.getByRole('button', { name: 'Choose B and update plan' }).waitFor();
-    await hold(page, 200);
+    await hold(page, 700);
     await markStill('design');
-    await hold(page, 500);
+    await hold(page, 1100);
     await showOption('C', 'Theme');
-    await hold(page, 600);
+    await hold(page, 1200);
 
     const detail = page.locator('[aria-label="Ticket detail"]');
     await cutScene(MARKERS[4], async () => {

@@ -103,6 +103,33 @@ describe('DesignCard', () => {
     });
   });
 
+  it('keeps the current preview visible until the next option has loaded', async () => {
+    let releaseB: (response: Response) => void = () => {};
+    apiFetch.mockImplementation((path: string) => {
+      const file = String(path);
+      if (file.endsWith('/a/index.html')) {
+        return Promise.resolve(new Response('<p>Quiet page</p>', { status: 200 }));
+      }
+      if (file.endsWith('/b/index.html')) {
+        return new Promise((resolve) => {
+          releaseB = resolve;
+        });
+      }
+      return Promise.resolve(new Response('missing', { status: 404 }));
+    });
+    wrap(<DesignCard design={published} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(await screen.findByTitle('A: Quiet')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'B: Loud' }));
+    expect(screen.getByTitle('A: Quiet')).toBeInTheDocument();
+    expect(screen.queryByText('Loading preview…')).not.toBeInTheDocument();
+
+    releaseB(new Response('<p>Loud page</p>', { status: 200 }));
+    expect(await screen.findByTitle('B: Loud')).toBeInTheDocument();
+    expect(screen.queryByTitle('A: Quiet')).not.toBeInTheDocument();
+  });
+
   it('previews the entry in a sandboxed iframe', async () => {
     apiFetch.mockImplementation((path: string) => {
       if (String(path).endsWith('/a/index.html')) {
