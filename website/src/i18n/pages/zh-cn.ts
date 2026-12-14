@@ -7,8 +7,10 @@ export const pages: Pages = {
   home: {
     title: 'Coppice：多智能体编程的桌面应用',
     description:
-      'Coppice 是用于多智能体编程的桌面应用。你写工单、批准计划，并接受 diff。Claude Code、Codex 等智能体在你的电脑上运行。',
+      'Coppice 是用于多智能体编程的桌面应用。你写工单、批准计划，并接受 diff。Claude Code、Codex、Cursor 以及其他 6 个智能体在你的电脑上运行。',
     worksWith: '支持',
+    agentsNamed: 'Claude Code、Codex、Cursor，以及',
+    agentsMore: '另外 6 个',
     h1: '雇用专家，你来拍板。',
     lede: '这是用于多智能体编程的桌面应用。你的 PM 智能体起草计划。专业智能体并行构建。全程由你把关。',
     hero: {
@@ -66,7 +68,7 @@ export const pages: Pages = {
       },
       {
         title: '不用再多一份订阅。',
-        body: 'Coppice 驱动的是你已经付费的 CLI：Claude Code、Codex、Cursor、OpenCode、Kilo Code、GitHub Copilot、Qwen Code、Kimi Code 和 Grok。',
+        body: 'Coppice 驱动的是你已经付费的 CLI：Claude Code、Codex、Cursor，以及另外 6 个。',
       },
     ],
     notTitle: '它不是什么',

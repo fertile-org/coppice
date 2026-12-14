@@ -64,10 +64,13 @@ export function softwareApplication(
     inLanguage: options.inLanguage,
     keywords: [PRIMARY_KEYWORD, SECONDARY_KEYWORD, ...AGENT_CLIS].join(', '),
     featureList: [
-      'Multi-agent coding: agents with roles plan, build and review on one board',
-      'Each ticket runs in its own git worktree',
-      'Human review of every diff before it counts as done',
-      `Works with ${AGENT_CLIS.join(', ')}`,
+      'Pick the model for each role',
+      'Click through UI mockups first',
+      'Comment straight on the diff',
+      'Chat to explore, tickets to ship',
+      'Isolated worktrees for parallel work',
+      'Local-first and open source',
+      'Works with Claude Code, Codex, Cursor, and 6 more',
     ],
     publisher: { '@id': ids.organization(ref) },
   };

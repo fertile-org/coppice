@@ -7,8 +7,10 @@ export const pages: Pages = {
   home: {
     title: 'Coppice：マルチエージェント開発のデスクトップアプリ',
     description:
-      'Coppice はマルチエージェント開発のデスクトップアプリです。計画を承認し、diff を受け入れます。Claude Code や Codex などがパソコンで動きます。',
+      'Coppice はマルチエージェント開発のデスクトップアプリです。計画を承認し、diff を受け入れます。Claude Code、Codex、Cursor、ほか6つの CLI がパソコンで動きます。',
     worksWith: '対応 CLI：',
+    agentsNamed: 'Claude Code、Codex、Cursor、',
+    agentsMore: 'ほか6つ',
     h1: '専門家を雇い、最終判断はあなたに。',
     lede: 'マルチエージェント開発のデスクトップアプリです。PM エージェントが計画を下書きします。専門のエージェントが並行して作ります。最終判断はあなたが下します。',
     hero: {
@@ -68,7 +70,7 @@ export const pages: Pages = {
       },
       {
         title: '2 つ目のサブスクリプションは不要。',
-        body: 'Coppice は、あなたがすでに契約している CLI を動かします：Claude Code、Codex、Cursor、OpenCode、Kilo Code、GitHub Copilot、Qwen Code、Kimi Code、Grok。',
+        body: 'Coppice は、あなたがすでに契約している CLI を動かします：Claude Code、Codex、Cursor、ほか6つ。',
       },
     ],
     notTitle: 'Coppice ではないもの',

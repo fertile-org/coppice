@@ -8,6 +8,8 @@ import { softwareSchema } from '../lib/page-schema';
 import { withBase } from '../lib/url';
 import DownloadLinks from './DownloadLinks.astro';
 import HeroMedia from './HeroMedia.astro';
+import HomeSketches from './HomeSketches.astro';
+import MoreLink from './MoreLink.astro';
 
 const shots = [
   { src: '/home/plan.png', width: 1440, height: 800 },
@@ -17,8 +19,16 @@ const shots = [
   { src: '/home/review.png', width: 1440, height: 800 },
 ];
 
+const stepMedia = {
+  download: { src: '/steps/download.mp4', poster: '/steps/download.png' },
+  agents: { src: '/steps/agents.mp4', poster: '/steps/agents.png' },
+  ticket: { src: '/steps/ticket.mp4', poster: '/steps/ticket.png' },
+  diff: { src: '/steps/diff.mp4', poster: '/steps/diff.png' },
+} as const;
+
 const ctx = useI18n(Astro);
 const copy = pagesFor(ctx.locale).home;
+const providersHref = hrefFor(ctx.locale, '/docs/providers');
 ---
 
 <Base
@@ -33,31 +43,103 @@ const copy = pagesFor(ctx.locale).home;
       <p class="lede">{copy.lede}</p>
     </header>
 
-    <HeroMedia stillAlt={copy.hero.stillAlt} videoAlt={copy.hero.videoAlt} />
+    {
+      ctx.locale !== 'en' && (
+        <HeroMedia stillAlt={copy.hero.stillAlt} videoAlt={copy.hero.videoAlt} />
+      )
+    }
 
-    <p class="hero-support">{copy.support}</p>
+    {ctx.locale !== 'en' && <p class="hero-support">{copy.support}</p>}
 
     <div id="download">
       <DownloadLinks showDocs mac={copy.downloads.mac} linux={copy.downloads.linux} docs={copy.downloads.docs} />
     </div>
 
     <p class="works-with">
-      {copy.worksWith} <a href={hrefFor(ctx.locale, '/docs/providers')}>{AGENT_CLIS.join(' · ')}</a>
+      {copy.worksWith} {copy.agentsNamed}<a href={providersHref}>{copy.agentsMore}</a>
     </p>
+
+    {ctx.locale === 'en' && <HeroMedia stillAlt={copy.hero.stillAlt} videoAlt={copy.hero.videoAlt} />}
 
     {
       ctx.locale === 'en' && (
-        <section class="block" aria-labelledby="what-coppice-is">
-          <h2 id="what-coppice-is">{homeEntry.whatTitle}</h2>
-          <p>
-            {homeEntry.whatBody} {homeEntry.learnBefore}
-            <a href={hrefFor(ctx.locale, '/docs/getting-started')}>{homeEntry.learnLabel}</a>
-            {homeEntry.learnAfter}
-          </p>
+        <section class="block path-band" aria-labelledby="first-ticket">
+          <div class="path-intro">
+            <h2 id="first-ticket">{homeEntry.pathTitle}</h2>
+            <p>{homeEntry.pathLede}</p>
+          </div>
+          <div class="path-grid">
+            {homeEntry.steps.map((step) => {
+              const media = stepMedia[step.sketch];
+              return (
+                <article class="path-step">
+                  <div class="path-visual">
+                    <video
+                      autoplay
+                      muted
+                      loop
+                      playsinline
+                      poster={withBase(media.poster)}
+                      width="960"
+                      height="600"
+                      aria-label={step.title}
+                    >
+                      <source src={withBase(media.src)} type="video/mp4" />
+                    </video>
+                    {
+                      step.sketch === 'agents' && (
+                        <a class="step-more" href={providersHref}>
+                          <span class="visually-hidden">See all supported agents</span>
+                        </a>
+                      )
+                    }
+                  </div>
+                  <h3>{step.title}</h3>
+                  <p>
+                    {
+                      step.sketch === 'agents' ? (
+                        <MoreLink text={step.body} label={copy.agentsMore} href={providersHref} />
+                      ) : (
+                        step.body
+                      )
+                    }
+                  </p>
+                </article>
+              );
+            })}
+          </div>
         </section>
       )
     }
 
+    {
+      ctx.locale === 'en' && (
+        <section class="block" aria-labelledby="on-the-board">
+          <h2 id="on-the-board">{homeEntry.boardTitle}</h2>
+          <div class="preview-grid">
+            {homeEntry.features.map((feature) => (
+              <article class="preview-card">
+                <HomeSketches name={feature.sketch} />
+                <h3>{feature.title}</h3>
+                <p>
+                  {
+                    feature.sketch === 'models' ? (
+                      <MoreLink text={feature.body} label={copy.agentsMore} href={providersHref} />
+                    ) : (
+                      feature.body
+                    )
+                  }
+                </p>
+              </article>
+            ))}
+          </div>
+        </section>
+      )
+    }
+
+    {
+      ctx.locale !== 'en' && (
+        <>
     <section class="block" aria-labelledby="how-it-works">
       <h2 id="how-it-works">{copy.howTitle}</h2>
       <ol class="how-steps">
@@ -89,12 +171,17 @@ const copy = pagesFor(ctx.locale).home;
           copy.reasons.map((reason) => (
             <article>
               <h3>{reason.title}</h3>
-              <p>{reason.body}</p>
+              <p>
+                <MoreLink text={reason.body} label={copy.agentsMore} href={providersHref} />
+              </p>
             </article>
           ))
         }
       </div>
     </section>
+        </>
+      )
+    }
 
     <section class="block pair-follow" aria-labelledby="what-it-is-not">
       <h2 id="what-it-is-not">{copy.notTitle}</h2>
@@ -103,4 +190,22 @@ const copy = pagesFor(ctx.locale).home;
       </ul>
     </section>
   </div>
+  <script is:inline>
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const syncSteps = () => {
+      document.querySelectorAll('.path-visual video').forEach((node) => {
+        if (!(node instanceof HTMLVideoElement)) return;
+        if (reduce.matches) {
+          node.autoplay = false;
+          node.pause();
+          return;
+        }
+        node.muted = true;
+        const play = node.play();
+        if (play && typeof play.catch === 'function') play.catch(() => {});
+      });
+    };
+    syncSteps();
+    reduce.addEventListener('change', syncSteps);
+  </script>
 </Base>

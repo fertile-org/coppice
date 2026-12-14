@@ -7,8 +7,10 @@ export const pages: Pages = {
   home: {
     title: 'Coppice：多代理程式設計的桌面應用程式',
     description:
-      'Coppice 是多代理程式設計的桌面應用程式。你寫工單、批准計劃，並接受 diff。Claude Code、Codex 等代理在你的電腦上執行。',
+      'Coppice 是多代理程式設計的桌面應用程式。你寫工單、批准計劃，並接受 diff。Claude Code、Codex、Cursor 以及其他 6 個代理在你的電腦上執行。',
     worksWith: '支援',
+    agentsNamed: 'Claude Code、Codex、Cursor，以及',
+    agentsMore: '另外 6 個',
     h1: '僱用專家，你來拍板。',
     lede: '這是多代理程式設計的桌面應用程式。你的 PM 代理起草計劃。專業代理並行實作。全程由你把關。',
     hero: {
@@ -66,7 +68,7 @@ export const pages: Pages = {
       },
       {
         title: '不用再多一份訂閱。',
-        body: 'Coppice 驅動的是你已經付費的 CLI：Claude Code、Codex、Cursor、OpenCode、Kilo Code、GitHub Copilot、Qwen Code、Kimi Code 和 Grok。',
+        body: 'Coppice 驅動的是你已經付費的 CLI：Claude Code、Codex、Cursor，以及另外 6 個。',
       },
     ],
     notTitle: '它不是什麼',

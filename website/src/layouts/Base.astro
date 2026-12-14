@@ -65,7 +65,20 @@ const vercelAnalytics = process.env.VERCEL === '1';
     <meta name="description" content={description} />
     {noindex && <meta name="robots" content="noindex" />}
     {keywords.length > 0 && <meta name="keywords" content={keywords.join(', ')} />}
-    <meta name="theme-color" content="#faf7f2" />
+    <meta name="theme-color" content="#09090b" />
+    <script is:inline>
+      (function () {
+        var theme = 'dark';
+        try {
+          var stored = localStorage.getItem('coppice.site-theme');
+          if (stored === 'light' || stored === 'dark') theme = stored;
+        } catch (error) {}
+        document.documentElement.setAttribute('data-theme', theme);
+        document.documentElement.style.colorScheme = theme;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', theme === 'light' ? '#faf7f2' : '#09090b');
+      })();
+    </script>
     <link rel="icon" href={withBase('/favicon.ico')} sizes="any" />
     <link rel="icon" href={withBase('/favicon.svg')} type="image/svg+xml" />
     <link rel="icon" href={withBase('/favicon-32x32.png')} type="image/png" sizes="32x32" />

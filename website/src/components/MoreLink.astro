@@ -1,0 +1,24 @@
+---
+interface Props {
+  text: string;
+  label: string;
+  href: string;
+}
+
+const { text, label, href } = Astro.props;
+const at = text.indexOf(label);
+const before = at < 0 ? text : text.slice(0, at);
+const after = at < 0 ? '' : text.slice(at + label.length);
+---
+
+{
+  at < 0 ? (
+    text
+  ) : (
+    <>
+      {before}
+      <a href={href}>{label}</a>
+      {after}
+    </>
+  )
+}

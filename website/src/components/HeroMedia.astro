@@ -17,6 +17,10 @@ interface Props {
 
 const { stillAlt, videoAlt } = Astro.props;
 const sizes = '(min-width: 1112px) 1080px, calc(100vw - 2rem)';
+// Reduced motion shows the still instead of the video. loading="lazy" so a
+// hidden still is never fetched.
+// The img inside the video element is the fallback for browsers without
+// video. It stays lazy so everyone else skips the 2.5 MB GIF.
 const srcset = (list: string) =>
   list
     .split(', ')
@@ -29,7 +33,6 @@ const srcset = (list: string) =>
 
 <figure class="hero-shot">
   <div class="hero-frame">
-    <!-- Shown only with reduced motion. Lazy, so a hidden still is never fetched. -->
     <picture>
       <source type="image/avif" srcset={srcset(heroStillAvif)} sizes={sizes} />
       <source type="image/webp" srcset={srcset(heroStillWebp)} sizes={sizes} />
@@ -56,7 +59,6 @@ const srcset = (list: string) =>
     >
       <source src={withBase(marketingWebm)} type="video/webm" />
       <source src={withBase(marketingMp4)} type="video/mp4" />
-      <!-- Fallback for browsers without <video>. Lazy, or every visitor downloads the 2.5 MB GIF. -->
       <img src={withBase(marketingGif)} width="960" height="600" alt={videoAlt} loading="lazy" />
     </video>
     <div class="hero-progress" aria-hidden="true">

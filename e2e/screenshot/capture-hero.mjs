@@ -33,6 +33,10 @@
  * The seed is fictional (`acme-web`, hero@coppice.local). It does not read
  * host SSH keys or a CLI login, and it does not show a second ticket
  * updating after the first one merges. See docs/development.md.
+ *
+ * The app is forced to dark mode before first paint (`coppice.theme` and
+ * `colorScheme`), so the hero matches the site. The caption is a pale mint
+ * pill: dark zinc and the cream design pages must not use that green.
  */
 
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -650,11 +654,11 @@ const CAPTION_STYLE = `
     margin: 0;
     padding: 12px 22px;
     border-radius: 999px;
-    background: rgba(28, 25, 23, 0.94);
-    color: #faf7f2;
+    background: rgba(231, 246, 236, 0.96);
+    color: #102018;
     font: 600 28px/1.25 Roboto, ui-sans-serif, system-ui, sans-serif;
     letter-spacing: -0.015em;
-    box-shadow: 0 10px 28px rgba(28, 25, 23, 0.28);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
     pointer-events: none;
     white-space: nowrap;
     opacity: 0;
@@ -1209,8 +1213,8 @@ def pills(image):
         ys = []
         for y in range(780, frame_h):
             red, green, blue = pixels[x, y]
-            neutral = abs(red - green) < 18 and abs(green - blue) < 18 and abs(red - blue) < 18
-            if red < 70 and green < 66 and blue < 62 and neutral:
+            # Pale mint caption. Zinc chrome is neutral gray; design pages are warm cream.
+            if red > 210 and green > 230 and blue > 210 and green > red + 8 and green >= blue:
                 ys.append(y)
         if len(ys) >= 24:
             cols.append((x, min(ys), max(ys), len(ys)))
@@ -1687,7 +1691,7 @@ async function record(scene) {
     const context = await browser.newContext({
       viewport: VIEWPORT,
       deviceScaleFactor: 1,
-      colorScheme: 'light',
+      colorScheme: 'dark',
       locale: 'en-US',
       timezoneId: 'UTC',
       recordVideo: { dir: videoDir, size: VIEWPORT },
@@ -1695,7 +1699,7 @@ async function record(scene) {
     await context.addInitScript((styleText) => {
       // Design previews are sandboxed iframes with no storage.
       if (window !== window.top) return;
-      localStorage.setItem('coppice.theme', 'light');
+      localStorage.setItem('coppice.theme', 'dark');
       localStorage.setItem('coppice.sidebar.collapsed', '1');
       localStorage.setItem('coppice.plugins.guideOpen', '0');
       const hideChrome = () => {

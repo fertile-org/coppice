@@ -124,6 +124,9 @@ for (const file of walk(dist)) {
   if (descriptions.length !== 1 || !descriptions[0].trim()) where('expected one non-empty meta description');
   if (route === '/404' && !noindex) where('404 must be noindex');
 
+  // A developer note that leaked out of a broken HTML comment.
+  if (html.includes('every visitor downloads')) where('a developer comment is rendered in the page');
+
   // A heavy eager image costs every visitor, even hidden or as <video> fallback content.
   for (const img of tags(html, 'img')) {
     const src = attrOf(img, 'src');

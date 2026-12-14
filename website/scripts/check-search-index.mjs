@@ -142,6 +142,8 @@ const fragmentDir = path.join(dist, 'pagefind', 'fragment');
 const urls = [];
 const banned = [
   'Hire specialists. Keep the final say.',
+  'Chat to explore. Tickets to ship.',
+  'Manage your coding agents from one board.',
   'Search docs',
   'Page not found',
 ];
