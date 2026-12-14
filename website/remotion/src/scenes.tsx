@@ -126,123 +126,107 @@ function Pointer({ x, y, pressing }: { x: number; y: number; pressing: number })
   );
 }
 
-/** Display names from connectors/src/lib.rs, excluding the test-only Mock connector. */
-const AGENT_NAMES = [
-  'Claude Code',
-  'Codex',
-  'Cursor',
-  'OpenCode',
-  'Kilo Code',
-  'GitHub Copilot',
-  'Qwen Code',
-  'Kimi Code',
-  'Grok',
-] as const;
-
-const AGENT_ON_AT = [16, 34, 52, 70];
+const SHOWN_AGENTS = ['Claude Code', 'Codex', 'Cursor'] as const;
+const AGENT_ON_AT = [28, 62];
 
 export function AgentsScene() {
   const frame = useCurrentFrame();
-  const ons = AGENT_ON_AT.map((at) => unit(frame, at, at + 12));
+  const ons = AGENT_ON_AT.map((at) => unit(frame, at, at + 14));
   const press = AGENT_ON_AT.reduce((max, at) => {
-    const hit = interpolate(frame, [at + 8, at + 12, at + 16], [0, 1, 0], {
+    const hit = interpolate(frame, [at + 6, at + 12, at + 18], [0, 1, 0], {
       extrapolateLeft: 'clamp',
       extrapolateRight: 'clamp',
     });
     return Math.max(max, hit);
   }, 0);
-  const focus = AGENT_ON_AT.findIndex((at) => frame < at + 18);
-  const focusIndex = focus === -1 ? 3 : focus;
-  const columns = [AGENT_NAMES.slice(0, 5), AGENT_NAMES.slice(5)];
+  const focus = frame < 56 ? 0 : 1;
+  const cards = [
+    { label: SHOWN_AGENTS[0], on: ons[0] ?? 0 },
+    { label: SHOWN_AGENTS[1], on: ons[1] ?? 0 },
+    { label: SHOWN_AGENTS[2], on: 0 },
+    { label: '+6 more', on: 0 },
+  ];
 
   return (
     <AbsoluteFill style={{ background: t.canvas, fontFamily: font, opacity: sceneFade(frame, STEP_DURATION) }}>
       <div
         style={{
           position: 'absolute',
-          left: 24,
-          right: 24,
-          top: 18,
-          bottom: 18,
-          borderRadius: 22,
+          left: 40,
+          right: 40,
+          top: 32,
+          bottom: 32,
+          borderRadius: 24,
           background: t.card,
           border: `1px solid ${t.border}`,
-          padding: '20px 22px 16px',
+          padding: '36px 40px 32px',
           display: 'flex',
           flexDirection: 'column',
-          gap: 14,
+          gap: 28,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div>
-            <div style={{ color: t.muted, fontSize: 20 }}>Repository</div>
-            <div style={{ color: t.text, fontSize: 40, fontWeight: 700, letterSpacing: '-0.03em' }}>acme-web</div>
-          </div>
-          <div
-            style={{
-              background: t.mossSoft,
-              color: t.moss,
-              border: `1px solid ${t.mossDeep}`,
-              borderRadius: 999,
-              padding: '10px 18px',
-              fontSize: 30,
-              fontWeight: 700,
-            }}
-          >
-            9 agents
+        <div>
+          <div style={{ color: t.muted, fontSize: 22 }}>Repository</div>
+          <div style={{ color: t.text, fontSize: 44, fontWeight: 700, letterSpacing: '-0.03em', marginTop: 4 }}>
+            acme-web
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 12, flex: 1 }}>
-          {columns.map((names, column) => (
-            <div key={column} style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {names.map((name) => {
-                const index = AGENT_NAMES.indexOf(name);
-                const on = ons[index] ?? 0;
-                return (
-                  <div
-                    key={name}
-                    style={{
-                      flex: 1,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '0 16px',
-                      borderRadius: 12,
-                      background: on > 0.5 ? t.mossSoft : t.field,
-                      border: `2px solid ${on > 0.5 ? t.moss : t.border}`,
-                      color: t.text,
-                      fontSize: 28,
-                      fontWeight: 650,
-                    }}
-                  >
-                    <span>{name}</span>
-                    <span style={{ color: t.moss, opacity: on, fontSize: 26 }}>{on > 0.45 ? '✓' : ''}</span>
-                  </div>
-                );
-              })}
-            </div>
-          ))}
+        <div
+          style={{
+            flex: 1,
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gridTemplateRows: '1fr 1fr',
+            gap: 22,
+          }}
+        >
+          {cards.map((card) => {
+            const on = card.on;
+            const more = card.label.startsWith('+');
+            return (
+              <div
+                key={card.label}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '0 28px',
+                  borderRadius: 18,
+                  background: on > 0.5 ? t.mossSoft : t.field,
+                  border: `2px solid ${on > 0.5 ? t.moss : t.border}`,
+                  color: more ? t.muted : t.text,
+                  fontSize: 36,
+                  fontWeight: 650,
+                }}
+              >
+                <span>{card.label}</span>
+                <span style={{ color: t.moss, opacity: on, fontSize: 34 }}>{on > 0.45 ? '✓' : ''}</span>
+              </div>
+            );
+          })}
         </div>
-        <Pointer x={focusIndex < 5 ? 280 : 700} y={124 + (focusIndex % 5) * 86} pressing={press} />
+        <Pointer
+          x={interpolate(frame, [20, 50, 70, 96], [180, 180, 500, 680], {
+            extrapolateLeft: 'clamp',
+            extrapolateRight: 'clamp',
+          })}
+          y={210}
+          pressing={press}
+        />
       </div>
     </AbsoluteFill>
   );
 }
 
-const PLAN_STEPS = [
-  'Add the Settings switch',
-  'Keep the choice on this machine',
-  'Apply it with the theme hook',
-  'Add a settings test',
-];
+const PLAN_STEPS = ['Add the Settings switch', 'Add a settings test'];
 
 function MiniToggle({ on }: { on: boolean }) {
   return (
     <div
       style={{
-        width: 58,
-        height: 32,
-        borderRadius: 16,
+        width: 64,
+        height: 36,
+        borderRadius: 18,
         background: on ? t.mossDeep : '#3f3f46',
         position: 'relative',
         flex: 'none',
@@ -252,10 +236,10 @@ function MiniToggle({ on }: { on: boolean }) {
         style={{
           position: 'absolute',
           top: 3,
-          left: on ? 28 : 3,
-          width: 26,
-          height: 26,
-          borderRadius: 13,
+          left: on ? 30 : 3,
+          width: 30,
+          height: 30,
+          borderRadius: 15,
           background: t.white,
         }}
       />
@@ -281,21 +265,21 @@ function SettingsChrome({
         background: t.canvas,
         border: `3px solid ${selected ? t.moss : t.border}`,
         boxShadow: selected ? '0 0 0 4px rgba(107, 155, 122, 0.35)' : 'none',
-        padding: '12px 12px 14px',
+        padding: '18px 18px 20px',
         display: 'flex',
         flexDirection: 'column',
-        gap: 8,
+        gap: 14,
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <span style={{ color: t.text, fontSize: 22, fontWeight: 700 }}>Settings</span>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8 }}>
+        <span style={{ color: t.text, fontSize: 26, fontWeight: 700 }}>Settings</span>
         {badge ? (
           <span
             style={{
               background: t.mossDeep,
               color: t.white,
               borderRadius: 999,
-              padding: '3px 8px',
+              padding: '4px 10px',
               fontSize: 16,
               fontWeight: 700,
             }}
@@ -319,13 +303,13 @@ function SettingLine({ label, children }: { label: string; children: React.React
         gap: 8,
         background: t.raised,
         borderRadius: 10,
-        padding: '8px 10px',
+        padding: '12px 14px',
         color: t.text,
-        fontSize: 18,
+        fontSize: 22,
         fontWeight: 600,
       }}
     >
-      <span>{label}</span>
+      <span style={{ whiteSpace: 'nowrap' }}>{label}</span>
       {children}
     </div>
   );
@@ -333,21 +317,21 @@ function SettingLine({ label, children }: { label: string; children: React.React
 
 export function TicketScene() {
   const frame = useCurrentFrame();
-  const steps = [unit(frame, 8, 18), unit(frame, 20, 30), unit(frame, 32, 42), unit(frame, 44, 54)];
-  const hoverA = unit(frame, 58, 70);
-  const pick = unit(frame, 74, 88);
+  const steps = [unit(frame, 10, 22), unit(frame, 26, 38)];
+  const hoverA = unit(frame, 48, 62);
+  const pick = unit(frame, 66, 80);
   const selected = pick > 0.5;
-  const toApprove = unit(frame, 96, 114);
-  const press = interpolate(frame, [116, 122, 128], [0, 1, 0], {
+  const toApprove = unit(frame, 92, 110);
+  const press = interpolate(frame, [112, 118, 126], [0, 1, 0], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
-  const approved = unit(frame, 126, 140);
-  const pointerX = interpolate(frame, [58, 74, 96, 116], [430, 160, 160, 720], {
+  const approved = unit(frame, 122, 136);
+  const pointerX = interpolate(frame, [48, 66, 92, 112], [220, 120, 120, 600], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
-  const pointerY = interpolate(frame, [58, 74, 96, 116], [390, 390, 390, 36], {
+  const pointerY = interpolate(frame, [48, 66, 92, 112], [430, 430, 430, 52], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
@@ -357,21 +341,21 @@ export function TicketScene() {
       <div
         style={{
           position: 'absolute',
-          left: 22,
-          right: 22,
-          top: 16,
-          bottom: 16,
-          borderRadius: 22,
+          left: 36,
+          right: 36,
+          top: 28,
+          bottom: 28,
+          borderRadius: 24,
           background: t.card,
           border: `1px solid ${t.border}`,
-          padding: '18px 22px 16px',
+          padding: '32px 36px 28px',
           display: 'flex',
           flexDirection: 'column',
-          gap: 12,
+          gap: 28,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ color: t.text, fontSize: 36, fontWeight: 700, letterSpacing: '-0.03em' }}>
+          <div style={{ color: t.text, fontSize: 40, fontWeight: 700, letterSpacing: '-0.03em' }}>
             Dark mode toggle
           </div>
           <div
@@ -379,8 +363,8 @@ export function TicketScene() {
               background: approved > 0.5 ? t.moss : t.mossDeep,
               color: t.white,
               borderRadius: 999,
-              padding: '10px 20px',
-              fontSize: 24,
+              padding: '12px 24px',
+              fontSize: 26,
               fontWeight: 700,
               transform: `scale(${1 - press * 0.06 + approved * 0.02})`,
               boxShadow: toApprove > 0.7 || approved > 0.4 ? `0 0 0 4px rgba(107, 155, 122, 0.8)` : 'none',
@@ -389,7 +373,7 @@ export function TicketScene() {
             {approved > 0.5 ? 'Approved' : 'Approve'}
           </div>
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {PLAN_STEPS.map((step, index) => (
             <div
               key={step}
@@ -400,7 +384,7 @@ export function TicketScene() {
                 opacity: steps[index],
                 transform: `translateY(${(1 - steps[index]) * 8}px)`,
                 color: t.text,
-                fontSize: 28,
+                fontSize: 32,
                 fontWeight: 600,
               }}
             >
@@ -425,17 +409,17 @@ export function TicketScene() {
             </div>
           ))}
         </div>
-        <div style={{ display: 'flex', gap: 12, alignItems: 'stretch', opacity: 0.35 + hoverA * 0.65 }}>
+        <div style={{ display: 'flex', gap: 22, alignItems: 'stretch', opacity: 0.35 + hoverA * 0.65 }}>
           <SettingsChrome selected={selected} badge={selected}>
             <SettingLine label="Dark mode">
               <MiniToggle on />
             </SettingLine>
             <SettingLine label="Language">
-              <span style={{ color: t.muted, fontSize: 16 }}>English</span>
+              <span style={{ color: t.muted, fontSize: 20 }}>English</span>
             </SettingLine>
           </SettingsChrome>
           <SettingsChrome selected={false} badge={false}>
-            <div style={{ color: t.muted, fontSize: 16, fontWeight: 650 }}>Theme</div>
+            <div style={{ color: t.muted, fontSize: 20, fontWeight: 650 }}>Theme</div>
             <div style={{ display: 'flex', gap: 4, background: t.field, borderRadius: 10, padding: 4 }}>
               {['Light', 'Dark', 'System'].map((label) => (
                 <div
@@ -444,8 +428,8 @@ export function TicketScene() {
                     flex: 1,
                     textAlign: 'center',
                     borderRadius: 8,
-                    padding: '7px 0',
-                    fontSize: 15,
+                    padding: '10px 0',
+                    fontSize: 18,
                     fontWeight: 700,
                     background: label === 'Dark' ? t.mossDeep : 'transparent',
                     color: label === 'Dark' ? t.white : t.muted,
@@ -456,23 +440,23 @@ export function TicketScene() {
               ))}
             </div>
             <SettingLine label="Start page">
-              <span style={{ color: t.muted, fontSize: 16 }}>Board</span>
+              <span style={{ color: t.muted, fontSize: 20 }}>Board</span>
             </SettingLine>
           </SettingsChrome>
           <SettingsChrome selected={false} badge={false}>
             <div style={{ display: 'flex', gap: 8, flex: 1 }}>
-              <div style={{ flex: 1, minHeight: 96, borderRadius: 10, background: '#faf7f2', padding: 8 }}>
+              <div style={{ flex: 1, minHeight: 120, borderRadius: 10, background: '#faf7f2', padding: 10 }}>
                 <div style={{ height: 8, width: '55%', borderRadius: 4, background: '#a8a29e', marginBottom: 6 }} />
                 <div style={{ height: 6, borderRadius: 3, background: '#e7e0d6', marginBottom: 4 }} />
                 <div style={{ height: 6, width: '80%', borderRadius: 3, background: '#e7e0d6' }} />
               </div>
-              <div style={{ flex: 1, minHeight: 96, borderRadius: 10, background: '#292524', padding: 8, border: `2px solid ${t.mossDeep}` }}>
+              <div style={{ flex: 1, minHeight: 120, borderRadius: 10, background: '#292524', padding: 10, border: `2px solid ${t.mossDeep}` }}>
                 <div style={{ height: 8, width: '55%', borderRadius: 4, background: '#a8a29e', marginBottom: 6 }} />
                 <div style={{ height: 6, borderRadius: 3, background: '#57534e', marginBottom: 4 }} />
                 <div style={{ height: 6, width: '80%', borderRadius: 3, background: '#57534e' }} />
               </div>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', color: t.muted, fontSize: 15, fontWeight: 650 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', color: t.muted, fontSize: 18, fontWeight: 650 }}>
               <span>Light</span>
               <span style={{ color: t.moss }}>Dark</span>
             </div>
