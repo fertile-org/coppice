@@ -14,7 +14,7 @@ export const pages: Pages = {
     h1: 'Thuê chuyên gia. Bạn là người quyết định cuối cùng.',
     lede: 'Ứng dụng desktop cho multi-agent coding. Agent PM soạn kế hoạch. Các agent chuyên môn làm song song. Bạn vẫn theo sát.',
     hero: {
-      stillAlt: 'Bảng Coppice với các ticket của repository acme-web',
+      stillAlt: 'Bảng Coppice với các ticket của repository awesome-app',
       videoAlt:
         'Coppice: viết ticket, so sánh các phương án thiết kế, duyệt kế hoạch do agent PM soạn, để các agent viết code và test, rồi góp ý trên diff. Bạn vẫn theo sát.',
     },

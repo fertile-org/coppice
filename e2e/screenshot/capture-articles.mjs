@@ -39,13 +39,13 @@ const SHOTS = [
   {
     file: 'add-note.png',
     article: 'website/src/content/blog/en/stop-repeating-mistakes.md',
-    alt: 'Add knowledge dialog for the acme-web board. The note says a dark mode toggle in Settings uses the existing theme hook and includes a settings test.',
-    caption: 'The note names the theme hook, on the acme-web board.',
+    alt: 'Add knowledge dialog for the awesome-app board. The note says a dark mode toggle in Settings uses the existing theme hook and includes a settings test.',
+    caption: 'The note names the theme hook, on the awesome-app board.',
   },
   {
     file: 'pending-note.png',
     article: 'website/src/content/blog/en/stop-repeating-mistakes.md',
-    alt: 'Pending Knowledge note on the acme-web board, titled Settings theme controls use the existing theme hook, with Approve.',
+    alt: 'Pending Knowledge note on the awesome-app board, titled Settings theme controls use the existing theme hook, with Approve.',
     caption: 'The note stays pending until you approve it.',
   },
   {
@@ -264,16 +264,10 @@ async function heroGit(mode) {
 async function seedScene(auth) {
   await resetMarketingWorkspace();
   const existing = await api('GET', '/api/agents', auth);
-  for (const agent of existing.items ?? []) {
-    await api('DELETE', `/api/agents/${agent.id}`, auth);
-  }
-  const presets = await api('GET', '/api/agent-presets', auth);
-  const pm = (presets.items ?? []).find((preset) => preset.key === 'pm');
-  if (!pm) fail('PM preset is missing');
-  const agent = await api('POST', '/api/agents', auth, {
+  const pmAgent = (existing.items ?? []).find((agent) => agent.presetSource === 'pm');
+  if (!pmAgent) fail('PM roster agent is missing');
+  const agent = await api('PATCH', `/api/agents/${pmAgent.id}`, auth, {
     name: 'PM',
-    presetId: pm.id,
-    connector: 'claude-code',
     enabled: true,
   });
   await demoGit('init');
@@ -446,7 +440,7 @@ async function assertKnowledgeClean(page, label) {
     fail(`${label} shows a host path or secret`);
   }
   if (/\bmock\b/i.test(bodyText)) fail(`${label} shows Mock`);
-  if (!bodyText.includes('acme-web')) fail(`${label} is missing acme-web`);
+  if (!bodyText.includes('awesome-app')) fail(`${label} is missing awesome-app`);
 }
 
 async function prepareKnowledge(page, label) {
@@ -462,14 +456,14 @@ async function seedKnowledgeScene(auth) {
   await resetMarketingWorkspace();
   await heroGit('init');
   const repo = await api('POST', '/api/repos', auth, {
-    name: 'acme-web',
+    name: 'awesome-app',
     localPath: REPO_PATH,
     defaultBranch: 'main',
   });
   if (repo.verificationStatus !== 'ready') {
     fail(`repo is not ready: ${repo.verificationStatus} ${repo.verificationError ?? ''}`);
   }
-  const board = await api('POST', '/api/boards', auth, { name: 'acme-web' });
+  const board = await api('POST', '/api/boards', auth, { name: 'awesome-app' });
   await api('POST', `/api/boards/${board.id}/tickets`, auth, {
     title: 'Add a dark mode toggle to Settings',
     description:
@@ -482,15 +476,16 @@ async function seedKnowledgeScene(auth) {
 async function captureKnowledge(page, auth) {
   await seedKnowledgeScene(auth);
   await page.goto(`${WEB}/knowledge`, { waitUntil: 'domcontentloaded' });
-  await page.getByRole('heading', { name: 'Knowledge', level: 1 }).waitFor({ timeout: 30_000 });
+  await page.getByRole('tab', { name: 'Insights' }).waitFor({ timeout: 30_000 });
+  await page.getByRole('tab', { name: 'Insights' }).click();
   await page.getByRole('button', { name: 'Add knowledge' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Add knowledge' });
   await dialog.waitFor();
   await dialog.locator('#knowledge-title').fill(KNOWLEDGE_TITLE);
   await dialog.locator('#knowledge-content').fill(KNOWLEDGE_BODY);
   await selectCombobox(page, 'knowledge-type', 'Review feedback');
-  await selectCombobox(page, 'knowledge-board', 'acme-web');
-  await dialog.getByText('acme-web', { exact: true }).waitFor();
+  await selectCombobox(page, 'knowledge-board', 'awesome-app');
+  await dialog.getByText('awesome-app', { exact: true }).waitFor();
   await prepareKnowledge(page, 'add knowledge');
   await shoot(page, 'add-note.png');
   await dialog.getByRole('button', { name: 'Add to Pending' }).click();
@@ -504,8 +499,8 @@ async function captureKnowledge(page, auth) {
   await card.getByRole('button', { name: 'Approve', exact: true }).waitFor();
   await card.evaluate((node) => node.scrollIntoView({ block: 'start' }));
   await prepareKnowledge(page, 'pending knowledge');
-  if (!(await card.getByText('acme-web', { exact: true }).count())) {
-    fail('pending note is not scoped to acme-web');
+  if (!(await card.getByText('awesome-app', { exact: true }).count())) {
+    fail('pending note is not scoped to awesome-app');
   }
   await shoot(page, 'pending-note.png');
 }
@@ -581,13 +576,13 @@ async function browserPage() {
   const context = await browser.newContext({
     viewport: VIEWPORT,
     deviceScaleFactor: 1,
-    colorScheme: 'light',
+    colorScheme: 'dark',
     reducedMotion: 'reduce',
     locale: 'en-US',
     timezoneId: 'UTC',
   });
   await context.addInitScript(() => {
-    localStorage.setItem('coppice.theme', 'light');
+    localStorage.setItem('coppice.theme', 'dark');
     localStorage.setItem('coppice.sidebar.collapsed', '0');
   });
   const page = await context.newPage();

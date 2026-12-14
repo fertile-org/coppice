@@ -1,6 +1,6 @@
 #!/bin/sh
 # Git checkout for the homepage hero. Args: init | worktree <ticket-short-id>
-# The repo name on screen is acme-web. The diff adds a settings toggle that
+# The repo name on screen is awesome-app. The diff adds a settings toggle that
 # keeps its own state, so a review comment can point at the theme hook.
 set -eu
 
@@ -15,7 +15,7 @@ if [ "$mode" = "init" ]; then
   git -C "$repo" config user.name "Coppice Hero"
 
   cat > "$repo/README.md" <<'EOF'
-# acme-web
+# awesome-app
 
 The marketing site and the signed-in app share one settings page.
 EOF
@@ -41,7 +41,7 @@ export function SettingsHeading() {
 EOF
 
   git -C "$repo" add .
-  git -C "$repo" commit -m "Describe settings for acme-web" >/dev/null
+  git -C "$repo" commit -m "Describe settings for awesome-app" >/dev/null
   exit 0
 fi
 
@@ -51,7 +51,7 @@ if [ "$mode" != "worktree" ]; then
 fi
 
 short="$2"
-slug="acme-web"
+slug="awesome-app"
 wt="/data/worktrees/TICKET-${short}-${slug}"
 branch="agent/${short}-theme-toggle"
 

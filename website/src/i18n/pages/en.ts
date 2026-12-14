@@ -12,7 +12,7 @@ export const pages = {
     h1: 'Manage your coding agents from one board',
     lede: 'A desktop app for multi-agent coding. Your PM agent drafts the plan. Specialist agents build in parallel. You stay in the loop.',
     hero: {
-      stillAlt: 'Coppice board with tickets for the acme-web repository',
+      stillAlt: 'Coppice board with tickets for the awesome-app repository',
       videoAlt:
         'A ticket is written, design options are compared, the plan is approved, agents build and test, and then the diff is reviewed.',
     },

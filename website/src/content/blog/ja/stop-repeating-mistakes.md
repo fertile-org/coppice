@@ -52,9 +52,9 @@ skill は短い手順のファイルです。タスクが合うとき、また�
 
 後のチケットのタイトルが Add a dark mode toggle to Settings なら、それらの語を共有するので、メモは示されます。全文は、エージェントが読むまでプロンプトの外にあります。エージェントは承認済みのメモを検索することもできます。Coppice の外のターミナルは、そのメモを見ません。[コンセプト](/docs/concepts#knowledge)で Knowledge を説明しています。
 
-![Knowledge を追加するダイアログです。タイトルは Settings theme controls use the existing theme hook、種類は Review feedback、ボードは acme-web です。メモは、ダークモードのスイッチが既存の theme hook を使い、設定のテストを含むと書いています。](/blog/stop-repeating-mistakes/add-note.png "メモは theme hook を指し、acme-web ボードにあります。")
+![Knowledge を追加するダイアログです。タイトルは Settings theme controls use the existing theme hook、種類は Review feedback、ボードは awesome-app です。メモは、ダークモードのスイッチが既存の theme hook を使い、設定のテストを含むと書いています。](/blog/stop-repeating-mistakes/add-note.png "メモは theme hook を指し、awesome-app ボードにあります。")
 
-![acme-web ボードの保留中の Knowledge メモです。タイトルは Settings theme controls use the existing theme hook で、カードに Approve があります。](/blog/stop-repeating-mistakes/pending-note.png "承認するまで、メモは保留のままです。")
+![awesome-app ボードの保留中の Knowledge メモです。タイトルは Settings theme controls use the existing theme hook で、カードに Approve があります。](/blog/stop-repeating-mistakes/pending-note.png "承認するまで、メモは保留のままです。")
 
 ## どれを選ぶか
 

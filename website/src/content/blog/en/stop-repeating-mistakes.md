@@ -53,9 +53,9 @@ A note can cover every board, one board, or one agent on a board. A note the age
 
 A later ticket titled "Add a dark mode toggle to Settings" shares those words, so the note is listed. The full text stays out of the prompt until the agent reads it. The agent can also search approved notes. A terminal outside Coppice never sees the note. [Concepts](/docs/concepts#knowledge) describes Knowledge.
 
-![Add knowledge dialog. The title is Settings theme controls use the existing theme hook, the type is Review feedback, the board is acme-web, and the note says a dark mode toggle uses the existing theme hook and includes a settings test.](/blog/stop-repeating-mistakes/add-note.png "The note names the theme hook, on the acme-web board.")
+![Add knowledge dialog. The title is Settings theme controls use the existing theme hook, the type is Review feedback, the board is awesome-app, and the note says a dark mode toggle uses the existing theme hook and includes a settings test.](/blog/stop-repeating-mistakes/add-note.png "The note names the theme hook, on the awesome-app board.")
 
-![A pending Knowledge note on the acme-web board. The title is Settings theme controls use the existing theme hook, and Approve is on the card.](/blog/stop-repeating-mistakes/pending-note.png "The note stays pending until you approve it.")
+![A pending Knowledge note on the awesome-app board. The title is Settings theme controls use the existing theme hook, and Approve is on the card.](/blog/stop-repeating-mistakes/pending-note.png "The note stays pending until you approve it.")
 
 ## Which one to pick
 

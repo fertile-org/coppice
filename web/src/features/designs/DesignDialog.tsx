@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MermaidDiagram } from '../../components/MermaidDiagram';
 import { Button } from '../../components/ui/button';
 import {
@@ -49,13 +49,25 @@ function TechnicalDialogBody({
   );
 }
 
+/** Design pages are warm cream. The iframe keeps that color so a new document does not flash white. */
+const PREVIEW_BG = 'bg-[#f6f1e9]';
+
 function DesignPreview({ setId, option }: { setId: string; option: DesignOption }) {
-  const [url, setUrl] = useState<string | null>(null);
+  const [shown, setShown] = useState<{ url: string; entry: string; title: string } | null>(null);
   const [missing, setMissing] = useState(false);
+  const revokeRef = useRef<() => void>(() => {});
+  const dropAfterPaint = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    const drop = dropAfterPaint.current;
+    dropAfterPaint.current = null;
+    drop?.();
+  }, [shown]);
+
+  useEffect(() => () => revokeRef.current(), []);
 
   useEffect(() => {
     const controller = new AbortController();
-    let revoke = () => {};
     let cancelled = false;
     rewriteDesignHtml(setId, option.entry, controller.signal)
       .then((page) => {
@@ -63,8 +75,14 @@ function DesignPreview({ setId, option }: { setId: string; option: DesignOption 
           page.revoke();
           return;
         }
-        revoke = page.revoke;
-        setUrl(page.url);
+        dropAfterPaint.current = revokeRef.current;
+        revokeRef.current = page.revoke;
+        setMissing(false);
+        setShown({
+          url: page.url,
+          entry: option.entry,
+          title: DESIGN_COPY.optionName(option),
+        });
       })
       .catch(() => {
         if (!cancelled) setMissing(true);
@@ -72,22 +90,25 @@ function DesignPreview({ setId, option }: { setId: string; option: DesignOption 
     return () => {
       cancelled = true;
       controller.abort();
-      revoke();
     };
   }, [setId, option.entry]);
 
   if (missing) {
     return <p className="font-body text-sm text-text-secondary">{DESIGN_COPY.noPreview}</p>;
   }
-  if (!url) {
-    return <p className="font-body text-sm text-text-muted">{DESIGN_COPY.loadingPreview}</p>;
+  if (!shown) {
+    return (
+      <p className={`font-body text-sm text-text-muted ${PREVIEW_BG} min-h-56 rounded-md border border-border p-4`}>
+        {DESIGN_COPY.loadingPreview}
+      </p>
+    );
   }
   return (
     <iframe
-      title={DESIGN_COPY.optionName(option)}
+      title={shown.title}
       sandbox="allow-scripts"
-      src={url}
-      className="h-full min-h-56 w-full rounded-md border border-border bg-surface"
+      src={shown.url}
+      className={`h-full min-h-56 w-full rounded-md border border-border ${PREVIEW_BG}`}
     />
   );
 }
@@ -217,7 +238,7 @@ export function DesignDialog({
                   }
                 />
               ) : (
-                <DesignPreview key={active.id} setId={design.id} option={active} />
+                <DesignPreview setId={design.id} option={active} />
               )}
             </div>
           </>
