@@ -178,39 +178,36 @@ async function registerRepo(auth) {
   fail(`register repo failed: ${res.status} ${await res.text()}`);
 }
 
-async function createAgentFromPresetKey(auth, presetKey, name) {
-  const presetsRes = await api('GET', '/api/agent-presets', auth);
-  if (!presetsRes.ok) {
+async function rosterAgent(auth, presetKey) {
+  const res = await api('GET', '/api/agents', auth);
+  if (!res.ok) {
+    fail(`list agents failed: ${res.status} ${await res.text()}`);
+  }
+
+  const body = await res.json();
+  const agents = Array.isArray(body.items) ? body.items : [];
+  const agent = agents.find((item) => item.presetSource === presetKey);
+  if (!agent?.id) {
+    fail(`roster agent ${presetKey} not found`);
+  }
+
+  const patch = await api('PATCH', `/api/agents/${agent.id}`, {
+    ...auth,
+    body: { connector: 'mock', enabled: true },
+  });
+  if (!patch.ok) {
     fail(
-      `list agent presets failed: ${presetsRes.status} ${await presetsRes.text()}`,
+      `prepare roster agent ${presetKey} failed: ${patch.status} ${await patch.text()}`,
     );
   }
 
-  const presets = await presetsRes.json();
-  const preset = presets.items?.find((item) => item.key === presetKey);
-  if (!preset?.id) {
-    fail(`preset ${presetKey} not found`);
+  const updated = await patch.json();
+  if (updated.connector !== 'mock') {
+    fail(`expected mock connector for ${presetKey}, got ${updated.connector}`);
   }
 
-  const res = await api('POST', '/api/agents', {
-    ...auth,
-    body: { name, presetId: preset.id, connector: 'mock' },
-  });
-
-  if (res.status !== 201) {
-    fail(`create agent ${presetKey} failed: ${res.status} ${await res.text()}`);
-  }
-
-  const agent = await res.json();
-  if (!agent.id) {
-    fail(`create agent ${presetKey} response missing id`);
-  }
-  if (agent.connector !== 'mock') {
-    fail(`expected mock connector for ${presetKey}, got ${agent.connector}`);
-  }
-
-  console.log(`smoke: created ${presetKey} agent ${agent.id}`);
-  return agent;
+  console.log(`smoke: using roster ${presetKey} agent ${updated.id}`);
+  return updated;
 }
 
 async function createTicket(boardId, auth) {
@@ -353,36 +350,6 @@ async function pollRunsUntil(ticketId, auth, label, timeoutMs, predicate) {
   );
 }
 
-// CI runs m02, then m03, then this script against one database. Presets are
-// ordered by key, so m03's agent is the earliest `backend_engineer`. Handoffs
-// resolve `assignTo` to that earliest enabled agent, and this script would
-// wait on its own engineer id forever. Disable leftovers first.
-async function disablePreexistingAgents(auth) {
-  const res = await api('GET', '/api/agents', auth);
-  if (!res.ok) {
-    fail(`list agents failed: ${res.status} ${await res.text()}`);
-  }
-  const body = await res.json();
-  const agents = Array.isArray(body.items) ? body.items : [];
-  const enabled = agents.filter((agent) => agent.enabled);
-  for (const agent of enabled) {
-    const patch = await api('PATCH', `/api/agents/${agent.id}`, {
-      ...auth,
-      body: { enabled: false },
-    });
-    if (!patch.ok) {
-      fail(
-        `disable pre-existing agent ${agent.id} failed: ${patch.status} ${await patch.text()}`,
-      );
-    }
-  }
-  if (enabled.length > 0) {
-    console.log(
-      `smoke: disabled ${enabled.length} pre-existing agent(s) so preset-key handoffs stay on this run`,
-    );
-  }
-}
-
 async function finalApprove(ticketId, auth) {
   const res = await api('POST', `/api/tickets/${ticketId}/final-approve`, {
     ...auth,
@@ -402,20 +369,11 @@ async function main() {
 
   await bootstrapIfNeeded();
   const auth = await login();
-  await disablePreexistingAgents(auth);
   const board = await createBoard(auth);
   const repo = await registerRepo(auth);
-  const pm = await createAgentFromPresetKey(auth, 'pm', 'PM Agent');
-  const techLead = await createAgentFromPresetKey(
-    auth,
-    'tech_lead',
-    'Tech Lead Agent',
-  );
-  const engineer = await createAgentFromPresetKey(
-    auth,
-    'backend_engineer',
-    'Backend Engineer',
-  );
+  const pm = await rosterAgent(auth, 'pm');
+  const techLead = await rosterAgent(auth, 'tech_lead');
+  const engineer = await rosterAgent(auth, 'backend_engineer');
   const ticket = await createTicket(board.id, auth);
 
   await setTicketRepo(ticket.id, repo.id, auth);

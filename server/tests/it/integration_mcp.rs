@@ -2152,12 +2152,19 @@ async fn api(
     cookie: &str,
     csrf: &str,
 ) -> Value {
+    // `null` means no body. run-agent accepts an empty body (force defaults
+    // off) and rejects JSON null.
+    let payload = if body.is_null() {
+        String::new()
+    } else {
+        body.to_string()
+    };
     let res = app
         .clone()
         .oneshot(common::json_request(
             method,
             uri,
-            &body.to_string(),
+            &payload,
             cookie,
             csrf,
         ))
