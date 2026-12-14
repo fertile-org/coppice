@@ -37,8 +37,10 @@ pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
 ///
 /// `094_agent_roster_archive.sql` stays version 94, so a database that already
 /// recorded that file keeps a matching checksum. When version 94 is one of the
-/// other two checksums, apply the roster migration, point the row at it, and
-/// record the file that already ran under 95 or 96 so it is not applied twice.
+/// other two checksums, claim that row (`UPDATE ... WHERE checksum =` the old
+/// value), apply the roster migration, and record the file that already ran
+/// under 95 or 96 so it is not applied twice. A second startup blocks on the
+/// row update, then sees zero rows and leaves the repair to the winner.
 async fn repair_colliding_version_94(pool: &PgPool) -> anyhow::Result<()> {
     let has_migrations_table: bool =
         sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
@@ -77,22 +79,33 @@ async fn repair_colliding_version_94(pool: &PgPool) -> anyhow::Result<()> {
         .begin()
         .await
         .context("begin version 94 collision repair")?;
-    sqlx::raw_sql(roster.sql.as_ref())
-        .execute(&mut *tx)
-        .await
-        .context("apply roster migration while repairing version 94")?;
-    sqlx::query(
+    // Claim the row before running SQL. A second startup blocks on this
+    // UPDATE, then sees zero rows once the first transaction commits, and
+    // does not apply the roster migration twice.
+    let claimed = sqlx::query(
         r#"
         UPDATE _sqlx_migrations
         SET checksum = $1, description = $2
-        WHERE version = 94
+        WHERE version = 94 AND checksum = $3
         "#,
     )
     .bind(roster.checksum.as_ref())
     .bind(roster.description.as_ref())
+    .bind(stored.as_slice())
     .execute(&mut *tx)
     .await
-    .context("retarget version 94 at the roster migration")?;
+    .context("claim version 94 for the roster migration")?
+    .rows_affected();
+    if claimed == 0 {
+        tx.rollback()
+            .await
+            .context("release version 94 claim")?;
+        return Ok(());
+    }
+    sqlx::raw_sql(roster.sql.as_ref())
+        .execute(&mut *tx)
+        .await
+        .context("apply roster migration while repairing version 94")?;
     sqlx::query(
         r#"
         INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)

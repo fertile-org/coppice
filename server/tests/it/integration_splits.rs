@@ -233,7 +233,9 @@ async fn approved_split_children_can_start_without_skip_planning() {
             acceptance_criteria: Some("- A works".into()),
             assign_to: None,
             steps: Vec::new(),
-            depends_on: None,
+            // Empty, not omitted: an omitted depends_on is the serial chain,
+            // which would leave Child B waiting on Child A.
+            depends_on: Some(vec![]),
         },
         SplitTicketSpec {
             title: "Child B".into(),
@@ -241,7 +243,7 @@ async fn approved_split_children_can_start_without_skip_planning() {
             acceptance_criteria: None,
             assign_to: Some(String::new()),
             steps: Vec::new(),
-            depends_on: None,
+            depends_on: Some(vec![]),
         },
     ];
 
@@ -286,7 +288,9 @@ async fn approved_split_children_can_start_without_skip_planning() {
             ))
             .await
             .unwrap();
-        assert_eq!(ready.status(), StatusCode::OK);
+        let ready_status = ready.status();
+        let ready_body = common::json_body(ready).await;
+        assert_eq!(ready_status, StatusCode::OK, "{ready_body}");
         assert_eq!(
             common::get_ticket(&app, child_id, &cookie, &csrf).await["status"],
             "ready"

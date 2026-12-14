@@ -166,36 +166,37 @@ async function registerRepo(auth) {
   fail(`register repo failed: ${res.status} ${await res.text()}`);
 }
 
-async function createAgentFromPreset(auth) {
-  const presetsRes = await api('GET', '/api/agent-presets', auth);
-  if (!presetsRes.ok) {
+async function rosterAgent(auth, presetKey) {
+  const res = await api('GET', '/api/agents', auth);
+  if (!res.ok) {
+    fail(`list agents failed: ${res.status} ${await res.text()}`);
+  }
+
+  const body = await res.json();
+  const agents = Array.isArray(body.items) ? body.items : [];
+  const agent = agents.find((item) => item.presetSource === presetKey);
+  if (!agent?.id) {
+    fail(`roster agent ${presetKey} not found`);
+  }
+
+  if (agent.connector === 'mock' && agent.enabled !== false) {
+    console.log(`smoke: using roster ${presetKey} agent ${agent.id}`);
+    return agent;
+  }
+
+  const patch = await api('PATCH', `/api/agents/${agent.id}`, {
+    ...auth,
+    body: { connector: 'mock', enabled: true },
+  });
+  if (!patch.ok) {
     fail(
-      `list agent presets failed: ${presetsRes.status} ${await presetsRes.text()}`,
+      `prepare roster agent ${presetKey} failed: ${patch.status} ${await patch.text()}`,
     );
   }
 
-  const presets = await presetsRes.json();
-  const presetId = presets.items?.[0]?.id;
-  if (!presetId) {
-    fail('no agent presets available');
-  }
-
-  const res = await api('POST', '/api/agents', {
-    ...auth,
-    body: { name: 'Smoke Worker', presetId },
-  });
-
-  if (res.status !== 201) {
-    fail(`create agent failed: ${res.status} ${await res.text()}`);
-  }
-
-  const agent = await res.json();
-  if (!agent.id) {
-    fail('create agent response missing id');
-  }
-
-  console.log(`smoke: created agent ${agent.id}`);
-  return agent;
+  const updated = await patch.json();
+  console.log(`smoke: using roster ${presetKey} agent ${updated.id}`);
+  return updated;
 }
 
 async function createTicket(boardId, auth) {
@@ -338,7 +339,7 @@ async function main() {
   const auth = await login();
   const board = await createBoard(auth);
   const repo = await registerRepo(auth);
-  const agent = await createAgentFromPreset(auth);
+  const agent = await rosterAgent(auth, 'backend_engineer');
   const ticket = await createTicket(board.id, auth);
 
   await setTicketRepo(ticket.id, repo.id, auth);

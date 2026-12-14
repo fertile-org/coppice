@@ -153,6 +153,49 @@ async fn colliding_version_94_is_repaired_without_reapplying_the_recorded_file()
     }
 }
 
+/// The file directory order often commits the roster migration as version 94
+/// and never reaches 95 or 96. The next startup must apply those two only.
+#[tokio::test]
+async fn roster_recorded_as_version_94_then_applies_95_and_96() {
+    let pool = shared_test_pool().await.expect("pool");
+    let roster_checksum = current_checksum(94);
+    assert_eq!(stored_checksum(&pool, 94).await, roster_checksum);
+
+    sqlx::query("ALTER TABLE boards DROP COLUMN default_repo_id")
+        .execute(&pool)
+        .await
+        .expect("drop default_repo_id");
+    sqlx::query("ALTER TABLE tickets DROP COLUMN auto_merge")
+        .execute(&pool)
+        .await
+        .expect("drop auto_merge");
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version IN (95, 96)")
+        .execute(&pool)
+        .await
+        .expect("forget versions 95 and 96");
+
+    migrate_pool(&pool)
+        .await
+        .expect("apply 95 and 96 after roster-only version 94");
+
+    assert!(has_column(&pool, "boards", "default_repo_id").await);
+    assert!(has_column(&pool, "tickets", "auto_merge").await);
+    assert_eq!(stored_checksum(&pool, 94).await, roster_checksum);
+    for version in [95_i64, 96] {
+        let present: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM _sqlx_migrations WHERE version = $1 AND success)",
+        )
+        .bind(version)
+        .fetch_one(&pool)
+        .await
+        .expect("version row");
+        assert!(present, "version {version} was not applied");
+    }
+    migrate_pool(&pool)
+        .await
+        .expect("second migrate is a no-op");
+}
+
 #[tokio::test]
 async fn repair_leaves_an_unknown_version_94_checksum() {
     let pool = shared_test_pool().await.expect("pool");
