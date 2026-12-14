@@ -9,8 +9,10 @@ const bin = path.join(here, 'node_modules', '.bin', 'remotion');
 
 const jobs = [
   ['Download', 'download', '78', '28'],
-  ['Agents', 'agents', '78', '28'],
-  ['Ticket', 'ticket', '78', '28'],
+  // Poster shows the nine CLIs, with four switched on.
+  ['Agents', 'agents', '120', '16'],
+  // Poster shows the approved plan, the recommended mockup, and the other two previews.
+  ['Ticket', 'ticket', '150', '16'],
   // Poster is the attached line comment, with the pointer on Accept.
   ['Diff', 'diff', '158', '16'],
 ];

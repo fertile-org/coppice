@@ -1,6 +1,6 @@
 import React from 'react';
 import { AbsoluteFill, interpolate, useCurrentFrame } from 'remotion';
-import { DIFF_DURATION, DURATION, theme as t } from './theme';
+import { DIFF_DURATION, DURATION, STEP_DURATION, theme as t } from './theme';
 
 const font = 'ui-sans-serif, system-ui, sans-serif';
 
@@ -85,97 +85,402 @@ export function DownloadScene() {
   );
 }
 
+function sceneFade(frame: number, duration: number) {
+  const fadeIn = interpolate(frame, [0, 8], [0, 1], { extrapolateRight: 'clamp' });
+  const fadeOut = interpolate(frame, [duration - 12, duration - 1], [1, 0], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+  return Math.min(fadeIn, fadeOut);
+}
+
+function unit(frame: number, from: number, to: number) {
+  return interpolate(frame, [from, to], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+}
+
+function Pointer({ x, y, pressing }: { x: number; y: number; pressing: number }) {
+  return (
+    <svg
+      width="28"
+      height="28"
+      viewBox="0 0 24 24"
+      style={{
+        position: 'absolute',
+        left: x,
+        top: y,
+        transform: `scale(${1 - pressing * 0.12})`,
+        filter: 'drop-shadow(0 2px 2px rgba(0,0,0,0.55))',
+        zIndex: 5,
+      }}
+    >
+      <path
+        d="M4 2 L4 18 L8.5 14.2 L12.2 21 L15 19.6 L11.2 12.8 L18 12.2 Z"
+        fill={t.white}
+        stroke="#18181b"
+        strokeWidth="1.4"
+      />
+    </svg>
+  );
+}
+
+/** Display names from connectors/src/lib.rs, excluding the test-only Mock connector. */
+const AGENT_NAMES = [
+  'Claude Code',
+  'Codex',
+  'Cursor',
+  'OpenCode',
+  'Kilo Code',
+  'GitHub Copilot',
+  'Qwen Code',
+  'Kimi Code',
+  'Grok',
+] as const;
+
+const AGENT_ON_AT = [16, 34, 52, 70];
+
 export function AgentsScene() {
   const frame = useCurrentFrame();
-  const claude = interpolate(frame, [18, 36], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
-  const codex = interpolate(frame, [42, 60], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
-  const row = (label: string, on: number) => (
+  const ons = AGENT_ON_AT.map((at) => unit(frame, at, at + 12));
+  const press = AGENT_ON_AT.reduce((max, at) => {
+    const hit = interpolate(frame, [at + 8, at + 12, at + 16], [0, 1, 0], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    });
+    return Math.max(max, hit);
+  }, 0);
+  const focus = AGENT_ON_AT.findIndex((at) => frame < at + 18);
+  const focusIndex = focus === -1 ? 3 : focus;
+  const columns = [AGENT_NAMES.slice(0, 5), AGENT_NAMES.slice(5)];
+
+  return (
+    <AbsoluteFill style={{ background: t.canvas, fontFamily: font, opacity: sceneFade(frame, STEP_DURATION) }}>
+      <div
+        style={{
+          position: 'absolute',
+          left: 24,
+          right: 24,
+          top: 18,
+          bottom: 18,
+          borderRadius: 22,
+          background: t.card,
+          border: `1px solid ${t.border}`,
+          padding: '20px 22px 16px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 14,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div>
+            <div style={{ color: t.muted, fontSize: 20 }}>Repository</div>
+            <div style={{ color: t.text, fontSize: 40, fontWeight: 700, letterSpacing: '-0.03em' }}>acme-web</div>
+          </div>
+          <div
+            style={{
+              background: t.mossSoft,
+              color: t.moss,
+              border: `1px solid ${t.mossDeep}`,
+              borderRadius: 999,
+              padding: '10px 18px',
+              fontSize: 30,
+              fontWeight: 700,
+            }}
+          >
+            9 agents
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 12, flex: 1 }}>
+          {columns.map((names, column) => (
+            <div key={column} style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {names.map((name) => {
+                const index = AGENT_NAMES.indexOf(name);
+                const on = ons[index] ?? 0;
+                return (
+                  <div
+                    key={name}
+                    style={{
+                      flex: 1,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '0 16px',
+                      borderRadius: 12,
+                      background: on > 0.5 ? t.mossSoft : t.field,
+                      border: `2px solid ${on > 0.5 ? t.moss : t.border}`,
+                      color: t.text,
+                      fontSize: 28,
+                      fontWeight: 650,
+                    }}
+                  >
+                    <span>{name}</span>
+                    <span style={{ color: t.moss, opacity: on, fontSize: 26 }}>{on > 0.45 ? '✓' : ''}</span>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+        <Pointer x={focusIndex < 5 ? 280 : 700} y={124 + (focusIndex % 5) * 86} pressing={press} />
+      </div>
+    </AbsoluteFill>
+  );
+}
+
+const PLAN_STEPS = [
+  'Add the Settings switch',
+  'Keep the choice on this machine',
+  'Apply it with the theme hook',
+  'Add a settings test',
+];
+
+function MiniToggle({ on }: { on: boolean }) {
+  return (
+    <div
+      style={{
+        width: 58,
+        height: 32,
+        borderRadius: 16,
+        background: on ? t.mossDeep : '#3f3f46',
+        position: 'relative',
+        flex: 'none',
+      }}
+    >
+      <div
+        style={{
+          position: 'absolute',
+          top: 3,
+          left: on ? 28 : 3,
+          width: 26,
+          height: 26,
+          borderRadius: 13,
+          background: t.white,
+        }}
+      />
+    </div>
+  );
+}
+
+function SettingsChrome({
+  selected,
+  badge,
+  children,
+}: {
+  selected: boolean;
+  badge: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      style={{
+        flex: 1,
+        minWidth: 0,
+        borderRadius: 16,
+        background: t.canvas,
+        border: `3px solid ${selected ? t.moss : t.border}`,
+        boxShadow: selected ? '0 0 0 4px rgba(107, 155, 122, 0.35)' : 'none',
+        padding: '12px 12px 14px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <span style={{ color: t.text, fontSize: 22, fontWeight: 700 }}>Settings</span>
+        {badge ? (
+          <span
+            style={{
+              background: t.mossDeep,
+              color: t.white,
+              borderRadius: 999,
+              padding: '3px 8px',
+              fontSize: 16,
+              fontWeight: 700,
+            }}
+          >
+            Recommended
+          </span>
+        ) : null}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function SettingLine({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
     <div
       style={{
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        padding: '16px 18px',
-        borderRadius: 14,
-        background: on > 0.5 ? t.mossSoft : t.field,
-        border: `1px solid ${on > 0.5 ? t.mossDeep : t.border}`,
+        gap: 8,
+        background: t.raised,
+        borderRadius: 10,
+        padding: '8px 10px',
         color: t.text,
-        fontSize: 24,
+        fontSize: 18,
         fontWeight: 600,
       }}
     >
       <span>{label}</span>
-      <span style={{ color: t.moss, opacity: on }}>{on > 0.4 ? '✓' : ''}</span>
+      {children}
     </div>
-  );
-  return (
-    <Stage>
-      <Panel>
-        <div style={{ color: t.muted, fontSize: 18 }}>Repository</div>
-        <div style={{ color: t.text, fontSize: 32, fontWeight: 650, marginTop: -8 }}>acme-web</div>
-        {row('Claude Code', claude)}
-        {row('Codex', codex)}
-      </Panel>
-    </Stage>
   );
 }
 
 export function TicketScene() {
   const frame = useCurrentFrame();
-  const pick = interpolate(frame, [24, 48], [0, 1], {
+  const steps = [unit(frame, 8, 18), unit(frame, 20, 30), unit(frame, 32, 42), unit(frame, 44, 54)];
+  const hoverA = unit(frame, 58, 70);
+  const pick = unit(frame, 74, 88);
+  const selected = pick > 0.5;
+  const toApprove = unit(frame, 96, 114);
+  const press = interpolate(frame, [116, 122, 128], [0, 1, 0], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
-  const press = interpolate(frame, [72, 82, 94], [0, 1, 0], {
+  const approved = unit(frame, 126, 140);
+  const pointerX = interpolate(frame, [58, 74, 96, 116], [430, 160, 160, 720], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
-  const option = (index: number, selected: boolean) => (
-    <div
-      style={{
-        flex: 1,
-        height: 92,
-        borderRadius: 12,
-        background: selected ? t.mossSoft : t.field,
-        border: `2px solid ${selected ? t.moss : t.border}`,
-        transform: selected ? 'translateY(-4px)' : 'none',
-        opacity: index === 1 ? 0.45 + pick * 0.55 : 1,
-      }}
-    />
-  );
+  const pointerY = interpolate(frame, [58, 74, 96, 116], [390, 390, 390, 36], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+
   return (
-    <Stage>
-      <Panel>
-        <div style={{ color: t.text, fontSize: 28, fontWeight: 650 }}>Dark mode toggle</div>
-        <div style={{ display: 'flex', gap: 12 }}>
-          {option(0, false)}
-          {option(1, pick > 0.6)}
-          {option(2, false)}
-        </div>
-        <div style={{ color: t.muted, fontSize: 18 }}>Plan · switch on the Settings row</div>
-        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+    <AbsoluteFill style={{ background: t.canvas, fontFamily: font, opacity: sceneFade(frame, STEP_DURATION) }}>
+      <div
+        style={{
+          position: 'absolute',
+          left: 22,
+          right: 22,
+          top: 16,
+          bottom: 16,
+          borderRadius: 22,
+          background: t.card,
+          border: `1px solid ${t.border}`,
+          padding: '18px 22px 16px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 12,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ color: t.text, fontSize: 36, fontWeight: 700, letterSpacing: '-0.03em' }}>
+            Dark mode toggle
+          </div>
           <div
             style={{
-              background: t.mossDeep,
+              background: approved > 0.5 ? t.moss : t.mossDeep,
               color: t.white,
               borderRadius: 999,
-              padding: '12px 22px',
-              fontSize: 20,
-              fontWeight: 650,
-              transform: `scale(${1 - press * 0.06})`,
+              padding: '10px 20px',
+              fontSize: 24,
+              fontWeight: 700,
+              transform: `scale(${1 - press * 0.06 + approved * 0.02})`,
+              boxShadow: toApprove > 0.7 || approved > 0.4 ? `0 0 0 4px rgba(107, 155, 122, 0.8)` : 'none',
             }}
           >
-            Approve
+            {approved > 0.5 ? 'Approved' : 'Approve'}
           </div>
         </div>
-      </Panel>
-    </Stage>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {PLAN_STEPS.map((step, index) => (
+            <div
+              key={step}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                opacity: steps[index],
+                transform: `translateY(${(1 - steps[index]) * 8}px)`,
+                color: t.text,
+                fontSize: 28,
+                fontWeight: 600,
+              }}
+            >
+              <span
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 16,
+                  background: approved > 0.5 ? t.mossDeep : t.field,
+                  border: `1px solid ${approved > 0.5 ? t.moss : t.borderStrong}`,
+                  color: approved > 0.5 ? t.white : t.moss,
+                  display: 'grid',
+                  placeItems: 'center',
+                  fontSize: 18,
+                  fontWeight: 700,
+                  flex: 'none',
+                }}
+              >
+                {approved > 0.5 ? '✓' : index + 1}
+              </span>
+              <span>{step}</span>
+            </div>
+          ))}
+        </div>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'stretch', opacity: 0.35 + hoverA * 0.65 }}>
+          <SettingsChrome selected={selected} badge={selected}>
+            <SettingLine label="Dark mode">
+              <MiniToggle on />
+            </SettingLine>
+            <SettingLine label="Language">
+              <span style={{ color: t.muted, fontSize: 16 }}>English</span>
+            </SettingLine>
+          </SettingsChrome>
+          <SettingsChrome selected={false} badge={false}>
+            <div style={{ color: t.muted, fontSize: 16, fontWeight: 650 }}>Theme</div>
+            <div style={{ display: 'flex', gap: 4, background: t.field, borderRadius: 10, padding: 4 }}>
+              {['Light', 'Dark', 'System'].map((label) => (
+                <div
+                  key={label}
+                  style={{
+                    flex: 1,
+                    textAlign: 'center',
+                    borderRadius: 8,
+                    padding: '7px 0',
+                    fontSize: 15,
+                    fontWeight: 700,
+                    background: label === 'Dark' ? t.mossDeep : 'transparent',
+                    color: label === 'Dark' ? t.white : t.muted,
+                  }}
+                >
+                  {label}
+                </div>
+              ))}
+            </div>
+            <SettingLine label="Start page">
+              <span style={{ color: t.muted, fontSize: 16 }}>Board</span>
+            </SettingLine>
+          </SettingsChrome>
+          <SettingsChrome selected={false} badge={false}>
+            <div style={{ display: 'flex', gap: 8, flex: 1 }}>
+              <div style={{ flex: 1, minHeight: 96, borderRadius: 10, background: '#faf7f2', padding: 8 }}>
+                <div style={{ height: 8, width: '55%', borderRadius: 4, background: '#a8a29e', marginBottom: 6 }} />
+                <div style={{ height: 6, borderRadius: 3, background: '#e7e0d6', marginBottom: 4 }} />
+                <div style={{ height: 6, width: '80%', borderRadius: 3, background: '#e7e0d6' }} />
+              </div>
+              <div style={{ flex: 1, minHeight: 96, borderRadius: 10, background: '#292524', padding: 8, border: `2px solid ${t.mossDeep}` }}>
+                <div style={{ height: 8, width: '55%', borderRadius: 4, background: '#a8a29e', marginBottom: 6 }} />
+                <div style={{ height: 6, borderRadius: 3, background: '#57534e', marginBottom: 4 }} />
+                <div style={{ height: 6, width: '80%', borderRadius: 3, background: '#57534e' }} />
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', color: t.muted, fontSize: 15, fontWeight: 650 }}>
+              <span>Light</span>
+              <span style={{ color: t.moss }}>Dark</span>
+            </div>
+          </SettingsChrome>
+        </div>
+        <Pointer x={pointerX} y={pointerY} pressing={Math.max(pick > 0.2 && pick < 0.95 ? 0.4 : 0, press)} />
+      </div>
+    </AbsoluteFill>
   );
 }
 

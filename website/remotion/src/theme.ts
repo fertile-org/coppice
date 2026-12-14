@@ -19,5 +19,7 @@ export const theme = {
 
 export const FPS = 30;
 export const DURATION = 120;
+/** Step 2 scrolls the nine real CLIs. Step 3 walks the plan and the mockups. */
+export const STEP_DURATION = 180;
 /** Step 4 holds long enough to type a line comment and land it. */
 export const DIFF_DURATION = 180;
