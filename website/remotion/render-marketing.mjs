@@ -79,7 +79,8 @@ ffmpeg([
 ]);
 ffmpeg(['-i', gif, '-c', 'copy', gifReadme]);
 // Board with the new ticket, before the drawer covers it.
-ffmpeg(['-i', mp4, '-vf', 'select=eq(n\\,90)', '-frames:v', '1', poster]);
+// Board with the new ticket, before the drawer covers it.
+ffmpeg(['-i', mp4, '-vf', 'select=eq(n\\,30)', '-frames:v', '1', poster]);
 
 const website = path.join(repo, 'website');
 const images = spawnSync('npm', ['run', 'web:images'], { cwd: website, stdio: 'inherit' });

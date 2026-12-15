@@ -1,18 +1,54 @@
 import { Easing, interpolate } from 'remotion';
 
 export const FPS = 30;
-/** 38 seconds. Pans and slides are 0.6s. Holds last long enough to read the caption. */
-export const HERO_FRAMES = 1140;
+/** 1.5s with the screen still, then the next move. */
+const HOLD = 45;
+/** Camera pans, card slides, and the drawer. */
+const MOVE = 18;
+/** Dialog and review-panel fades. */
+const FADE = 18;
+/** Drawer scroll from the plan to the Approve button. */
+const SCROLL = 15;
+
+const backlogHoldEnd = HOLD;
+const planArrive = backlogHoldEnd + MOVE;
+const drawerOpenEnd = planArrive + MOVE;
+const planHoldEnd = drawerOpenEnd + HOLD;
+const designFull = planHoldEnd + FADE;
+const designHoldEnd = designFull + HOLD;
+const designGone = designHoldEnd + FADE;
+const scrollEnd = designGone + SCROLL;
+const approveHoldEnd = scrollEnd + HOLD;
+const drawerClosed = approveHoldEnd + MOVE;
+const ready = drawerClosed + MOVE;
+const readyHoldEnd = ready + HOLD;
+const progress = readyHoldEnd + MOVE;
+const progressHoldEnd = progress + HOLD;
+const inReviewCol = progressHoldEnd + MOVE;
+const inReviewHoldEnd = inReviewCol + HOLD;
+const qa = inReviewHoldEnd + MOVE;
+const qaHoldEnd = qa + HOLD;
+const waitCol = qaHoldEnd + MOVE;
+const waitHoldEnd = waitCol + HOLD;
+const reviewFull = waitHoldEnd + FADE;
+const reviewStaticEnd = reviewFull + HOLD;
+const commentEnd = reviewStaticEnd + 30;
+const reviewFadeStart = commentEnd + 12;
+const reviewGone = reviewFadeStart + FADE;
+const acceptFull = reviewGone + FADE;
+const acceptHoldEnd = acceptFull + HOLD;
+const acceptGone = acceptHoldEnd + FADE;
+const doneArrive = acceptGone + MOVE;
+
+/** 28.9 seconds. Each still screen is 1.5s. Pans and slides stay 0.6s. */
+export const HERO_FRAMES = doneArrive + HOLD;
 /** Dialog and review-panel fades. Captions do not use this: their words never share the pill. */
-const PANEL_FADE = 18;
+const PANEL_FADE = FADE;
 /** Words leave, the pill eases to the next width, then the next words arrive. */
 const WORD_OUT = 5;
 const PILL_RESIZE = 12;
 const WORD_IN = 5;
 const HANDOFF = WORD_OUT + PILL_RESIZE + WORD_IN;
-/** Camera pans and card slides. */
-const MOVE = 18;
-
 const easeInOut = Easing.inOut(Easing.cubic);
 
 export function ease(frame: number, start: number, end: number): number {
@@ -41,20 +77,20 @@ interface Stop {
  */
 const STOPS: Stop[] = [
   { at: 0, col: 0 },
-  { at: 70, col: 0 },
-  { at: 70 + MOVE, col: 1 },
-  { at: 466, col: 1 },
-  { at: 466 + MOVE, col: 2 },
-  { at: 508, col: 2 },
-  { at: 508 + MOVE, col: 3 },
-  { at: 560, col: 3 },
-  { at: 560 + MOVE, col: 4 },
-  { at: 608, col: 4 },
-  { at: 608 + MOVE, col: 5 },
-  { at: 652, col: 5 },
-  { at: 652 + MOVE, col: 6 },
-  { at: 1058, col: 6 },
-  { at: 1058 + MOVE, col: 7 },
+  { at: backlogHoldEnd, col: 0 },
+  { at: planArrive, col: 1 },
+  { at: drawerClosed, col: 1 },
+  { at: ready, col: 2 },
+  { at: readyHoldEnd, col: 2 },
+  { at: progress, col: 3 },
+  { at: progressHoldEnd, col: 3 },
+  { at: inReviewCol, col: 4 },
+  { at: inReviewHoldEnd, col: 4 },
+  { at: qa, col: 5 },
+  { at: qaHoldEnd, col: 5 },
+  { at: waitCol, col: 6 },
+  { at: acceptGone, col: 6 },
+  { at: doneArrive, col: 7 },
   { at: HERO_FRAMES, col: 7 },
 ];
 
@@ -106,7 +142,7 @@ export const CAPTION_TEXTS = [
 ] as const;
 
 /** Last frame each caption's words are fully opaque. The next handoff starts after this. */
-const SOLID_TO = [62, 210, 360, 470, 700, 900, HERO_FRAMES] as const;
+const SOLID_TO = [backlogHoldEnd, 120, 185, 270, waitHoldEnd, 700, HERO_FRAMES] as const;
 
 function solidFrom(index: number): number {
   if (index === 0) return WORD_IN;
@@ -185,9 +221,9 @@ export function captionPill(frame: number): CaptionPill {
 }
 
 /** Switch the cached ticket to the review copy before the diff is on screen. */
-export const REVIEW_PHASE_FRAME = 700;
+export const REVIEW_PHASE_FRAME = waitHoldEnd - 20;
 /** Mount the diff while it is still invisible, so the file is selected before the fade. */
-export const REVIEW_MOUNT_FRAME = 712;
+export const REVIEW_MOUNT_FRAME = waitHoldEnd - 12;
 
 export const LINE_COMMENT = 'Use the existing theme hook.';
 
@@ -227,24 +263,24 @@ export function sceneAt(frame: number): Scene {
     pads[move.toCol] = grow;
   }
 
-  const drawer = Math.min(ease(frame, 100, 118), 1 - ease(frame, 448, 466));
-  const design = fade(frame, 240, 370);
-  const accept = fade(frame, 940, 1052);
+  const drawer = Math.min(ease(frame, planArrive, drawerOpenEnd), 1 - ease(frame, approveHoldEnd, drawerClosed));
+  const design = fade(frame, planHoldEnd, designGone);
+  const accept = fade(frame, reviewGone, acceptGone);
 
   return {
     move,
     column,
     pads,
     drawer,
-    showDrawer: frame >= 92 && frame < 478,
+    showDrawer: frame >= planArrive - 8 && frame < drawerClosed + 12,
     design,
-    showDesign: frame >= 210 && frame <= 380,
-    approve: fade(frame, 392, 448, 14),
-    drawerScroll: ease(frame, 396, 411),
-    review: fade(frame, 736, 900),
+    showDesign: frame >= planHoldEnd - 15 && frame <= designGone + 8,
+    approve: fade(frame, scrollEnd, approveHoldEnd, 12),
+    drawerScroll: ease(frame, designGone, scrollEnd),
+    review: fade(frame, waitHoldEnd, reviewGone),
     accept,
-    showAccept: frame >= 916 && frame <= 1068,
-    comment: ease(frame, 788, 838),
+    showAccept: frame >= reviewGone - 12 && frame <= acceptGone + 8,
+    comment: ease(frame, reviewStaticEnd, commentEnd),
     live: appearanceColumn(move) === 3 && (move.fromCol === move.toCol || move.t > 0.8),
     caption: captionPill(frame),
   };
