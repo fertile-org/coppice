@@ -47,6 +47,9 @@ jobs:
       - name: Check docs search
         working-directory: website
         run: node --experimental-strip-types --test src/lib/docs-search.test.ts
+      - name: Check marketing tour connector count
+        working-directory: website
+        run: node --test remotion/connector-count.test.mjs
       - name: Check hero asset hashes
         working-directory: website
         run: node --experimental-strip-types --test src/lib/hero-assets.test.ts

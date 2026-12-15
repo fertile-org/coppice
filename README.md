@@ -33,7 +33,9 @@
 </p>
 
 <p align="center">
-  <img src="static/marketing.gif" alt="A ticket is written, design options are compared, the plan is approved, agents build and test, and then the diff is reviewed." width="960" />
+  <a href="https://getcoppice.app">
+    <img src="static/marketing.gif" alt="Coppice product tour" width="960" />
+  </a>
 </p>
 
 ## From download to your first shipped ticket

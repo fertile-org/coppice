@@ -1,0 +1,128 @@
+/*
+ * Remotion paints each frame on its own. A CSS transition or a focus ring
+ * would be caught mid-way and flicker. Motion comes from the frame clock.
+ */
+*,
+*::before,
+*::after {
+  transition: none !important;
+  animation: none !important;
+  caret-color: transparent !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+}
+
+*:focus,
+*:focus-visible {
+  outline: none !important;
+}
+
+.keyboard-focus:focus-visible,
+.field-control:focus-visible,
+.markdown-editor:focus-within {
+  box-shadow: none !important;
+  border-color: inherit;
+}
+
+#hero-board {
+  scrollbar-width: none;
+}
+
+/* The pan is a transform. Lock the real column size so tracks cannot shrink inside it. */
+#hero-board-grid {
+  width: calc(8 * 18rem + 7 * 1rem);
+  min-width: calc(8 * 18rem + 7 * 1rem);
+}
+
+#hero-board-grid > header,
+#hero-board-grid > section {
+  width: 18rem !important;
+  min-width: 18rem !important;
+  max-width: 18rem !important;
+  flex-shrink: 0 !important;
+  box-sizing: border-box;
+}
+
+#hero-board::-webkit-scrollbar {
+  display: none;
+}
+
+#hero-board section:nth-of-type(1) > div { padding-top: var(--pad-0, 0px); }
+#hero-board section:nth-of-type(2) > div { padding-top: var(--pad-1, 0px); }
+#hero-board section:nth-of-type(3) > div { padding-top: var(--pad-2, 0px); }
+#hero-board section:nth-of-type(4) > div { padding-top: var(--pad-3, 0px); }
+#hero-board section:nth-of-type(5) > div { padding-top: var(--pad-4, 0px); }
+#hero-board section:nth-of-type(6) > div { padding-top: var(--pad-5, 0px); }
+#hero-board section:nth-of-type(7) > div { padding-top: var(--pad-6, 0px); }
+#hero-board section:nth-of-type(8) > div { padding-top: var(--pad-7, 0px); }
+
+#hero-board .animate-pulse {
+  animation: none !important;
+  opacity: var(--hero-pulse, 1);
+}
+
+/*
+ * Radix fades sheets and dialogs on the wall clock. A render frame can catch
+ * that fade at full size before the tour's own slide is applied. These rules
+ * win on the first paint: the drawer starts off-screen, and dialogs start invisible.
+ */
+[aria-label='Ticket detail'] {
+  animation: none !important;
+  transition: none !important;
+  opacity: 1 !important;
+  transform: translateX(var(--hero-drawer-x, 100%)) !important;
+}
+
+[role='dialog']:not([aria-label='Ticket detail']) {
+  animation: none !important;
+  transition: none !important;
+  opacity: var(--hero-dialog, 0) !important;
+}
+
+/* Dialog scrims fade with the dialog. The ticket scrim stays with the drawer. */
+.bg-overlay {
+  animation: none !important;
+  transition: none !important;
+  opacity: var(--hero-dialog, 0) !important;
+}
+
+.bg-overlay:has(~ [aria-label='Ticket detail']),
+.bg-overlay:has(~ * [aria-label='Ticket detail']) {
+  opacity: var(--hero-drawer-veil, 0) !important;
+}
+
+.hero-review-fit > div {
+  height: 100% !important;
+  min-height: 0 !important;
+}
+
+.hero-caption,
+.hero-caption-measure {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 12px 22px;
+  font: 600 28px/1.25 Roboto, ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+
+.hero-caption {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  z-index: 80;
+  height: 59px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(231, 246, 236, 0.96);
+  color: #102018;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.hero-caption-measure {
+  display: inline-block;
+}
