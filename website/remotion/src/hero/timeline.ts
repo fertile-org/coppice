@@ -1,47 +1,33 @@
 import { Easing, interpolate } from 'remotion';
+import {
+  FADE,
+  HERO_FRAMES,
+  acceptGone,
+  approveHoldEnd,
+  backlogHoldEnd,
+  commentEnd,
+  designGone,
+  doneArrive,
+  drawerClosed,
+  drawerOpenEnd,
+  inReviewCol,
+  inReviewHoldEnd,
+  planArrive,
+  planHoldEnd,
+  progress,
+  progressHoldEnd,
+  qa,
+  qaHoldEnd,
+  ready,
+  readyHoldEnd,
+  reviewGone,
+  reviewStaticEnd,
+  scrollEnd,
+  waitCol,
+  waitHoldEnd,
+} from './holds';
 
-export const FPS = 30;
-/** 1.5s with the screen still, then the next move. */
-const HOLD = 45;
-/** Camera pans, card slides, and the drawer. */
-const MOVE = 18;
-/** Dialog and review-panel fades. */
-const FADE = 18;
-/** Drawer scroll from the plan to the Approve button. */
-const SCROLL = 15;
-
-const backlogHoldEnd = HOLD;
-const planArrive = backlogHoldEnd + MOVE;
-const drawerOpenEnd = planArrive + MOVE;
-const planHoldEnd = drawerOpenEnd + HOLD;
-const designFull = planHoldEnd + FADE;
-const designHoldEnd = designFull + HOLD;
-const designGone = designHoldEnd + FADE;
-const scrollEnd = designGone + SCROLL;
-const approveHoldEnd = scrollEnd + HOLD;
-const drawerClosed = approveHoldEnd + MOVE;
-const ready = drawerClosed + MOVE;
-const readyHoldEnd = ready + HOLD;
-const progress = readyHoldEnd + MOVE;
-const progressHoldEnd = progress + HOLD;
-const inReviewCol = progressHoldEnd + MOVE;
-const inReviewHoldEnd = inReviewCol + HOLD;
-const qa = inReviewHoldEnd + MOVE;
-const qaHoldEnd = qa + HOLD;
-const waitCol = qaHoldEnd + MOVE;
-const waitHoldEnd = waitCol + HOLD;
-const reviewFull = waitHoldEnd + FADE;
-const reviewStaticEnd = reviewFull + HOLD;
-const commentEnd = reviewStaticEnd + 30;
-const reviewFadeStart = commentEnd + 12;
-const reviewGone = reviewFadeStart + FADE;
-const acceptFull = reviewGone + FADE;
-const acceptHoldEnd = acceptFull + HOLD;
-const acceptGone = acceptHoldEnd + FADE;
-const doneArrive = acceptGone + MOVE;
-
-/** 28.9 seconds. Each still screen is 1.5s. Pans and slides stay 0.6s. */
-export const HERO_FRAMES = doneArrive + HOLD;
+export { FPS, HERO_FRAMES } from './holds';
 /** Dialog and review-panel fades. Captions do not use this: their words never share the pill. */
 const PANEL_FADE = FADE;
 /** Words leave, the pill eases to the next width, then the next words arrive. */
@@ -142,7 +128,15 @@ export const CAPTION_TEXTS = [
 ] as const;
 
 /** Last frame each caption's words are fully opaque. The next handoff starts after this. */
-const SOLID_TO = [backlogHoldEnd, 120, 185, 270, waitHoldEnd, 700, HERO_FRAMES] as const;
+const SOLID_TO = [
+  backlogHoldEnd,
+  120,
+  185,
+  270,
+  waitHoldEnd,
+  reviewGone - HANDOFF - 1,
+  HERO_FRAMES,
+] as const;
 
 function solidFrom(index: number): number {
   if (index === 0) return WORD_IN;
