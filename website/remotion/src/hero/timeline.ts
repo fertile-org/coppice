@@ -20,15 +20,21 @@ const designGone = designHoldEnd + FADE;
 const scrollEnd = designGone + SCROLL;
 const approveHoldEnd = scrollEnd + HOLD;
 const drawerClosed = approveHoldEnd + MOVE;
+/** Ready is the last full pause before the build pan. */
+const READY_HOLD = 30;
+/** Hops across In Progress, In Review, and In QA. */
+const HOP = 12;
+const DWELL = 12;
+
 const ready = drawerClosed + MOVE;
-const readyHoldEnd = ready + HOLD;
-const progress = readyHoldEnd + MOVE;
-const progressHoldEnd = progress + HOLD;
-const inReviewCol = progressHoldEnd + MOVE;
-const inReviewHoldEnd = inReviewCol + HOLD;
-const qa = inReviewHoldEnd + MOVE;
-const qaHoldEnd = qa + HOLD;
-const waitCol = qaHoldEnd + MOVE;
+const readyHoldEnd = ready + READY_HOLD;
+const progress = readyHoldEnd + HOP;
+const progressHoldEnd = progress + DWELL;
+const inReviewCol = progressHoldEnd + HOP;
+const inReviewHoldEnd = inReviewCol + DWELL;
+const qa = inReviewHoldEnd + HOP;
+const qaHoldEnd = qa + DWELL;
+const waitCol = qaHoldEnd + HOP;
 const waitHoldEnd = waitCol + HOLD;
 const reviewFull = waitHoldEnd + FADE;
 const reviewStaticEnd = reviewFull + HOLD;
@@ -40,7 +46,7 @@ const acceptHoldEnd = acceptFull + HOLD;
 const acceptGone = acceptHoldEnd + FADE;
 const doneArrive = acceptGone + MOVE;
 
-/** 28.9 seconds. Each still screen is 1.5s. Pans and slides stay 0.6s. */
+/** 24.3 seconds. The build columns share one pan; other still screens stay 1.5s. */
 export const HERO_FRAMES = doneArrive + HOLD;
 /** Dialog and review-panel fades. Captions do not use this: their words never share the pill. */
 const PANEL_FADE = FADE;
@@ -142,7 +148,7 @@ export const CAPTION_TEXTS = [
 ] as const;
 
 /** Last frame each caption's words are fully opaque. The next handoff starts after this. */
-const SOLID_TO = [backlogHoldEnd, 120, 185, 270, waitHoldEnd, 700, HERO_FRAMES] as const;
+const SOLID_TO = [backlogHoldEnd, 120, 185, 270, waitHoldEnd, commentEnd, HERO_FRAMES] as const;
 
 function solidFrom(index: number): number {
   if (index === 0) return WORD_IN;
@@ -229,7 +235,10 @@ export const LINE_COMMENT = 'Use the existing theme hook.';
 
 export interface Scene {
   move: Move;
+  /** Story card position, in column units. */
   column: number;
+  /** Board pan, in column units. One ease covers Ready through Wait for Human Review. */
+  camera: number;
   /** 0–1 weight of the hole reserved in each column for the flying card. */
   pads: number[];
   drawer: number;
@@ -252,6 +261,8 @@ export interface Scene {
 export function sceneAt(frame: number): Scene {
   const move = storyMove(frame);
   const column = move.fromCol + (move.toCol - move.fromCol) * move.t;
+  const camera =
+    frame > readyHoldEnd && frame < waitCol ? 2 + 4 * ease(frame, readyHoldEnd, waitCol) : column;
   const pads = Array.from({ length: 8 }, () => 0);
   if (move.fromCol === move.toCol) {
     pads[move.toCol] = 1;
@@ -270,6 +281,7 @@ export function sceneAt(frame: number): Scene {
   return {
     move,
     column,
+    camera,
     pads,
     drawer,
     showDrawer: frame >= planArrive - 8 && frame < drawerClosed + 12,
