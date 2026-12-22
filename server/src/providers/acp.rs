@@ -225,30 +225,54 @@ pub async fn run_turn(
     };
 
     let result = conn.drive(&turn, session_tx).await;
-    let stderr_now = stderr_tail.lock().unwrap().clone();
 
     // Closing stdin is how an ACP agent learns the client is done.
     conn.stdin.take();
-    tokio::spawn(async move {
-        let exited = tokio::time::timeout(EXIT_GRACE, tracked.wait_and_reap("turn ended")).await;
-        if exited.is_err() {
-            let _ = tracked.shutdown("did not exit after the turn").await;
-        }
-        if tokio::time::timeout(Duration::from_secs(2), stderr_task)
-            .await
-            .is_err()
-        {
-            tracing::debug!("acp stderr still open after the process stopped");
-        }
-        drop(secrets);
-    });
+    if result.is_ok() {
+        // The turn finished. Return it now and stop the process afterwards.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let stderr_now = stderr_tail.lock().unwrap().clone();
+        tokio::spawn(async move {
+            let exited = tokio::time::timeout(EXIT_GRACE, tracked.wait_and_reap("turn ended")).await;
+            if exited.is_err() {
+                let _ = tracked.shutdown("did not exit after the turn").await;
+            }
+            if tokio::time::timeout(Duration::from_secs(2), stderr_task)
+                .await
+                .is_err()
+            {
+                tracing::debug!("acp stderr still open after the process stopped");
+            }
+            drop(secrets);
+        });
+        return match result {
+            Ok(mut outcome) => {
+                outcome.stderr_tail = stderr_now;
+                Ok(outcome)
+            }
+            Err(err) => Err(err),
+        };
+    }
+
+    let exited = tokio::time::timeout(EXIT_GRACE, tracked.wait_and_reap("turn ended")).await;
+    if exited.is_err() {
+        let _ = tracked.shutdown("did not exit after the turn").await;
+    }
+    if tokio::time::timeout(Duration::from_secs(2), stderr_task)
+        .await
+        .is_err()
+    {
+        tracing::debug!("acp stderr still open after the process stopped");
+    }
+    drop(secrets);
+    let stderr_lines = std::mem::take(&mut *stderr_tail.lock().unwrap());
 
     match result {
         Ok(mut outcome) => {
-            outcome.stderr_tail = stderr_now;
+            outcome.stderr_tail = stderr_lines;
             Ok(outcome)
         }
-        Err(err) => Err(with_stderr(err, &stderr_now)),
+        Err(err) => Err(with_stderr(err, &stderr_lines)),
     }
 }
 
