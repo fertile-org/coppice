@@ -90,31 +90,22 @@ fn fill_to_target(state: Arc<AppState>) {
         tokio::spawn(async move {
             let worker_id = format!("worker-{slot}");
             loop {
-                match process_one(&state, &worker_id).await {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        if state.worker_pool.release_if_surplus() {
-                            tracing::info!(%worker_id, "job worker stopped after worker_count decrease");
-                            return;
-                        }
-                        state.worker_pool.wait_for_work().await;
-                        continue;
-                    }
-                    Err(err) => {
-                        // Prefer the anyhow chain (where the failure happened) over a bare
-                        // Display. Backtraces appear when RUST_BACKTRACE/RUST_LIB_BACKTRACE=1.
-                        tracing::error!(
-                            error = %format_job_error(&err),
-                            error_debug = ?err,
-                            backtrace = %err.backtrace(),
-                            "job worker error"
-                        );
-                    }
+                if let Err(err) = process_one(&state, &worker_id).await {
+                    // Prefer the anyhow chain (where the failure happened) over a bare
+                    // Display. Backtraces appear when RUST_BACKTRACE/RUST_LIB_BACKTRACE=1.
+                    tracing::error!(
+                        error = %format_job_error(&err),
+                        error_debug = ?err,
+                        backtrace = %err.backtrace(),
+                        "job worker error"
+                    );
                 }
                 if state.worker_pool.release_if_surplus() {
                     tracing::info!(%worker_id, "job worker stopped after worker_count decrease");
                     return;
                 }
+                // A posted chat message wakes this wait. Otherwise the idle poll stays 500 ms.
+                state.worker_pool.wait_for_work().await;
             }
         });
     }
