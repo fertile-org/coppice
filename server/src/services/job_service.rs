@@ -60,7 +60,11 @@ impl<'a> JobService<'a> {
                 LEFT JOIN agents a ON a.id = r.agent_id
                 WHERE j.status = 'pending'
                   AND j.available_at <= now()
-                  AND (a.connector IS NULL OR NOT (a.connector = ANY($2)))
+                  AND (
+                    j.job_type = 'chat_turn'
+                    OR a.connector IS NULL
+                    OR NOT (a.connector = ANY($2))
+                  )
                 ORDER BY j.available_at ASC
                 FOR UPDATE OF j SKIP LOCKED
                 LIMIT 1

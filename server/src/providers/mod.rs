@@ -100,6 +100,18 @@ pub struct AgentRunInput {
     pub read_only_tools: bool,
     /// Gateway URL + per-run token; `None` when no run/token exists (probes, drafts, tests).
     pub mcp: Option<crate::mcp::grant::McpAccess>,
+    /// When set, connectors send this as the CLI prompt instead of the default
+    /// "read `.agent/context.md`" instruction. Chat turns put the human message here.
+    pub launch_prompt: Option<String>,
+}
+
+impl AgentRunInput {
+    /// Prompt the connector sends to the CLI for this run.
+    pub fn cli_prompt(&self) -> String {
+        self.launch_prompt.clone().unwrap_or_else(|| {
+            crate::sessions::opencode_events::coppice_run_prompt_for(&self.job_type).to_string()
+        })
+    }
 }
 
 /// Read-only allowlist for connectors that can enforce it (claude-code).
@@ -655,6 +667,7 @@ mod tests {
             resume_session_id: None,
             read_only_tools: false,
             mcp: None,
+            launch_prompt: None,
         }
     }
 

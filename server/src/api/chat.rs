@@ -428,6 +428,7 @@ async fn post_message(
         )
         .await
         .map_err(map_chat_start_error)?;
+    state.worker_pool.wake();
     let attachments_by_id = attachments_for_messages(pool, std::slice::from_ref(&result.message))
         .await
         .map_err(ChatApiError::Status)?;

@@ -12,7 +12,6 @@ use super::{
 use crate::mcp::grant::McpAccess;
 use crate::mcp::wiring::McpServerSpec;
 use crate::services::ticket_attachments;
-use crate::sessions::opencode_events::coppice_run_prompt_for;
 use crate::sessions::run_registry::RunStreamHandle;
 use async_trait::async_trait;
 use coppice_config::CursorProviderConfig;
@@ -60,7 +59,7 @@ impl AgentProvider for CursorProvider {
             input.resume_session_id.as_deref(),
             Some(version.as_str()),
             &ticket_attachments::launch_prompt(
-                coppice_run_prompt_for(&input.job_type),
+                &input.cli_prompt(),
                 &staged,
             ),
         );
@@ -124,11 +123,13 @@ impl AgentProvider for CursorProvider {
             assistant_text: String::new(),
             result_error: None,
             saw_result_event: false,
+            saw_delta: false,
             tools: Default::default(),
         };
         let io = RunIo {
             cancel_rx: input.cancel_rx,
             session_created_tx: input.session_created_tx,
+            stream: input.stream.clone(),
         };
 
         let CliExit {
@@ -211,6 +212,7 @@ struct CursorLines {
     assistant_text: String,
     result_error: Option<String>,
     saw_result_event: bool,
+    saw_delta: bool,
     tools: super::cli_runner::ToolTracker,
 }
 
@@ -241,7 +243,13 @@ impl LineHandler for CursorLines {
             self.console.handle_stream_json(stream, value);
         }
 
-        if let Some(text) = extract_assistant_text(value) {
+        if value.get("type").and_then(|v| v.as_str()) == Some("assistant")
+            && value.get("timestamp_ms").is_some()
+            && value.get("model_call_id").is_none()
+        {
+            self.saw_delta = true;
+        }
+        if let Some(text) = extract_assistant_text(value, self.saw_delta) {
             self.assistant_text.push_str(&text);
         }
 
@@ -559,9 +567,16 @@ fn exclude_worktree_mcp(worktree: &Path) {
     let _ = std::fs::write(path, body);
 }
 
-fn extract_assistant_text(value: &serde_json::Value) -> Option<String> {
+fn extract_assistant_text(value: &serde_json::Value, saw_delta: bool) -> Option<String> {
     let ty = value.get("type").and_then(|v| v.as_str())?;
     if ty != "assistant" {
+        return None;
+    }
+    // Partial-output flushes repeat text already counted from the deltas.
+    if value.get("model_call_id").is_some() {
+        return None;
+    }
+    if saw_delta && value.get("timestamp_ms").is_none() {
         return None;
     }
     let content = value.get("message")?.get("content")?.as_array()?;
@@ -681,7 +696,7 @@ mod tests {
             if result_event_is_error(&value) {
                 panic!("unexpected error result in done fixture");
             }
-            if let Some(text) = extract_assistant_text(&value) {
+            if let Some(text) = extract_assistant_text(&value, false) {
                 assistant_text.push_str(&text);
             }
             if value.get("type").and_then(|v| v.as_str()) == Some("result") {
@@ -708,7 +723,7 @@ mod tests {
             let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
                 continue;
             };
-            if let Some(text) = extract_assistant_text(&value) {
+            if let Some(text) = extract_assistant_text(&value, false) {
                 assistant_text.push_str(&text);
             }
             if value.get("type").and_then(|v| v.as_str()) == Some("result") {
@@ -762,6 +777,7 @@ mod tests {
             resume_session_id: None,
             read_only_tools: false,
             mcp: None,
+        launch_prompt: None,
         }
     }
 
@@ -1070,7 +1086,7 @@ mod tests {
                 saw_error = true;
                 continue;
             }
-            if let Some(text) = extract_assistant_text(&value) {
+            if let Some(text) = extract_assistant_text(&value, false) {
                 assistant_text.push_str(&text);
             }
             if value.get("type").and_then(|v| v.as_str()) == Some("result") {

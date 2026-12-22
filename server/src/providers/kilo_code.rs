@@ -10,7 +10,7 @@ use super::{
 use crate::mcp::grant::McpAccess;
 use crate::mcp::wiring::McpServerSpec;
 use crate::services::ticket_attachments;
-use crate::sessions::opencode_events::{coppice_run_prompt_for, extract_result_from_text};
+use crate::sessions::opencode_events::extract_result_from_text;
 use crate::sessions::run_registry::RunStreamHandle;
 use async_trait::async_trait;
 use coppice_config::KiloCodeProviderConfig;
@@ -116,7 +116,7 @@ impl AgentProvider for KiloCodeProvider {
         );
         let mut args = contract.with_prompt(
             pinned,
-            &ticket_attachments::launch_prompt(coppice_run_prompt_for(&input.job_type), &staged),
+            &ticket_attachments::launch_prompt(&input.cli_prompt(), &staged),
         );
 
         self.push_model_arg(&mut args, &input);
@@ -184,6 +184,7 @@ impl AgentProvider for KiloCodeProvider {
         let io = RunIo {
             cancel_rx: input.cancel_rx,
             session_created_tx: input.session_created_tx,
+            stream: input.stream.clone(),
         };
 
         let exit = match run_cli(invocation, &mut handler, io).await {
@@ -450,6 +451,7 @@ mod tests {
             resume_session_id: None,
             read_only_tools: false,
             mcp: None,
+            launch_prompt: None,
         };
         assert_eq!(
             provider.model_arg(&input).as_deref(),
@@ -482,6 +484,7 @@ mod tests {
             resume_session_id: None,
             read_only_tools: false,
             mcp: None,
+            launch_prompt: None,
         };
         assert_eq!(
             provider.model_arg(&input).as_deref(),
@@ -524,6 +527,7 @@ mod tests {
             resume_session_id: None,
             read_only_tools: false,
             mcp: None,
+            launch_prompt: None,
         };
         assert_eq!(
             provider.model_arg(&input).as_deref(),
@@ -556,6 +560,7 @@ mod tests {
             resume_session_id: None,
             read_only_tools: false,
             mcp: None,
+            launch_prompt: None,
         };
         assert!(provider.model_arg(&input).is_none());
     }
@@ -616,6 +621,7 @@ mod tests {
             resume_session_id: None,
             read_only_tools: false,
             mcp: None,
+        launch_prompt: None,
         }
     }
 

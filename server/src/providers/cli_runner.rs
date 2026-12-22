@@ -120,7 +120,22 @@ pub const IDLE_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 /// the process group. Claude Code 2.1.292+ keeps running while background
 /// commands finish; the same grace covers every streaming CLI that sets
 /// `result_before_exit`. The run timeout still applies when no result arrives.
+/// Cleanup runs after the result is returned to the caller.
 pub const RESULT_EXIT_GRACE: Duration = Duration::from_secs(2);
+
+fn placeholder_success_status() -> ExitStatus {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        ExitStatusExt::from_raw(0)
+    }
+    #[cfg(not(unix))]
+    {
+        std::process::Command::new("true")
+            .status()
+            .unwrap_or_else(|_| std::process::ExitStatus::default())
+    }
+}
 
 pub trait LineHandler: Send {
     /// One parsed JSON stdout line. Non-JSON lines are logged and skipped.
@@ -170,6 +185,7 @@ pub struct LineStep {
 pub struct RunIo {
     pub cancel_rx: Option<watch::Receiver<bool>>,
     pub session_created_tx: Option<watch::Sender<String>>,
+    pub stream: Option<std::sync::Arc<crate::sessions::run_registry::RunStreamHandle>>,
 }
 
 #[derive(Debug)]
@@ -302,6 +318,9 @@ async fn run_cli_inner(
             },
         )
         .map_err(CliError::Spawn)?;
+    if let Some(stream) = &io.stream {
+        stream.note_process_started();
+    }
 
     let mut replies: Option<tokio::sync::mpsc::UnboundedSender<String>> = None;
     let stdin_task = match stdin {
@@ -488,15 +507,28 @@ async fn run_cli_inner(
     drop(replies);
     let finished = if stopped_on_result && inv.result_before_exit {
         summary.ended("result");
-        finish_after_result(
-            &mut tracked,
-            &mut cancel_rx,
-            stdin_task,
-            &mut stderr_task,
-            &stderr_tail,
-            inv.result_exit_grace.unwrap_or(RESULT_EXIT_GRACE),
-        )
-        .await
+        // The result is in. Return it now and stop the process afterwards so
+        // chat can save the reply without waiting out the exit grace.
+        // Give the stderr pump a moment to catch lines the CLI wrote with the result.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let stderr_now = stderr_tail.lock().unwrap().clone();
+        tokio::spawn(async move {
+            let _ = finish_after_result(
+                &mut tracked,
+                &mut cancel_rx,
+                stdin_task,
+                &mut stderr_task,
+                &stderr_tail,
+                inv.result_exit_grace.unwrap_or(RESULT_EXIT_GRACE),
+            )
+            .await;
+        });
+        Ok(CliExit {
+            status: placeholder_success_status(),
+            stderr_tail: stderr_now,
+            had_terminal_result: true,
+            stopped_after_result: false,
+        })
     } else {
         let status = tracked
             .wait_and_reap("run ended")
@@ -610,7 +642,12 @@ pub fn log_launch(
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or(program);
-    let line = format!("{name} {version} · flags: {}", args.join(" "));
+    let flags = args
+        .iter()
+        .map(|arg| arg.replace(['\n', '\r'], " "))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let line = format!("{name} {version} · flags: {flags}");
     tracing::info!(target: "cli_runner", "{line}");
     let Some(dir) = log_dir else {
         return;
@@ -729,6 +766,7 @@ mod tests {
                     RunIo {
                         cancel_rx: None,
                         session_created_tx: None,
+                        stream: None,
                     },
                 )
                 .await
@@ -832,6 +870,7 @@ mod tests {
         let io = RunIo {
             cancel_rx: None,
             session_created_tx: None,
+            stream: None,
         };
         run_cli(invocation, &mut NopHandler, io).await.expect("sh");
         stream

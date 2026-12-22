@@ -65,6 +65,7 @@ fn run_input(worktree: &Path) -> AgentRunInput {
         resume_session_id: None,
         read_only_tools: false,
         mcp: None,
+    launch_prompt: None,
     }
 }
 

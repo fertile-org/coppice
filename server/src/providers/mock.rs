@@ -158,6 +158,9 @@ impl AgentProvider for MockProvider {
     }
 
     async fn run(&self, input: AgentRunInput) -> Result<AgentRunResult, ProviderError> {
+        if let Some(stream) = &input.stream {
+            stream.note_process_started();
+        }
         if let (Some(stream), Some(mut cancel_rx)) = (&input.stream, input.cancel_rx.clone()) {
             crate::sessions::scripted_stream::emit_script(
                 stream,
@@ -628,6 +631,7 @@ mod tests {
             resume_session_id: None,
             read_only_tools: false,
             mcp: None,
+        launch_prompt: None,
         }
     }
 
@@ -886,6 +890,7 @@ mod tests {
                 resume_session_id: None,
                 read_only_tools: false,
                 mcp: None,
+                launch_prompt: None,
             })
             .await
             .expect("mock run");

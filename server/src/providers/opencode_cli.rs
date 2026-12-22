@@ -115,6 +115,7 @@ pub async fn run(input: AgentRunInput, spec: RunSpec<'_>) -> Result<AgentRunResu
     let io = RunIo {
         cancel_rx: input.cancel_rx,
         session_created_tx: input.session_created_tx,
+        stream: input.stream.clone(),
     };
     let exit = run_cli(invocation, &mut lines, io).await;
     lines.console.on_end();
@@ -392,25 +393,28 @@ mod tests {
             .iter()
             .all(|sid| sid.as_deref() == Some("ses_e9628f0caffeRakB0qgjIqW843")));
         let kinds: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
-        assert_eq!(
-            kinds,
-            vec![
-                "opencode.console.session",
-                "opencode.console.tool",
-                "opencode.console.tool",
-                "opencode.console.text",
-                "opencode.console.result",
-            ]
-        );
+        assert_eq!(kinds.first().copied(), Some("opencode.console.session"));
+        assert!(kinds.contains(&"opencode.console.tool"));
+        assert!(kinds.contains(&"opencode.console.text"));
+        assert_eq!(kinds.last().copied(), Some("opencode.console.result"));
         assert_eq!(events[0]["model"], "opencode-go/kimi-k2.7-code");
-        assert_eq!(events[1]["title"], "read note.txt");
-        assert_eq!(events[1]["status"], "completed");
-        assert_eq!(events[1]["output"], "1: hello from file");
-        assert_eq!(events[2]["title"], "echo hi");
-        assert_eq!(events[2]["variant"], "shell");
-        assert_eq!(events[2]["status"], "error");
-        assert_eq!(events[3]["markdown"], "Read it.");
-        assert_eq!(events[4]["contract"]["summary"], "All set");
+        let tools: Vec<_> = events
+            .iter()
+            .filter(|e| e["type"] == "opencode.console.tool")
+            .collect();
+        assert_eq!(tools[0]["title"], "read note.txt");
+        assert_eq!(tools[0]["status"], "completed");
+        assert_eq!(tools[0]["output"], "1: hello from file");
+        assert_eq!(tools[1]["title"], "echo hi");
+        assert_eq!(tools[1]["variant"], "shell");
+        assert_eq!(tools[1]["status"], "error");
+        let text = events
+            .iter()
+            .rev()
+            .find(|e| e["type"] == "opencode.console.text")
+            .unwrap();
+        assert_eq!(text["markdown"], "Read it.");
+        assert_eq!(events.last().unwrap()["contract"]["summary"], "All set");
         assert!(handler
             .text
             .ends_with(r#"{"status":"done","summary":"All set"}"#));

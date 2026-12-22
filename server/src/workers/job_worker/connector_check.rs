@@ -212,6 +212,7 @@ async fn run_check(
             resume_session_id: None,
             read_only_tools: phase.read_only_tools(connector_name),
             mcp: Some(grant.access.clone()),
+            launch_prompt: None,
         });
         let timed = tokio::time::timeout(Duration::from_secs(timeout_secs), provider_run).await;
         crate::services::run_service::record_reported_model(pool, run.id, &stream).await;

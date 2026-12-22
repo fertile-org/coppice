@@ -9,7 +9,6 @@ use super::{
     worktree_dir_from_context, AgentProvider, AgentRunInput, AgentRunResult, ProviderError,
 };
 use crate::services::ticket_attachments;
-use crate::sessions::opencode_events::coppice_run_prompt_for;
 use async_trait::async_trait;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -170,7 +169,7 @@ impl AgentProvider for AcpCliProvider {
         if self.spec.add_dir {
             args.extend(ticket_attachments::add_dir_args(&staged));
         }
-        let prompt = ticket_attachments::launch_prompt(coppice_run_prompt_for(&input.job_type), &staged);
+        let prompt = ticket_attachments::launch_prompt(&input.cli_prompt(), &staged);
         let model = super::model_flag::selected_model(input.model.as_deref()).map(str::to_string);
         let input = AgentRunInput {
             read_only_tools: read_only,
@@ -238,6 +237,7 @@ impl AcpCliModels {
             ticket_id: None,
             task_log_dir: None,
             sign_in_hint: Some(self.spec.sign_in_hint.to_string()),
+            stream: None,
         };
         let turn = AcpTurn {
             cwd: dir.path(),

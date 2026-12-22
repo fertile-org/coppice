@@ -3,12 +3,15 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Notify;
 
 #[derive(Debug)]
 pub struct WorkerPool {
     target: AtomicU32,
     active: AtomicU32,
     next_id: AtomicU32,
+    wake: Notify,
 }
 
 impl WorkerPool {
@@ -17,7 +20,22 @@ impl WorkerPool {
             target: AtomicU32::new(initial.max(1)),
             active: AtomicU32::new(0),
             next_id: AtomicU32::new(0),
+            wake: Notify::new(),
         })
+    }
+
+    /// Wake idle workers so a newly posted chat message is claimed at once.
+    pub fn wake(&self) {
+        self.wake.notify_one();
+        self.wake.notify_waiters();
+    }
+
+    /// Wait until a job is posted or the idle poll interval elapses.
+    pub async fn wait_for_work(&self) {
+        tokio::select! {
+            _ = self.wake.notified() => {}
+            _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+        }
     }
 
     pub fn target(&self) -> u32 {
@@ -69,5 +87,25 @@ impl WorkerPool {
                 Err(_) => continue,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[tokio::test]
+    async fn wake_unblocks_an_idle_waiter_before_the_poll_interval() {
+        let pool = WorkerPool::new(1);
+        let waiter = pool.clone();
+        let started = Instant::now();
+        let task = tokio::spawn(async move {
+            waiter.wait_for_work().await;
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        pool.wake();
+        task.await.expect("waiter");
+        assert!(started.elapsed() < std::time::Duration::from_millis(400));
     }
 }

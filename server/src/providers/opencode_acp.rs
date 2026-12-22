@@ -48,6 +48,7 @@ pub async fn offered_models(program: &str) -> anyhow::Result<Vec<String>> {
         ticket_id: None,
         task_log_dir: None,
         sign_in_hint: Some(SIGN_IN_HINT.to_string()),
+        stream: None,
     };
     let turn = AcpTurn {
         cwd: dir.path(),

@@ -90,21 +90,31 @@ fn fill_to_target(state: Arc<AppState>) {
         tokio::spawn(async move {
             let worker_id = format!("worker-{slot}");
             loop {
-                if let Err(err) = process_one(&state, &worker_id).await {
-                    // Prefer the anyhow chain (where the failure happened) over a bare
-                    // Display. Backtraces appear when RUST_BACKTRACE/RUST_LIB_BACKTRACE=1.
-                    tracing::error!(
-                        error = %format_job_error(&err),
-                        error_debug = ?err,
-                        backtrace = %err.backtrace(),
-                        "job worker error"
-                    );
+                match process_one(&state, &worker_id).await {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        if state.worker_pool.release_if_surplus() {
+                            tracing::info!(%worker_id, "job worker stopped after worker_count decrease");
+                            return;
+                        }
+                        state.worker_pool.wait_for_work().await;
+                        continue;
+                    }
+                    Err(err) => {
+                        // Prefer the anyhow chain (where the failure happened) over a bare
+                        // Display. Backtraces appear when RUST_BACKTRACE/RUST_LIB_BACKTRACE=1.
+                        tracing::error!(
+                            error = %format_job_error(&err),
+                            error_debug = ?err,
+                            backtrace = %err.backtrace(),
+                            "job worker error"
+                        );
+                    }
                 }
                 if state.worker_pool.release_if_surplus() {
                     tracing::info!(%worker_id, "job worker stopped after worker_count decrease");
                     return;
                 }
-                tokio::time::sleep(Duration::from_millis(500)).await;
             }
         });
     }
@@ -127,7 +137,7 @@ async fn dispatch_sign_in_follow_ups(state: &AppState, pool: &sqlx::PgPool, run:
     }
 }
 
-async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<()> {
+async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<bool> {
     let pool = state.db.as_ref().context("no db")?;
     let job_svc = JobService::new(pool);
     let (job, run, _slot) = {
@@ -137,7 +147,7 @@ async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<(
             .saturated(&state.config.agent.connectors);
         let job = job_svc.claim_next_excluding(worker_id, &excluded).await?;
         let Some(job) = job else {
-            return Ok(());
+            return Ok(false);
         };
 
         let run_svc = RunService::new(pool);
@@ -163,7 +173,7 @@ async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<(
             if crate::domain::plugin_build::is_plugin_build_job(&run.job_type) {
                 revert_plugin_build_on_fail(pool, state, run.id, &run.job_type).await;
             }
-            return Ok(());
+            return Ok(true);
         }
 
         let connector = run_svc
@@ -171,9 +181,14 @@ async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<(
             .await
             .ok()
             .flatten();
-        let slot = connector
-            .as_ref()
-            .map(|name| state.connector_slots.acquire(name));
+        // Chat turns do not take a per-connector ticket slot.
+        let slot = if run.job_type == "chat_turn" {
+            None
+        } else {
+            connector
+                .as_ref()
+                .map(|name| state.connector_slots.acquire(name))
+        };
         (job, run, slot)
     };
     let run_svc = RunService::new(pool);
@@ -300,7 +315,7 @@ async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<(
         }
     }
 
-    Ok(())
+    Ok(true)
 }
 
 const FAILED_CHAT_TURN_DETAIL_CHARS: usize = 500;
@@ -848,6 +863,7 @@ async fn execute_job(
             resume_session_id: resume,
             read_only_tools: false,
             mcp: Some(grant.access.clone()),
+        launch_prompt: None,
         }
     };
     let session_for_retry = session_created_tx.clone();
@@ -1254,6 +1270,7 @@ async fn invoke_chat_provider(
     cancel_rx: watch::Receiver<bool>,
     resume_session_id: Option<String>,
     mcp: McpAccess,
+    launch_prompt: String,
 ) -> Result<AgentRunResult, ProviderError> {
     let connector = state
         .connectors
@@ -1296,6 +1313,7 @@ async fn invoke_chat_provider(
             resume_session_id,
             read_only_tools: true,
             mcp: Some(mcp),
+            launch_prompt: Some(launch_prompt),
         })
         .await;
     // The publisher task writes `agent_runs.session_id` after the CLI emits it.
@@ -1385,12 +1403,17 @@ async fn execute_chat_turn(
     let mut chat_resume_used = false;
     let mut chat_resume_fallback = false;
 
+    let chat_turn_started = std::time::Instant::now();
+    let queue_wait_ms = (time::OffsetDateTime::now_utc() - run.created_at)
+        .whole_milliseconds()
+        .max(0) as u64;
     tracing::info!(
         run_id = %run.id,
         chat_session_id = %session_id,
         agent_id = %run.agent_id,
         cwd = %cwd_str,
         connector = connector_name,
+        queue_wait_ms,
         "chat turn started"
     );
 
@@ -1445,6 +1468,7 @@ async fn execute_chat_turn(
             cancel_rx.clone(),
             stored_resume.clone(),
             grant.access.clone(),
+            crate::sessions::opencode_events::chat_launch_prompt(&human_body, true),
         )
         .await
         {
@@ -1498,6 +1522,7 @@ async fn execute_chat_turn(
                     cancel_rx,
                     None,
                     grant.access.clone(),
+                    crate::sessions::opencode_events::chat_launch_prompt(&transcript, false),
                 )
                 .await
             }
@@ -1536,9 +1561,11 @@ async fn execute_chat_turn(
             cancel_rx,
             None,
             grant.access.clone(),
+            crate::sessions::opencode_events::chat_launch_prompt(&transcript, false),
         )
         .await
     };
+    stream.flush_console();
     grant.revoke().await;
     let provider_result = prefer_submitted_result(pool, run.id, provider_result).await;
 
@@ -1623,6 +1650,7 @@ async fn execute_chat_turn(
         .append_agent_message_with_proposals(session_id, run.id, &summary, action_metadata)
         .await
         .context("persist agent chat message")?;
+    let reply_saved = std::time::Instant::now();
 
     let finished_run = run_svc
         .finish_run(run.id, run_status, Some(cwd_str), None)
@@ -1649,6 +1677,26 @@ async fn execute_chat_turn(
     let session_id_opt = run_session_id(pool, run.id).await;
     persist_artifacts(state, &stream, run.id, connector_name, session_id_opt)?;
     state.run_streams.remove(run.id);
+
+    let timing = stream.stream_timing();
+    let turn_started = chat_turn_started;
+    let ms = |mark: Option<std::time::Instant>| {
+        mark.map(|at| at.saturating_duration_since(turn_started).as_millis() as u64)
+    };
+    tracing::info!(
+        connector = connector_name,
+        chat_resume_attempted,
+        chat_resume_used,
+        chat_resume_fallback,
+        run_id = %run.id,
+        chat_session_id = %session_id,
+        queue_wait_ms = queue_wait_ms,
+        process_start_ms = ms(timing.process_started),
+        first_text_ms = ms(timing.first_text),
+        last_text_ms = ms(timing.last_text),
+        reply_saved_ms = reply_saved.saturating_duration_since(turn_started).as_millis() as u64,
+        "chat turn timing"
+    );
 
     tracing::info!(
         connector = connector_name,

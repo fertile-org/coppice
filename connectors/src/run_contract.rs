@@ -421,6 +421,10 @@ pub const CURSOR: RunContract = RunContract {
             "Structured stdout the runner parses.",
         ),
         flag(
+            &["--stream-partial-output"],
+            "Character-level assistant deltas. Only assistant events with timestamp_ms and no model_call_id carry new text.",
+        ),
+        flag(
             &["--workspace", "{worktree}"],
             "Ticket worktree. The process cwd is the worktree as well.",
         ),
@@ -735,6 +739,7 @@ mod tests {
                 "--force",
                 "--output-format",
                 "stream-json",
+                "--stream-partial-output",
                 "--workspace",
                 "/wt",
             ]

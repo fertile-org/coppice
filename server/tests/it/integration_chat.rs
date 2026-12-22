@@ -322,6 +322,7 @@ async fn conversation_profile_starts_kilo_read_only_chat() {
             resume_session_id: None,
             read_only_tools: true,
             mcp: None,
+            launch_prompt: None,
         })
         .await
         .expect_err("missing kilo binary");

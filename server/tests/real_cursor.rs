@@ -270,6 +270,7 @@ async fn run_read_only_probe(
                 url: mcp_url,
                 token: "probe-token".into(),
             }),
+            launch_prompt: None,
         })
         .await
 }

@@ -10,6 +10,9 @@ use std::sync::Arc;
 pub struct CursorConsolePublisher {
     contract_published: bool,
     tool_names: ToolNameStyle,
+    streamed: String,
+    stream_block: u64,
+    saw_delta: bool,
 }
 
 impl CursorConsolePublisher {
@@ -17,6 +20,9 @@ impl CursorConsolePublisher {
         Self {
             contract_published: false,
             tool_names,
+            streamed: String::new(),
+            stream_block: 0,
+            saw_delta: false,
         }
     }
 
@@ -27,8 +33,17 @@ impl CursorConsolePublisher {
         match ty {
             "system" => self.handle_system(stream, value),
             "assistant" => self.handle_assistant(stream, value),
-            "tool_call" => self.handle_tool_call(stream, value),
-            "result" => self.handle_result(stream, value),
+            "tool_call" => {
+                stream.flush_console();
+                self.streamed.clear();
+                self.saw_delta = false;
+                self.stream_block += 1;
+                self.handle_tool_call(stream, value);
+            }
+            "result" => {
+                stream.flush_console();
+                self.handle_result(stream, value);
+            }
             // Ignore thinking, user, and unknown types.
             _ => {}
         }
@@ -52,6 +67,16 @@ impl CursorConsolePublisher {
     }
 
     fn handle_assistant(&mut self, stream: &Arc<RunStreamHandle>, value: &Value) {
+        let has_timestamp = value.get("timestamp_ms").is_some();
+        let has_model_call = value.get("model_call_id").is_some();
+        // With --stream-partial-output, only timestamp_ms and no model_call_id
+        // is a new delta. The other two forms repeat text already sent.
+        if has_timestamp && has_model_call {
+            return;
+        }
+        if !has_timestamp && self.saw_delta {
+            return;
+        }
         let Some(content) = value
             .get("message")
             .and_then(|m| m.get("content"))
@@ -64,9 +89,29 @@ impl CursorConsolePublisher {
                 continue;
             }
             if let Some(text) = block.get("text").and_then(|v| v.as_str()) {
-                self.publish_text(stream, text);
+                if has_timestamp {
+                    self.saw_delta = true;
+                    self.streamed.push_str(text);
+                    self.publish_stream_text(stream, &self.streamed);
+                } else {
+                    self.publish_text(stream, text);
+                }
             }
         }
+    }
+
+    fn publish_stream_text(&self, stream: &Arc<RunStreamHandle>, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        emit(
+            stream,
+            json!({
+                "type": "cursor.console.text",
+                "id": format!("cursor-{}", self.stream_block),
+                "markdown": text,
+            }),
+        );
     }
 
     fn handle_tool_call(&self, stream: &Arc<RunStreamHandle>, value: &Value) {
@@ -1173,5 +1218,43 @@ mod tests {
         assert_eq!(tools[2]["title"], "true");
         assert_eq!(tools[2]["status"], "completed");
         assert!(tools[2].get("output").is_none());
+    }
+
+    #[test]
+    fn partial_output_deltas_stream_and_flushes_are_skipped() {
+        let registry = RunStreamRegistry::new();
+        let handle = registry.register(Id::new());
+        let mut console = console();
+        for value in [
+            json!({
+                "type": "assistant",
+                "timestamp_ms": 1,
+                "message": { "content": [{ "type": "text", "text": "Hel" }] }
+            }),
+            json!({
+                "type": "assistant",
+                "timestamp_ms": 2,
+                "message": { "content": [{ "type": "text", "text": "lo" }] }
+            }),
+            json!({
+                "type": "assistant",
+                "timestamp_ms": 3,
+                "model_call_id": "call_1",
+                "message": { "content": [{ "type": "text", "text": "Hello" }] }
+            }),
+            json!({
+                "type": "assistant",
+                "message": { "content": [{ "type": "text", "text": "Hello" }] }
+            }),
+        ] {
+            console.handle_stream_json(&handle, &value);
+        }
+        handle.flush_console();
+        let texts: Vec<_> = collect_events(&handle)
+            .into_iter()
+            .filter(|e| e["type"] == "cursor.console.text")
+            .collect();
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0]["markdown"], "Hello");
     }
 }

@@ -55,6 +55,7 @@ pub struct AcpLaunch {
     pub task_log_dir: Option<PathBuf>,
     /// How to sign in, for an agent that answers "Authentication required".
     pub sign_in_hint: Option<String>,
+    pub stream: Option<std::sync::Arc<crate::sessions::run_registry::RunStreamHandle>>,
 }
 
 /// Which tool calls Coppice approves when the agent asks.
@@ -187,6 +188,9 @@ pub async fn run_turn(
                 launch.display_name
             )))
         })?;
+    if let Some(stream) = &launch.stream {
+        stream.note_process_started();
+    }
 
     let stdin = tracked.take_stdin().expect("piped stdin");
     let stdout = tracked.take_stdout().expect("piped stdout");
@@ -221,28 +225,30 @@ pub async fn run_turn(
     };
 
     let result = conn.drive(&turn, session_tx).await;
-    let stderr_lines = || std::mem::take(&mut *stderr_tail.lock().unwrap());
+    let stderr_now = stderr_tail.lock().unwrap().clone();
 
     // Closing stdin is how an ACP agent learns the client is done.
     conn.stdin.take();
-    let exited = tokio::time::timeout(EXIT_GRACE, tracked.wait_and_reap("turn ended")).await;
-    if exited.is_err() {
-        let _ = tracked.shutdown("did not exit after the turn").await;
-    }
-    if tokio::time::timeout(Duration::from_secs(2), stderr_task)
-        .await
-        .is_err()
-    {
-        tracing::debug!("acp stderr still open after the process stopped");
-    }
-    drop(secrets);
+    tokio::spawn(async move {
+        let exited = tokio::time::timeout(EXIT_GRACE, tracked.wait_and_reap("turn ended")).await;
+        if exited.is_err() {
+            let _ = tracked.shutdown("did not exit after the turn").await;
+        }
+        if tokio::time::timeout(Duration::from_secs(2), stderr_task)
+            .await
+            .is_err()
+        {
+            tracing::debug!("acp stderr still open after the process stopped");
+        }
+        drop(secrets);
+    });
 
     match result {
         Ok(mut outcome) => {
-            outcome.stderr_tail = stderr_lines();
+            outcome.stderr_tail = stderr_now;
             Ok(outcome)
         }
-        Err(err) => Err(with_stderr(err, &stderr_lines())),
+        Err(err) => Err(with_stderr(err, &stderr_now)),
     }
 }
 
