@@ -2290,6 +2290,7 @@ async fn agent_chat_turn_proposes_ticket_until_human_accepts() {
         return;
     }
 
+    std::env::set_var("MOCK_CHAT_EXPECT_DIRECT_PROMPT", "1");
     let (state, app, cookie, csrf, _env) =
         common::bootstrap_and_login_with_state_and_workers("chat_propose_ticket", |_| {}).await;
     let pool = state.db.as_ref().expect("test db");
@@ -2334,6 +2335,7 @@ async fn agent_chat_turn_proposes_ticket_until_human_accepts() {
         "Harden chat cwd resolution for unbound sessions"
     );
     assert_eq!(ticket_count(pool, &board_id).await, before + 1);
+    std::env::remove_var("MOCK_CHAT_EXPECT_DIRECT_PROMPT");
 }
 
 #[tokio::test]

@@ -172,6 +172,12 @@ impl CursorConsolePublisher {
         let Some(text) = value.get("result").and_then(|v| v.as_str()) else {
             return;
         };
+        if self.saw_delta {
+            if let Some(result) = extract_result_from_text(text.trim()) {
+                self.publish_result(stream, &result);
+            }
+            return;
+        }
         self.publish_text(stream, text);
     }
 

@@ -192,6 +192,16 @@ impl AgentProvider for MockProvider {
                     "mock forced resume failure".into(),
                 ));
             }
+            if std::env::var("MOCK_CHAT_EXPECT_DIRECT_PROMPT").as_deref() == Ok("1") {
+                let prompt = input.launch_prompt.as_deref().unwrap_or("");
+                if !prompt.contains("Make a ticket for the chat cwd hardening")
+                    || !prompt.contains("plain text")
+                {
+                    return Err(ProviderError::InvalidFixture(
+                        "expected the chat launch prompt to carry the human message".into(),
+                    ));
+                }
+            }
             if std::env::var("MOCK_CHAT_EXPECT_SLIM").as_deref() == Ok("1") {
                 let body =
                     std::fs::read_to_string(&input.context_path).map_err(ProviderError::Io)?;
@@ -229,6 +239,9 @@ impl AgentProvider for MockProvider {
         let outputs = run_tool_calls(&input, &tool_calls).await?;
         Self::append_tool_output(&input, &outputs)?;
         wait_after_tool_calls(&input, delay_ms).await?;
+        if let Some(stream) = &input.stream {
+            stream.note_result_ready();
+        }
         Ok(result)
     }
 }
@@ -258,18 +271,15 @@ fn take_scratch_writes(value: &mut serde_json::Value) -> Result<ScratchWrites, P
         return Ok(ScratchWrites::Paths(Vec::new()));
     };
     if raw.is_array() {
-        let paths: Vec<String> = serde_json::from_value(raw).map_err(|err| {
-            ProviderError::InvalidFixture(format!("writeScratchFiles: {err}"))
-        })?;
+        let paths: Vec<String> = serde_json::from_value(raw)
+            .map_err(|err| ProviderError::InvalidFixture(format!("writeScratchFiles: {err}")))?;
         return Ok(ScratchWrites::Paths(paths));
     }
     if let Some(map) = raw.as_object() {
         let mut contents = Vec::with_capacity(map.len());
         for (path, body) in map {
             let text = body.as_str().ok_or_else(|| {
-                ProviderError::InvalidFixture(format!(
-                    "writeScratchFiles[{path}] must be a string"
-                ))
+                ProviderError::InvalidFixture(format!("writeScratchFiles[{path}] must be a string"))
             })?;
             contents.push((path.clone(), text.to_string()));
         }
@@ -302,7 +312,9 @@ fn assert_rel_path<'a>(rel: &'a str, label: &str) -> Result<&'a std::path::Path,
             .components()
             .any(|component| matches!(component, std::path::Component::ParentDir))
     {
-        return Err(ProviderError::InvalidFixture(format!("{label} path `{rel}`")));
+        return Err(ProviderError::InvalidFixture(format!(
+            "{label} path `{rel}`"
+        )));
     }
     Ok(rel_path)
 }
@@ -631,7 +643,7 @@ mod tests {
             resume_session_id: None,
             read_only_tools: false,
             mcp: None,
-        launch_prompt: None,
+            launch_prompt: None,
         }
     }
 

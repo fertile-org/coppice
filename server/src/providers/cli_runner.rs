@@ -120,22 +120,10 @@ pub const IDLE_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 /// the process group. Claude Code 2.1.292+ keeps running while background
 /// commands finish; the same grace covers every streaming CLI that sets
 /// `result_before_exit`. The run timeout still applies when no result arrives.
-/// Cleanup runs after the result is returned to the caller.
+/// The caller is notified when the result arrives, then this wait finishes
+/// before [`run_cli`] returns so worktree git, session resume, and token
+/// revoke cannot overlap a still-running CLI.
 pub const RESULT_EXIT_GRACE: Duration = Duration::from_secs(2);
-
-fn placeholder_success_status() -> ExitStatus {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        ExitStatusExt::from_raw(0)
-    }
-    #[cfg(not(unix))]
-    {
-        std::process::Command::new("true")
-            .status()
-            .unwrap_or_else(|_| std::process::ExitStatus::default())
-    }
-}
 
 pub trait LineHandler: Send {
     /// One parsed JSON stdout line. Non-JSON lines are logged and skipped.
@@ -507,28 +495,19 @@ async fn run_cli_inner(
     drop(replies);
     let finished = if stopped_on_result && inv.result_before_exit {
         summary.ended("result");
-        // The result is in. Return it now and stop the process afterwards so
-        // chat can save the reply without waiting out the exit grace.
-        // Give the stderr pump a moment to catch lines the CLI wrote with the result.
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        let stderr_now = stderr_tail.lock().unwrap().clone();
-        tokio::spawn(async move {
-            let _ = finish_after_result(
-                &mut tracked,
-                &mut cancel_rx,
-                stdin_task,
-                &mut stderr_task,
-                &stderr_tail,
-                inv.result_exit_grace.unwrap_or(RESULT_EXIT_GRACE),
-            )
-            .await;
-        });
-        Ok(CliExit {
-            status: placeholder_success_status(),
-            stderr_tail: stderr_now,
-            had_terminal_result: true,
-            stopped_after_result: false,
-        })
+        if let Some(stream) = &io.stream {
+            stream.flush_console();
+            stream.note_result_ready();
+        }
+        finish_after_result(
+            &mut tracked,
+            &mut cancel_rx,
+            stdin_task,
+            &mut stderr_task,
+            &stderr_tail,
+            inv.result_exit_grace.unwrap_or(RESULT_EXIT_GRACE),
+        )
+        .await
     } else {
         let status = tracked
             .wait_and_reap("run ended")
@@ -578,8 +557,10 @@ async fn finish_after_result(
     };
     match outcome {
         AfterResult::Cancelled => {
-            let _ = tracked.shutdown("cancelled").await;
-            Err(CliError::Cancelled)
+            // The result is already in. Stop the process, then still report
+            // the delivered result so chat can keep the reply.
+            let status = tracked.shutdown("cancelled").await.map_err(CliError::Io)?;
+            finish_ok(stdin_task, stderr_task, stderr_tail, status, true, true).await
         }
         AfterResult::Exited(status) => {
             finish_ok(stdin_task, stderr_task, stderr_tail, status, true, false).await
@@ -842,12 +823,14 @@ mod tests {
 
     /// Prints `fixture` from `fixtures/claude-code/` as a CLI would, with usage
     /// read in `format`.
-    async fn replay(fixture: &str, format: coppice_connectors::UsageFormat) -> Arc<RunStreamHandle> {
+    async fn replay(
+        fixture: &str,
+        format: coppice_connectors::UsageFormat,
+    ) -> Arc<RunStreamHandle> {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../fixtures/claude-code")
             .join(fixture);
-        let stream = crate::sessions::run_registry::RunStreamRegistry::new()
-            .register(Id::new());
+        let stream = crate::sessions::run_registry::RunStreamRegistry::new().register(Id::new());
         let usage = super::super::usage::UsageHook::new(
             stream.clone(),
             format,

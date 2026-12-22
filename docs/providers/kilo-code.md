@@ -87,9 +87,10 @@ Start at **System → Connectors** (admin): it shows whether `kilo` is found, wh
 Coppice spawns roughly:
 
 ```text
-kilo run --format json --auto --dir <worktree> "<prompt>" --model <provider>/<model>
+kilo run --format json --auto --dir <worktree> --model <provider>/<model>
+# prompt on stdin
 # later chat turn
-kilo run --format json --auto --agent ask --dir <worktree> "<prompt>" --session <id>
+kilo run --format json --auto --agent ask --dir <worktree> --session <id>
 ```
 
 with the process cwd set to the worktree. Stdout JSON events are parsed defensively (OpenCode-derived shapes); assistant text is scanned for Coppice’s JSON result contract. A result ends the run even if the process is still alive.

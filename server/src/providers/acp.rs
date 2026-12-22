@@ -229,29 +229,10 @@ pub async fn run_turn(
     // Closing stdin is how an ACP agent learns the client is done.
     conn.stdin.take();
     if result.is_ok() {
-        // The turn finished. Return it now and stop the process afterwards.
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        let stderr_now = stderr_tail.lock().unwrap().clone();
-        tokio::spawn(async move {
-            let exited = tokio::time::timeout(EXIT_GRACE, tracked.wait_and_reap("turn ended")).await;
-            if exited.is_err() {
-                let _ = tracked.shutdown("did not exit after the turn").await;
-            }
-            if tokio::time::timeout(Duration::from_secs(2), stderr_task)
-                .await
-                .is_err()
-            {
-                tracing::debug!("acp stderr still open after the process stopped");
-            }
-            drop(secrets);
-        });
-        return match result {
-            Ok(mut outcome) => {
-                outcome.stderr_tail = stderr_now;
-                Ok(outcome)
-            }
-            Err(err) => Err(err),
-        };
+        if let Some(stream) = &launch.stream {
+            stream.flush_console();
+            stream.note_result_ready();
+        }
     }
 
     let exited = tokio::time::timeout(EXIT_GRACE, tracked.wait_and_reap("turn ended")).await;

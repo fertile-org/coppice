@@ -1,5 +1,5 @@
-use crate::domain::Id;
 use crate::domain::usage::{UsageEvent, UsageSnapshot, UsageTracker};
+use crate::domain::Id;
 use crate::providers::usage::{reader_for, ProcessContext, UsageReader};
 use crate::sessions::run_artifact_log::RunArtifactLog;
 use crate::sessions::LiveMessage;
@@ -35,6 +35,9 @@ pub struct RunStreamHandle {
     self_weak: Mutex<Weak<RunStreamHandle>>,
     coalesce: Mutex<ConsoleCoalesce>,
     timing: Mutex<StreamTiming>,
+    /// Set when the connector has a terminal result or final text, before
+    /// process cleanup finishes.
+    result_ready_tx: watch::Sender<bool>,
 }
 
 #[derive(Default)]
@@ -150,6 +153,16 @@ impl RunStreamHandle {
 
     pub fn stream_timing(&self) -> StreamTiming {
         *self.timing.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The turn's result or final text is in. Chat can save the reply while
+    /// the CLI is still shutting down.
+    pub fn note_result_ready(&self) {
+        let _ = self.result_ready_tx.send(true);
+    }
+
+    pub fn subscribe_result_ready(&self) -> watch::Receiver<bool> {
+        self.result_ready_tx.subscribe()
     }
 
     fn note_text(&self) {
@@ -419,6 +432,7 @@ impl RunStreamRegistry {
         let (reported_tx, _) = watch::channel(String::new());
         let (usage_tx, _) = watch::channel(None);
         let (snapshot_version, _) = watch::channel(0);
+        let (result_ready_tx, _) = watch::channel(false);
         let artifact_log = self.artifacts.as_ref().map(|(dir, max_bytes)| {
             RunArtifactLog::start(
                 std::path::Path::new(dir)
@@ -442,6 +456,7 @@ impl RunStreamRegistry {
             self_weak: Mutex::new(Weak::new()),
             coalesce: Mutex::new(ConsoleCoalesce::default()),
             timing: Mutex::new(StreamTiming::default()),
+            result_ready_tx,
         });
         *handle.self_weak.lock().unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(&handle);
         self.inner.insert(run_id, handle.clone());

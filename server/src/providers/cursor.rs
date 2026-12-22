@@ -1,10 +1,10 @@
 use super::cli_runner::{
-    log_launch, run_cli, run_log_dir, CliError, CliExit, CliInvocation, LineHandler, LineStep,
-    RunIo,
+    log_launch, run_cli_with_stdin, run_log_dir, CliError, CliExit, CliInvocation, LineHandler,
+    LineStep, RunIo,
 };
-use super::usage::UsageHook;
 use super::cli_version;
 use super::cursor_console::CursorConsolePublisher;
+use super::usage::UsageHook;
 use super::{
     artifacts_path, mcp_unavailable, worktree_dir_from_context, AgentProvider, AgentRunInput,
     AgentRunResult, ProviderError,
@@ -51,6 +51,7 @@ impl AgentProvider for CursorProvider {
             input.artifacts_dir.as_deref(),
             input.ticket_id.as_deref(),
         );
+        let prompt = ticket_attachments::launch_prompt(&input.cli_prompt(), &staged);
         let mut args = cursor_cli_args(
             &worktree,
             input.read_only_tools,
@@ -58,10 +59,6 @@ impl AgentProvider for CursorProvider {
             input.model.as_deref(),
             input.resume_session_id.as_deref(),
             Some(version.as_str()),
-            &ticket_attachments::launch_prompt(
-                &input.cli_prompt(),
-                &staged,
-            ),
         );
         args.extend(ticket_attachments::add_dir_args(&staged));
 
@@ -137,7 +134,7 @@ impl AgentProvider for CursorProvider {
             stderr_tail,
             had_terminal_result,
             stopped_after_result: _,
-        } = match run_cli(invocation, &mut handler, io).await {
+        } = match run_cli_with_stdin(invocation, Some(prompt), &mut handler, io).await {
             Ok(exit) => exit,
             Err(CliError::Spawn(err)) => {
                 return Err(ProviderError::Io(std::io::Error::new(
@@ -303,13 +300,12 @@ fn cursor_cli_args(
     model: Option<&str>,
     resume_session_id: Option<&str>,
     version: Option<&str>,
-    prompt: &str,
 ) -> Vec<String> {
     let contract = coppice_connectors::get(coppice_connectors::CURSOR)
         .expect("cursor descriptor")
         .run_contract;
     let worktree_arg = worktree.display().to_string();
-    let pinned = contract.argv(&coppice_connectors::LaunchSubst {
+    let mut args = contract.argv(&coppice_connectors::LaunchSubst {
         read_only: read_only_tools,
         plan,
         worktree: &worktree_arg,
@@ -317,7 +313,6 @@ fn cursor_cli_args(
         port: "",
         version,
     });
-    let mut args = contract.with_prompt(pinned, prompt);
     crate::providers::model_flag::push_model_flag(&mut args, "--model", model);
     if let Some(sid) = resume_session_id {
         if !sid.is_empty() {
@@ -610,7 +605,7 @@ mod tests {
     use crate::domain::Id;
 
     use super::*;
-    use crate::sessions::opencode_events::{coppice_run_prompt, extract_result_from_text};
+    use crate::sessions::opencode_events::extract_result_from_text;
     use std::path::PathBuf;
 
     fn fixtures_root() -> PathBuf {
@@ -626,25 +621,22 @@ mod tests {
             Some("auto"),
             None,
             None,
-            coppice_run_prompt(),
         );
         assert!(args.windows(2).any(|w| w == ["--mode", "ask"]));
         assert!(!args.iter().any(|a| a == "--force"));
         assert!(args.windows(2).any(|w| w == ["--model", "auto"]));
+        assert!(
+            !args
+                .iter()
+                .any(|arg| arg.contains("Read .agent/context.md")),
+            "chat prompt must stay off argv: {args:?}"
+        );
     }
 
     #[test]
     fn blank_model_omits_model_flag_from_launched_command() {
         for model in [None, Some(""), Some("   ")] {
-            let args = cursor_cli_args(
-                Path::new("/tmp/wt"),
-                false,
-                false,
-                model,
-                None,
-                None,
-                coppice_run_prompt(),
-            );
+            let args = cursor_cli_args(Path::new("/tmp/wt"), false, false, model, None, None);
             assert!(
                 args.iter().all(|arg| arg != "--model" && arg != "-m"),
                 "model {model:?} launched {args:?}"
@@ -661,7 +653,6 @@ mod tests {
             None,
             Some("sess-1"),
             None,
-            coppice_run_prompt(),
         );
         assert!(args.iter().any(|a| a == "--force"));
         assert!(!args.windows(2).any(|w| w == ["--mode", "ask"]));
@@ -670,15 +661,7 @@ mod tests {
 
     #[test]
     fn plan_runs_use_ask_mode_without_force() {
-        let args = cursor_cli_args(
-            Path::new("/tmp/plan"),
-            true,
-            true,
-            None,
-            None,
-            None,
-            coppice_run_prompt(),
-        );
+        let args = cursor_cli_args(Path::new("/tmp/plan"), true, true, None, None, None);
         assert!(args.windows(2).any(|w| w == ["--mode", "ask"]));
         assert!(!args.windows(2).any(|w| w == ["--mode", "plan"]));
         assert!(!args.iter().any(|a| a == "--force"));
@@ -777,7 +760,7 @@ mod tests {
             resume_session_id: None,
             read_only_tools: false,
             mcp: None,
-        launch_prompt: None,
+            launch_prompt: None,
         }
     }
 

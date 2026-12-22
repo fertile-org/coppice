@@ -1,9 +1,9 @@
-use crate::domain::Id;
 use super::models::{ModelInfo, ModelListCache};
 use super::{
     mcp_unavailable, run_dir, worktree_dir_from_context, AgentProvider, AgentRunInput,
     AgentRunResult, ProviderError,
 };
+use crate::domain::Id;
 use crate::services::ticket_attachments;
 use crate::sessions::opencode_client::OpenCodeClient;
 use crate::sessions::opencode_run_server::{opencode_run_config, OpenCodeRunServers};
@@ -175,6 +175,9 @@ impl AgentProvider for OpenCodeProvider {
             .start(&key, &config_path, env, input.ticket_id.as_deref())
             .await
             .map_err(|err| ProviderError::Io(std::io::Error::other(format!("{err:#}"))))?;
+        if let Some(stream) = &input.stream {
+            stream.note_process_started();
+        }
 
         let client = OpenCodeClient::with_run_timeout(lease.base_url(), run_timeout);
         let result = client
@@ -243,7 +246,7 @@ mod tests {
                 url: "http://127.0.0.1:5000/mcp".into(),
                 token: "super-secret-run-token".into(),
             }),
-        launch_prompt: None,
+            launch_prompt: None,
         }
     }
 

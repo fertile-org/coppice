@@ -146,6 +146,7 @@ export function splitConsoleStream(
 ): LiveStreamChannels {
   const visible = entries.filter((entry) => entry.kind !== 'session');
   const thinkingParts: string[] = [];
+  const preResultText: string[] = [];
   const postResultText: string[] = [];
   let seenResult = false;
   let resultSummary = '';
@@ -157,7 +158,7 @@ export function splitConsoleStream(
     }
     if (entry.kind === 'text') {
       if (seenResult) postResultText.push(entry.markdown);
-      else thinkingParts.push(entry.markdown);
+      else preResultText.push(entry.markdown);
       continue;
     }
     if (entry.kind === 'result') {
@@ -175,8 +176,17 @@ export function splitConsoleStream(
     }
   }
 
+  // Ordinary chat answers stream as plain text and never emit a result event.
+  // Once result_submit lands, earlier text is progress and the summary is the reply.
+  if (!seenResult) {
+    return {
+      thinkingText: thinkingParts.join('\n\n').trim(),
+      replyText: preResultText.join('\n\n').trim(),
+    };
+  }
+
   return {
-    thinkingText: thinkingParts.join('\n\n').trim(),
+    thinkingText: [...thinkingParts, ...preResultText].join('\n\n').trim(),
     // Prefer result/continued summary when both summary and post-result text exist.
     replyText: (resultSummary || postResultText.join('\n\n')).trim(),
   };

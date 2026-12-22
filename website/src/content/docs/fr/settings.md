@@ -96,7 +96,7 @@ Ids : `claude-code`, `codex`, `cursor`, `opencode`, `kilo-code`, `copilot`, `q
 | `enabled` | bool | non défini : activé si la CLI est connectée | Active ou désactive le connecteur. |
 | `model_providers` | list of strings | `[]` | Fournisseurs de modèles pour ce connecteur. Remplis quand vous l’activez. |
 | `run_timeout_secs` | integer | `1800` pour tous les connecteurs | Secondes avant qu’un lancement sur ce connecteur échoue. |
-| `max_concurrent_runs` | integer | `2` | Nombre de tâches que ce connecteur peut exécuter en même temps. Les autres restent en file et partent de la plus ancienne. En dessous de 1, vaut 1. |
+| `max_concurrent_runs` | integer | `2` | Nombre de tickets que ce connecteur peut exécuter en même temps. Les tours de chat ne comptent pas dans cette limite. Les tickets en trop restent en file et partent du plus ancien. En dessous de 1, vaut 1. |
 | `command` | string | `cursor-agent` (Cursor), `codex`, `opencode`, `kilo`, `copilot`, `qwen`, `kimi`, `grok` | Le binaire de CLI à lancer. Claude Code lance toujours `claude` et n’a pas de `command`. |
 
 OpenCode uniquement :

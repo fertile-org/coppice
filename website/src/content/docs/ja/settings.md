@@ -96,7 +96,7 @@ ID：`claude-code`、`codex`、`cursor`、`opencode`、`kilo-code`、`copilot`�
 | `enabled` | bool | 未設定：CLI がサインイン済みならオン | コネクタをオンまたはオフにします。 |
 | `model_providers` | list of strings | `[]` | このコネクタのモデルプロバイダー。オンにしたときに入力されます。 |
 | `run_timeout_secs` | integer | すべてのコネクタで `1800` | このコネクタでの実行が失敗とみなされるまでの秒数。 |
-| `max_concurrent_runs` | integer | `2` | このコネクタが同時に動かせるジョブ数。超過分は queued のまま、空きが出たら古い順に始まります。1 未満は 1 です。 |
+| `max_concurrent_runs` | integer | `2` | このコネクタが同時に動かせるチケットジョブ数。チャットのターンはこの上限に数えません。超過分は queued のまま、空きが出たら古い順に始まります。1 未満は 1 です。 |
 | `command` | string | `cursor-agent`（Cursor）、`codex`、`opencode`、`kilo`、`copilot`、`qwen`、`kimi`、`grok` | 実行する CLI のバイナリ。Claude Code は常に `claude` を実行し、`command` はありません。 |
 
 OpenCode のみ：

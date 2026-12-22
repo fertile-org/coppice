@@ -431,7 +431,10 @@ pub const CURSOR: RunContract = RunContract {
     ],
     process_cwd_is_worktree: true,
     result_before_exit: true,
-    prompt: PromptPlace::AfterDashP,
+    // `-p` is print mode. The prompt goes on stdin so chat text stays off argv
+    // and out of the run log. Cursor reads stdin to EOF when no prompt argument
+    // is present.
+    prompt: PromptPlace::None,
     // Planning uses read-only `--mode ask`, like chat. Native `--mode plan`
     // often ends on createPlan without `result_submit`.
     plan_mode: None,
@@ -459,7 +462,8 @@ pub const KILO_CODE: RunContract = RunContract {
     )],
     process_cwd_is_worktree: true,
     result_before_exit: true,
-    prompt: PromptPlace::Append,
+    // `kilo run` reads a missing positional message from stdin.
+    prompt: PromptPlace::None,
     plan_mode: Some(&["--auto", "--agent", "plan"]),
     thinking_level: None,
 };
@@ -652,7 +656,10 @@ mod tests {
     fn claude_read_only_omits_the_mode_on_old_or_unknown_versions() {
         for version in [Some("2.1.284"), None] {
             let argv = CLAUDE_CODE.argv(&subst(version, true));
-            assert!(!argv.iter().any(|arg| arg == "--permission-mode"), "{version:?}");
+            assert!(
+                !argv.iter().any(|arg| arg == "--permission-mode"),
+                "{version:?}"
+            );
         }
         // Write runs keep bypassPermissions whatever the version.
         let argv = CLAUDE_CODE.argv(&subst(None, false));
@@ -734,7 +741,6 @@ mod tests {
             write,
             [
                 "-p",
-                "PROMPT",
                 "--trust",
                 "--force",
                 "--output-format",
@@ -744,6 +750,7 @@ mod tests {
                 "/wt",
             ]
         );
+        assert!(!write.iter().any(|arg| arg == "PROMPT"));
         let read_only = CURSOR.argv(&subst(None, true));
         assert!(read_only.windows(2).any(|w| w == ["--mode", "ask"]));
         assert!(!read_only.iter().any(|a| a == "--force"));
@@ -753,12 +760,10 @@ mod tests {
     }
 
     #[test]
-    fn kilo_appends_prompt_and_pins_dir() {
+    fn kilo_keeps_the_prompt_off_argv_and_pins_dir() {
         let argv = KILO_CODE.with_prompt(KILO_CODE.argv(&subst(None, false)), "PROMPT");
-        assert_eq!(
-            argv,
-            ["run", "--format", "json", "--auto", "--dir", "/wt", "PROMPT"]
-        );
+        assert_eq!(argv, ["run", "--format", "json", "--auto", "--dir", "/wt"]);
+        assert!(!argv.iter().any(|arg| arg == "PROMPT"));
     }
 
     #[test]
