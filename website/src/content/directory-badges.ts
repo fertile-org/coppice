@@ -41,4 +41,13 @@ export const DIRECTORY_BADGES: readonly DirectoryBadge[] = [
     width: 200,
     height: 58,
   },
+  {
+    id: 'macbase',
+    href: 'https://macbase.app/apps/coppice?ref=badge',
+    alt: 'Coppice is featured on MacBase',
+    src: 'https://macbase.app/badge/featured-on-macbase-dark.svg',
+    srcLight: 'https://macbase.app/badge/featured-on-macbase.svg',
+    width: 313,
+    height: 100,
+  },
 ];
