@@ -5,7 +5,8 @@ metaTitle: "Settings Reference: config.toml"
 description: "Every field in the Coppice config.toml, with its type and default: logs, storage, agents and connectors, workflow, knowledge, git, plugins, MCP and keys."
 ---
 
-# Settings reference
+import DocsCallout from '../../components/docs/DocsCallout.astro';
+import DocsNextLinks from '../../components/docs/DocsNextLinks.astro';
 
 Coppice keeps its settings in one file, `config.toml`:
 
@@ -19,6 +20,7 @@ On Linux, if `XDG_CONFIG_HOME` is set, the file is at `$XDG_CONFIG_HOME/Coppice/
 A folder setting can be relative, like `./worktrees`. It then starts at the folder that holds `config.toml`. A path that starts with `~/` starts at your home folder.
 
 ## Edit it in the app
+
 Open **System → Settings** in the sidebar. It lists every setting below, grouped like this page, with a search box.
 
 - If your file doesn't include a setting, the page shows that setting's default. Edits stay on the page until you click **Save** on the fixed bar at the bottom. **Discard** clears those edits.
@@ -36,20 +38,28 @@ The Settings page remembers which mode you used last. TOML mode still saves the 
 You can also edit the file in any text editor. Your edits survive upgrades.
 
 ## Updates
+
 Open **System → Updates** to see your version and choose **Check for updates**. **Automatic updates** is on by default. Turn it off, and Coppice stops checking for new versions in the background.
 
 This switch isn't in `config.toml`. Coppice saves it as `automaticUpdates` in `update-settings.json`, in the same folder.
 
 ## Replace keys
 
-If you shared a backup, make new keys and a new admin password. Saved tokens keep working, and everyone is signed out.
-
 Open **System → Backup → Replace keys**, enter the new admin password, and confirm.
 
+<DocsCallout tone="warning" title="After a shared backup">
+  If you shared a backup, make new keys and a new admin password. Saved tokens keep working, and everyone is signed out.
+</DocsCallout>
+
 ## Logs
+
 Admins can open **System → Logs** to filter and live-tail server, request, agent run and database logs. Each run has a **View logs** link.
 
-**Export logs** saves the lines that match your current filters as `coppice-logs.zip`. Coppice removes the tokens and keys it knows about, but check the file before you share it.
+**Export logs** saves the lines that match your current filters as `coppice-logs.zip`.
+
+<DocsCallout title="Before you share logs">
+  Coppice removes the tokens and keys it knows about, but check the file before you share it.
+</DocsCallout>
 
 **Report a problem** opens a new GitHub issue with your Coppice version filled in. Say what happened and what you expected, then attach the zip from **Export logs**.
 
@@ -73,6 +83,7 @@ Each day's log is split into files of up to 32 MiB, and every file counts toward
 | `run_console_max_bytes` | integer | `67108864` | Most bytes one run keeps for its console, and the same again for its terminal log. The oldest part goes first. Changing it needs a restart. |
 
 ## Connectors
+
 A CLI that Coppice finds is on by default, unless its sign-in check says you're signed out. You only need a line to turn one off:
 
 ```toml
@@ -202,3 +213,23 @@ Each key is a command id from [Keyboard shortcuts](/docs/shortcuts). Your keys r
 ```
 
 `Mod` is Cmd on macOS and Ctrl on Linux and WSL. A sequence is written `G then B`. Several keys for one command are separated with ` or `, or written as a list. Save applies the change without a restart. A shortcut Coppice can't read, an unknown command id, a key another command already has, or a key that belongs to the browser or the system is skipped. That command keeps its default, and Settings explains why.
+
+<DocsNextLinks
+  links={[
+    {
+      href: '/docs/shortcuts',
+      title: 'Keyboard shortcuts',
+      description: 'Default keys for the board, tickets, and review',
+    },
+    {
+      href: '/docs/backup',
+      title: 'Backup data',
+      description: 'Back up, move, and replace keys',
+    },
+    {
+      href: '/docs/providers',
+      title: 'Providers',
+      description: 'Supported agent CLIs and how sign-in works',
+    },
+  ]}
+/>

@@ -1352,18 +1352,18 @@ palette.open = \"Mod+P\"
             );
         }
         let shortcuts =
-            std::fs::read_to_string(root.join("website/src/pages/docs/shortcuts.md")).unwrap();
+            std::fs::read_to_string(root.join("website/src/pages/docs/shortcuts.mdx")).unwrap();
         assert!(shortcuts.contains(
             "If a shortcut can't be read, names an unknown command, uses a key another command already has, or belongs to the browser or the system, that command keeps its default. Settings explains why. The shortcut help overlay, the Keyboard shortcuts page, and the command palette show the keys that are in effect."
         ));
         let settings =
-            std::fs::read_to_string(root.join("website/src/pages/docs/settings.md")).unwrap();
+            std::fs::read_to_string(root.join("website/src/pages/docs/settings.mdx")).unwrap();
         assert!(settings.contains(
             "A shortcut Coppice can't read, an unknown command id, a key another command already has, or a key that belongs to the browser or the system is skipped. That command keeps its default, and Settings explains why."
         ));
         assert!(
             !settings.contains("are rejected"),
-            "settings.md still says keybindings are rejected"
+            "settings.mdx still says keybindings are rejected"
         );
     }
 }

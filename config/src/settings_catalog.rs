@@ -3,7 +3,7 @@
 //! A key missing from the file shows its default. Defaults come from
 //! [`AppConfig`]'s own defaults, so they cannot drift from what the server
 //! uses. Descriptions follow the settings reference
-//! (`website/src/pages/docs/settings.md`).
+//! (`website/src/pages/docs/settings.mdx`).
 
 use serde::Serialize;
 use toml::Value;

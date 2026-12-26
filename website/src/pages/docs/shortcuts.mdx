@@ -5,7 +5,7 @@ metaTitle: "Keyboard Shortcuts"
 description: "Use Coppice from the keyboard: move around the board, open and move tickets, review diffs without the mouse, and set your own custom shortcuts."
 ---
 
-# Keyboard shortcuts
+import DocsNextLinks from '../../components/docs/DocsNextLinks.astro';
 
 Press `?` anywhere to see every shortcut, or open **Help → Keyboard shortcuts** in the sidebar (or the desktop **Help** menu). Shortcuts are grouped as **Navigate**, **Tickets**, and **Review**. Change shortcuts in Settings. The same Help menu also opens Documentation in your browser and **About Coppice** in the app.
 
@@ -111,3 +111,23 @@ If a shortcut can't be read, names an unknown command, uses a key another comman
 ```
 
 Open **Settings**, edit the file, and choose **Save**. The new keys show in the shortcut help, the Keyboard shortcuts page, and the command palette without a restart.
+
+<DocsNextLinks
+  links={[
+    {
+      href: '/docs/settings',
+      title: 'Settings',
+      description: 'Every field in config.toml',
+    },
+    {
+      href: '/docs/concepts',
+      title: 'Concepts',
+      description: 'How a ticket moves from Backlog to Done, and what each agent does',
+    },
+    {
+      href: '/docs/getting-started',
+      title: 'Getting started',
+      description: 'Sign in to one agent CLI and run your first ticket',
+    },
+  ]}
+/>
