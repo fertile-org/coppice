@@ -1,35 +1,35 @@
 ---
 layout: ../../layouts/Docs.astro
 title: FAQ
-metaTitle: "Coppice FAQ: Beta, Docker, Windows and Merging"
-description: "Is Coppice production-ready? Do you need Docker or an account? Will agents merge without you? Answers about the Beta, Windows, conflicts and more."
+metaTitle: "Coppice FAQ: Agents, Plans, Review, Pricing"
+description: "Run Claude Code, Codex, Cursor and 6 more CLIs on one board. Approve the plan, review the diff, and keep the subscriptions you already pay for."
 ---
 
 # FAQ
 
-## Is Coppice production-ready?
-No, not yet. Coppice is in beta, for early users who want a local agent board with real human gates. Agents run with your local permissions.
+## Can I run several agent CLIs on one board?
+Yes. Coppice runs Claude Code, Codex, Cursor, and 6 more CLIs on one board: OpenCode, Kilo Code, GitHub Copilot, Qwen Code, Kimi Code, and Grok. Several tickets can run at the same time. See [Providers](/docs/providers) for the list.
 
-## Do I need Docker or an account?
-No. Download the desktop app, open it, and work. No Docker, no server setup, no Coppice account.
+## Do parallel tickets share one checkout?
+No. Each ticket gets its own git worktree, so agents work on separate branches and leave your main checkout alone. You can follow a run on the ticket while it happens.
 
-## Is this a Jira / Linear replacement?
-No. Coppice is a board for driving coding agents, not a full company issue tracker.
+## Can planning, coding, and review use different models?
+Yes. Each agent has a role, such as PM, Technical Lead, or Backend Engineer, and runs on one CLI. You pick the model for that agent, so the agent that writes the plan and the agent that writes the code can use different CLIs or models.
 
-## Is this a cloud coding agent?
-No. Agents run via CLIs on your machine, on your repos. A cloud agent service hands the work to someone else's computer. Coppice keeps the work on your machine. You start the work, and you accept every change.
+## Do I approve a plan before code is written?
+Yes. Press **Run agent**, and your PM agent writes a plan. The ticket waits in Plan Review until you approve that plan or ask for changes. Planning does not change the ticket's code.
 
-## Will agents merge without me?
-No. Human Review is the gate. You open the diff and decide.
+## Can I skip planning for a small task?
+Yes. Turn on **Skip planning** on the ticket, and it goes from Backlog straight to Ready. Use that when the change is small enough that you do not need a written plan first.
 
-## What happens if a ticket's changes conflict with main?
-Coppice stops before merging and leaves main untouched. It lists the files that conflict. The ticket stays in Done until you choose **Ask [agent] to resolve**, which sends it back to In Progress. You then accept it again in Human Review before it merges.
+## How do I review an agent's change?
+Agents build, review, and test the change on the ticket's branch. When the work is ready, you open the git diff in Coppice. You can comment on any line and send that feedback back to the agent.
 
-## What about “set and forget” autopilots?
-That is not Coppice's product. Coppice is for managing agents: you start the work, and you accept every change.
+## Does Accept merge the change?
+No. **Accept** and **Merge…** are separate steps. After you accept, you choose when to merge. If files conflict with main, Coppice leaves main untouched and lists the conflicting files.
 
-## Windows?
-Windows 11 should be able to run the Linux x64 build through WSL, but we haven't tested it yet. See [Windows 11 (through WSL)](/docs/install#windows-11-through-wsl). If you try it, please [tell us how it went on GitHub](https://github.com/fertile-org/coppice/issues). A native Windows app isn't planned for this beta.
+## Is Coppice free?
+Yes. Coppice is free and open source under the Apache-2.0 license. You do not need a Coppice account or a new Coppice subscription. It uses the coding CLIs you already run, with the subscriptions or API keys those CLIs already have.
 
-## Where do contributors look?
-Architecture, development, and testing docs stay in the [GitHub repo](https://github.com/fertile-org/coppice/tree/main/docs). This site is for using Coppice.
+## Which platforms does Coppice run on?
+Coppice is a desktop app that runs locally on your machine. Official packages are a macOS `.dmg` and a Linux `.deb`. On Windows 11, you can run the Linux build through WSL. See [Install](/docs/install).

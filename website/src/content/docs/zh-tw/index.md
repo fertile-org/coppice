@@ -15,7 +15,7 @@ Coppice 把一組程式設計代理放在同一塊看板上。把工作排成工
 | [核心概念](/docs/concepts) | 工單如何從 Backlog 走到 Done，以及各由誰負責 |
 | [提供商](/docs/providers) | Coppice 能呼叫哪些代理 CLI |
 | [外掛](/docs/plugins) | 為代理提供技能和 MCP 工具 |
-| [常見問題](/docs/faq) | Beta 的範圍、後續計劃，以及 Coppice 不是什麼 |
+| [常見問題](/docs/faq) | 代理、計劃、審查、價格和平台 |
 
 <a id="advanced"></a>
 

@@ -16,7 +16,7 @@ Coppice puts a team of coding agents on one board. You queue work as tickets, an
 | [Concepts](/docs/concepts) | How a ticket moves from Backlog to Done, and who does what |
 | [Providers](/docs/providers) | Which agent CLIs Coppice runs, and how sign-in works |
 | [Plugins](/docs/plugins) | Give agents skills and MCP tools |
-| [FAQ](/docs/faq) | Beta scope, what’s next, and what Coppice is not |
+| [FAQ](/docs/faq) | Agents, plans, review, pricing, and platforms |
 
 ## Advanced
 

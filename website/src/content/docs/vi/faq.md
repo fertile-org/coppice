@@ -1,52 +1,52 @@
 ---
 title: Hỏi đáp
-metaTitle: "Hỏi đáp về Coppice: Beta, Docker, Windows và merge"
-description: "Coppice đã dùng cho production được chưa? Có cần Docker hay tài khoản không? Agent có tự merge không? Giải đáp về bản Beta, Windows, xung đột và hơn thế."
+metaTitle: "Hỏi đáp Coppice: agent, kế hoạch, review, giá"
+description: "Chạy Claude Code, Codex, Cursor và 6 CLI khác trên một bảng. Duyệt kế hoạch, review diff, và giữ gói đăng ký CLI bạn đang trả."
 ---
 
 # Hỏi đáp
 
-<a id="is-coppice-production-ready"></a>
+<a id="can-i-run-several-agent-clis-on-one-board"></a>
 
-## Coppice đã dùng được cho production chưa?
-Chưa. Coppice đang ở bản beta, dành cho những ai muốn dùng sớm một bảng quản lý agent chạy ngay trên máy, có các bước duyệt thật sự của con người. Agent chạy với quyền của tài khoản trên máy bạn.
+## Có chạy được nhiều agent CLI trên một bảng không?
+Được. Coppice chạy Claude Code, Codex, Cursor và 6 CLI khác trên một bảng: OpenCode, Kilo Code, GitHub Copilot, Qwen Code, Kimi Code và Grok. Nhiều ticket có thể chạy cùng lúc. Danh sách đầy đủ nằm ở [Nhà cung cấp](/docs/providers).
 
-<a id="do-i-need-docker-or-an-account"></a>
+<a id="do-parallel-tickets-share-one-checkout"></a>
 
-## Có cần Docker hay tài khoản không?
-Không. Tải ứng dụng desktop về, mở lên là dùng. Không cần Docker, không phải dựng server, không cần tài khoản Coppice.
+## Các ticket chạy song song có dùng chung một checkout không?
+Không. Mỗi ticket có git worktree riêng, nên agent làm trên branch tách biệt và không đụng vào checkout chính của bạn. Bạn có thể theo dõi lần chạy ngay trên ticket.
 
-<a id="is-this-a-jira--linear-replacement"></a>
+<a id="can-planning-coding-and-review-use-different-models"></a>
 
-## Coppice có thay được Jira / Linear không?
-Không. Coppice là bảng để điều phối coding agent, không phải hệ thống quản lý issue cho cả công ty.
+## Lên kế hoạch, viết code và review có dùng model khác nhau được không?
+Được. Mỗi agent có một vai trò, như PM, Technical Lead hay Backend Engineer, và chạy trên một CLI. Bạn chọn model cho từng agent, nên agent viết kế hoạch và agent viết code có thể dùng CLI hoặc model khác nhau.
 
-<a id="is-this-a-cloud-coding-agent"></a>
+<a id="do-i-approve-a-plan-before-code-is-written"></a>
 
-## Đây có phải coding agent chạy trên đám mây không?
-Không. Agent chạy qua các CLI trên máy bạn, làm trên repo của bạn. Dịch vụ agent trên đám mây đẩy việc sang máy của người khác. Coppice giữ việc trên máy bạn, và mọi thứ phải qua bước bạn duyệt.
+## Tôi có phải duyệt kế hoạch trước khi code được viết không?
+Có. Bấm **Run agent**, agent PM sẽ viết kế hoạch. Ticket nằm ở Plan Review cho đến khi bạn duyệt kế hoạch hoặc yêu cầu sửa. Bước lên kế hoạch không đổi code của ticket.
 
-<a id="will-agents-merge-without-me"></a>
+<a id="can-i-skip-planning-for-a-small-task"></a>
 
-## Agent có tự merge khi tôi chưa đồng ý không?
-Không. Human Review là bước duyệt bắt buộc. Bạn mở diff và tự quyết định.
+## Việc nhỏ có bỏ qua bước lên kế hoạch được không?
+Được. Bật **Skip planning** trên ticket, ticket sẽ đi thẳng từ Backlog sang Ready. Dùng khi thay đổi đủ nhỏ để không cần kế hoạch viết sẵn.
 
-<a id="what-happens-if-a-tickets-changes-conflict-with-main"></a>
+<a id="how-do-i-review-an-agents-change"></a>
 
-## Nếu thay đổi của ticket bị conflict với main thì sao?
-Coppice dừng lại trước khi merge và để nguyên main. Coppice liệt kê các file bị conflict, rồi đưa ticket về In Progress để chính agent đó xử lý. Sau đó bạn chấp nhận lại ở Human Review, rồi mới merge.
+## Tôi review thay đổi của agent thế nào?
+Agent viết code, review và test trên branch của ticket. Khi việc đã xong, bạn mở git diff trong Coppice. Bạn có thể bình luận trên từng dòng và gửi góp ý đó lại cho agent.
 
-<a id="what-about-set-and-forget-autopilots"></a>
+<a id="does-accept-merge-the-change"></a>
 
-## Còn kiểu “giao xong là khỏi lo”, để agent tự lái hoàn toàn thì sao?
-Coppice không làm theo hướng đó. Coppice sinh ra để bạn quản lý agent: bạn là người bắt đầu công việc, và bạn duyệt từng thay đổi.
+## Bấm Accept thì thay đổi có được merge luôn không?
+Không. **Accept** và **Merge…** là hai bước riêng. Sau khi chấp nhận, bạn chọn lúc merge. Nếu file bị conflict với main, Coppice để nguyên main và liệt kê các file bị conflict.
 
-<a id="windows"></a>
+<a id="is-coppice-free"></a>
 
-## Còn Windows thì sao?
-Windows 11 có thể chạy bản Linux x64 qua WSL, nhưng chúng tôi chưa thử. Xem [Windows 11 (qua WSL)](/docs/install#windows-11-through-wsl). Nếu bạn thử, [kể lại cho chúng tôi trên GitHub](https://github.com/fertile-org/coppice/issues). Bản beta này chưa có kế hoạch làm ứng dụng Windows riêng.
+## Coppice có miễn phí không?
+Có. Coppice miễn phí và mã nguồn mở theo giấy phép Apache-2.0. Bạn không cần tài khoản Coppice hay một gói đăng ký Coppice mới. Coppice dùng các coding CLI bạn đang chạy, với gói đăng ký hoặc API key mà các CLI đó đã có.
 
-<a id="where-do-contributors-look"></a>
+<a id="which-platforms-does-coppice-run-on"></a>
 
-## Người đóng góp tìm tài liệu ở đâu?
-Tài liệu về kiến trúc, cách phát triển và kiểm thử nằm trong [repo GitHub](https://github.com/fertile-org/coppice/tree/main/docs). Trang này dành cho người dùng Coppice.
+## Coppice chạy trên những nền tảng nào?
+Coppice là ứng dụng desktop chạy trên máy bạn. Gói chính thức là file `.dmg` cho macOS và file `.deb` cho Linux. Trên Windows 11, bạn có thể chạy bản Linux qua WSL. Xem [Cài đặt](/docs/install).

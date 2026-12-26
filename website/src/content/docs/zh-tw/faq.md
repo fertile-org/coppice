@@ -1,61 +1,61 @@
 ---
 title: 常見問題
-metaTitle: "Coppice 常見問題：Beta、Docker、Windows 與合併"
-description: "Coppice 能用於正式環境嗎？需要 Docker 或帳號嗎？代理會不經你同意就合併嗎？關於 Beta、Windows、衝突等問題的解答。"
+metaTitle: "Coppice 常見問題：代理、計劃、審查與價格"
+description: "在一塊看板上執行 Claude Code、Codex、Cursor 和另外 6 個 CLI。先批准計劃，再審查 diff，並繼續使用你既有的 CLI 訂閱。"
 ---
 
 # 常見問題
 
-<a id="is-coppice-production-ready"></a>
+<a id="can-i-run-several-agent-clis-on-one-board"></a>
 
-## Coppice 可以用於正式環境了嗎？
+## 能在一塊看板上執行多個代理 CLI 嗎？
 
-還不行。Coppice 正處於 Beta，給想要一塊本機代理看板、而且真正由人把關的早期使用者。代理以你的本機權限執行。
+可以。Coppice 在一塊看板上執行 Claude Code、Codex、Cursor，以及另外 6 個 CLI：OpenCode、Kilo Code、GitHub Copilot、Qwen Code、Kimi Code 和 Grok。多個工單可以同時執行。完整清單見[提供商](/docs/providers)。
 
-<a id="do-i-need-docker-or-an-account"></a>
+<a id="do-parallel-tickets-share-one-checkout"></a>
 
-## 需要 Docker 或帳號嗎？
+## 平行工單會共用同一個檢出目錄嗎？
 
-不需要。下載桌面應用，開啟就能用。不需要 Docker，不需要設定伺服器，也不需要 Coppice 帳號。
+不會。每個工單都有自己的 git worktree，代理在各自的分支上工作，不會動到你的主檢出目錄。你可以在工單上查看正在進行的執行。
 
-<a id="is-this-a-jira--linear-replacement"></a>
+<a id="can-planning-coding-and-review-use-different-models"></a>
 
-## 它能替代 Jira / Linear 嗎？
+## 規劃、寫程式和審查可以用不同的模型嗎？
 
-不能。Coppice 是一塊用來驅動程式設計代理的看板，不是給整個公司用的完整問題追蹤系統。
+可以。每個代理都有一個角色，例如 PM、Technical Lead 或 Backend Engineer，並在一個 CLI 上執行。你為該代理選擇模型，因此寫計劃的代理和寫程式的代理可以使用不同的 CLI 或模型。
 
-<a id="is-this-a-cloud-coding-agent"></a>
+<a id="do-i-approve-a-plan-before-code-is-written"></a>
 
-## 這是雲端程式設計代理嗎？
+## 寫程式之前，我需要先批准計劃嗎？
 
-不是。代理透過你電腦上的 CLI，在你的倉庫裡執行。差別在於：雲端代理服務把工作交到別人的電腦；Coppice 讓工作留在本機，並由你把關。
+需要。點選 **Run agent** 後，PM 代理會寫計劃。工單停在 Plan Review，直到你批准計劃或要求修改。規劃不會改動工單的程式碼。
 
-<a id="will-agents-merge-without-me"></a>
+<a id="can-i-skip-planning-for-a-small-task"></a>
 
-## 代理會不經過我就合併嗎？
+## 小任務可以跳過規劃嗎？
 
-不會。Human Review（人工審查）是 Coppice 的核心關卡。你開啟 diff，由你決定。
+可以。在工單上開啟 **Skip planning**，工單會從 Backlog 直接進入 Ready。改動夠小、不需要先寫計劃時，可以用這個選項。
 
-<a id="what-happens-if-a-tickets-changes-conflict-with-main"></a>
+<a id="how-do-i-review-an-agents-change"></a>
 
-## 如果工單的改動和 main 衝突怎麼辦？
+## 我要怎麼審查代理的改動？
 
-Coppice 會在合併前停下，不動 main。它會列出衝突的檔案，並把工單送回 In Progress，由同一個代理開始解決衝突。之後你需要在 Human Review 中再接受一次，才會合併。
+代理在工單自己的分支上實作、審查和測試改動。工作就緒後，你在 Coppice 裡開啟 git diff。你可以在任何一行留下評論，並把意見送回給代理。
 
-<a id="what-about-set-and-forget-autopilots"></a>
+<a id="does-accept-merge-the-change"></a>
 
-## 「設好就不用管」的自動駕駛呢？
+## 按下 Accept 就會合併改動嗎？
 
-那不是 Coppice 要做的產品。Coppice 是用來管理代理的：工作由你發起，每個改動都由你接受。
+不會。**Accept** 和 **Merge…** 是分開的兩步。接受之後，由你決定何時合併。如果檔案和 main 衝突，Coppice 不會動 main，並列出衝突的檔案。
 
-<a id="windows"></a>
+<a id="is-coppice-free"></a>
 
-## Windows 呢？
+## Coppice 免費嗎？
 
-Windows 11 應該可以透過 WSL 執行 Linux x64 版本，但我們還沒有測試過。參見 [Windows 11（透過 WSL）](/docs/install#windows-11-through-wsl)。如果你試了，歡迎[在 GitHub 上告訴我們結果](https://github.com/fertile-org/coppice/issues)。這次 Beta 沒有計劃推出原生 Windows 應用。
+免費。Coppice 免費且開放原始碼，授權是 Apache-2.0。你不需要 Coppice 帳號，也不需要新的 Coppice 訂閱。它使用你已經在跑的程式 CLI，以及這些 CLI 既有的訂閱或 API key。
 
-<a id="where-do-contributors-look"></a>
+<a id="which-platforms-does-coppice-run-on"></a>
 
-## 貢獻者該看哪裡？
+## Coppice 能在哪些平台上執行？
 
-架構、開發和測試文件都在 [GitHub 倉庫](https://github.com/fertile-org/coppice/tree/main/docs)。這個網站說明如何使用 Coppice。
+Coppice 是在你電腦上本機執行的桌面應用。官方安裝包是 macOS 的 `.dmg` 和 Linux 的 `.deb`。在 Windows 11 上，你可以透過 WSL 執行 Linux 版本。參見[安裝](/docs/install)。
