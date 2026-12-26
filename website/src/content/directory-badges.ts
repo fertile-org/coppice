@@ -32,4 +32,13 @@ export const DIRECTORY_BADGES: readonly DirectoryBadge[] = [
     width: 244,
     height: 83,
   },
+  {
+    id: 'macpip',
+    href: 'https://macpip.com/apps/coppice',
+    alt: 'Coppice on MacPip',
+    src: 'https://macpip.com/badge/coppice.svg?theme=dark',
+    srcLight: 'https://macpip.com/badge/coppice.svg?theme=light',
+    width: 200,
+    height: 58,
+  },
 ];
