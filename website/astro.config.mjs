@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { unified } from '@astrojs/markdown-remark';
+import mdx from '@astrojs/mdx';
 import pagefind from 'astro-pagefind';
 import { defineConfig } from 'astro/config';
 import { rehypeBlogFigures, remarkBlogHeadings } from './src/lib/blog-figures.mjs';
+import { rehypeDocsMarkdown } from './src/lib/docs-markdown.mjs';
 import { localeFromDistFile, rewriteLocaleHtml } from './src/i18n/locale-html.mjs';
 import { astroLocales, DEFAULT_LOCALE, fallbackMap, LOCALE_PATHS } from './src/i18n/locales.mjs';
 
@@ -84,7 +86,7 @@ export default defineConfig({
       fallbackType: 'rewrite',
     },
   },
-  integrations: [localeLinkRewrite(), pagefindOrFail()],
+  integrations: [mdx(), localeLinkRewrite(), pagefindOrFail()],
   // `file` writes docs.html. Vercel serves that at /docs via website/vercel.json
   // (`cleanUrls` + `trailingSlash: false`).
   build: { format: 'file' },
@@ -94,7 +96,7 @@ export default defineConfig({
       gfm: true,
       smartypants: true,
       remarkPlugins: [remarkBlogHeadings],
-      rehypePlugins: [rehypeBlogFigures],
+      rehypePlugins: [rehypeBlogFigures, rehypeDocsMarkdown],
     }),
   },
 });

@@ -1,0 +1,11 @@
+---
+interface Props {
+  start?: number;
+}
+
+const { start = 1 } = Astro.props;
+---
+
+<ol class="docs-steps" start={start}>
+  <slot />
+</ol>

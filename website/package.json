@@ -9,6 +9,7 @@
     "dev": "astro dev",
     "build": "astro build && node scripts/check-search-index.mjs",
     "check:search": "node --experimental-strip-types --test src/lib/docs-search.test.ts",
+    "check:docs": "node --experimental-strip-types --test src/lib/docs-markdown.test.ts",
     "preview": "astro preview --host 127.0.0.1",
     "check:links": "node scripts/check-links.mjs",
     "check:seo": "node scripts/check-seo.mjs",
@@ -23,6 +24,7 @@
   },
   "dependencies": {
     "@astrojs/markdown-remark": "^7.3.1",
+    "@astrojs/mdx": "^8.2.1",
     "@fontsource-variable/fraunces": "^5.3.0",
     "@fontsource-variable/source-sans-3": "^5.3.0",
     "@vercel/analytics": "^2.0.1",
