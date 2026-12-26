@@ -5,41 +5,38 @@ metaTitle: "Plugins: Agent Skills and MCP Tools"
 description: "Plugins give Coppice agents skills and MCP tools. Install one from the marketplace, git or a folder, enable it, pick which agents use it, or write your own."
 ---
 
-# Plugins
+import DocsCallout from '../../components/docs/DocsCallout.astro';
+import DocsMedia from '../../components/docs/DocsMedia.astro';
+import DocsNextLinks from '../../components/docs/DocsNextLinks.astro';
 
-Plugins give agents skills and MCP tools. A plugin is a folder that can hold:
+A plugin is a folder that can hold skills (`SKILL.md` files) and MCP tools (a `.mcp.json` file). Open **Plugins** in the sidebar to manage them. The built-in `coppice` plugin is always there, and you can't switch its skills off.
 
-- **Skills**: `SKILL.md` files.
-- **MCP tools**: a `.mcp.json` file.
+<h2 id="install-a-plugin">1. Install a plugin</h2>
 
-Open **Plugins** in the sidebar to manage them. The built-in `coppice` plugin is always there, and you can't switch its skills off.
-
-<a id="install-a-plugin"></a>
-
-## 1. Install a plugin
 The **Plugins** page has three tabs:
 
 - **Installed**: every plugin you have, wherever it came from.
 - **Marketplace**: the quickest way to add one.
 - **Custom**: connect a remote MCP server (including Composio), install from git, or scan a folder.
 
-<a id="from-the-marketplace"></a>
+<h3 id="from-the-marketplace">From the marketplace</h3>
 
-### From the marketplace
 1. Open **Plugins** and switch to the **Marketplace** tab.
 2. Search, or filter by source or category.
 3. Click **Install** on an entry.
 
-<figure>
-<img src="/assets/docs/plugin-marketplace.webp" width="1440" height="900" alt="The Marketplace tab on the Plugins page, with search, source filters and plugin cards with Install buttons.">
-<figcaption>Search thousands of plugins, and install one with a click.</figcaption>
-</figure>
+<DocsMedia
+  src="/assets/docs/plugin-marketplace.webp"
+  alt="The Marketplace tab on the Plugins page, with search, source filters and plugin cards with Install buttons."
+  caption="Search thousands of plugins, and install one with a click."
+  width={1216}
+  height={820}
+/>
 
 The plugin appears on the **Installed** tab, disabled. Next, [enable it](#enable-it). A plugin works for every agent you give it to, whatever CLI that agent runs on.
 
-<a id="marketplace-sources"></a>
+<h4 id="marketplace-sources">Sources</h4>
 
-#### Sources
 Five sources are listed out of the box:
 
 - **coppice**: the catalog that ships with Coppice.
@@ -54,25 +51,25 @@ How sources load:
 - That source loads again in the background if it is older than 24 hours.
 - A failed source chip shows an error. Click the chip to retry that source.
 
-<a id="community-plugins"></a>
+<h4 id="community-plugins">Who reviewed a plugin</h4>
 
-#### Who reviewed a plugin
 - Cards marked **Coppice** come from the Coppice catalog.
-- Every other card is marked **Community: not reviewed by Coppice**. Review these before you enable them.
 - A catalog entry that pins a `sha` installs that exact commit, even if the branch has moved.
 
-<a id="manage-sources"></a>
+<DocsCallout title="Community plugins">
+  Cards marked **Community: not reviewed by Coppice** are not reviewed by Coppice. Review these before you enable them.
+</DocsCallout>
 
-#### Manage sources
+<h4 id="manage-sources">Manage sources</h4>
+
 Click **Manage sources** to see each source and its last refresh.
 
 - **Add a source**: add a git repository that has a `.claude-plugin/marketplace.json`. Coppice fetches its catalog right away.
 - **Fetch again**: click **Refresh**, or **Retry** after an error.
 - **Remove a source**: you can remove any source except **coppice**. Plugins you installed from it stay installed. A removed default source does not come back.
 
-<a id="example-github"></a>
+<h4 id="example-github">Example: GitHub</h4>
 
-#### Example: GitHub
 1. Install `github` from the marketplace.
 2. Open it, paste a GitHub personal access token into `GITHUB_PERSONAL_ACCESS_TOKEN` under **Settings**, and click **Save settings**.
 3. Click **Test** to list its tools.
@@ -80,9 +77,8 @@ Click **Manage sources** to see each source and its last refresh.
 
 This token is separate from the GitHub token in **Settings** that Coppice uses for pull requests.
 
-<a id="add-mcp-server"></a>
+<h3 id="add-mcp-server">Add an MCP server</h3>
 
-### Add an MCP server
 On the **Custom** tab you can connect a remote streamable-HTTP MCP server without writing plugin files by hand.
 
 1. Click **Add MCP server**, or **Connect Composio** for the Composio Connect endpoint.
@@ -93,9 +89,8 @@ On the **Custom** tab you can connect a remote streamable-HTTP MCP server withou
 
 There is no Composio SDK in Coppice: the card creates the same kind of remote MCP plugin as **Add MCP server**.
 
-<a id="from-git"></a>
+<h3 id="from-git">From git</h3>
 
-### From git
 1. Open the **Custom** tab.
 2. Paste the **Git URL**.
 3. Optional: set **Ref (optional)**, such as `main`.
@@ -104,9 +99,8 @@ There is no Composio SDK in Coppice: the card creates the same kind of remote MC
 
 Coppice clones the repo with your computer's git credentials. Click **Update** in its details later to pull new changes.
 
-<a id="from-a-folder"></a>
+<h3 id="from-a-folder">From a folder</h3>
 
-### From a folder
 1. Open the **Custom** tab.
 2. Under **Plugin directories**, click **Browse…** and pick a folder. Or type it in **Directory path**.
 3. Click **Add directory**.
@@ -116,20 +110,22 @@ Coppice clones the repo with your computer's git credentials. Click **Update** i
 - If two folders have a plugin with the same name, the one higher in the list wins. Use the arrows to reorder folders.
 - Your default folder shows **Default** and can't be removed.
 
-<a id="enable-it"></a>
+<h2 id="enable-it">2. Enable it</h2>
 
-## 2. Enable it
-Plugins start disabled. If a plugin has a local MCP server, that server runs on your computer with your computer's privileges. Coppice asks you to confirm first.
+Plugins start disabled.
+
+<DocsCallout tone="warning" title="Local MCP servers">
+  If a plugin has a local MCP server, that server runs on your computer with your computer's privileges. Coppice asks you to confirm first.
+</DocsCallout>
 
 1. Turn on the switch on the plugin's row. Only plugins with status `ok` can be enabled.
 2. If its details have **Settings**, fill in each value and click **Save settings**. Values are stored encrypted.
 3. Click **Test** to start the plugin's tools and list them. This works before you enable it.
 
-- Each skill has its own switch. A skill you turn off is hidden from every agent, even in runs already going.
+Each skill has its own switch. A skill you turn off is hidden from every agent, even in runs already going.
 
-<a id="choose-which-agents-can-use-it"></a>
+<h2 id="choose-which-agents-can-use-it">3. Choose which agents can use it</h2>
 
-## 3. Choose which agents can use it
 In its details, under **Which agents can use it?**, pick:
 
 - **All agents**: every agent, including ones you create later.
@@ -140,18 +136,15 @@ New plugins start like this:
 - Skills only: **All agents**.
 - Has an MCP server: **Choose agents**, with nobody checked.
 
-- You can also pick plugins on the agent form, under **Skills**. Both places stay in sync.
-- Changes apply from each agent's next run.
+You can also pick plugins on the agent form, under **Skills**. Both places stay in sync. Changes apply from each agent's next run.
 
-<a id="use-it-on-a-ticket"></a>
+<h2 id="use-it-on-a-ticket">4. Use it on a ticket</h2>
 
-## 4. Use it on a ticket
 1. Enable the plugin.
 2. Give the ticket's assignee access.
 3. Click **Run agent**.
 
-- The agent sees each skill's name and description, and loads a skill when it needs it.
-- Tools are named `<plugin>__<tool>`.
+The agent sees each skill's name and description, and loads a skill when it needs it. Tools are named `<plugin>__<tool>`.
 
 To see what was used:
 
@@ -159,11 +152,9 @@ To see what was used:
 2. Expand a run.
 3. Open **Tools & Skills**. Plugin calls are marked **Plugin**.
 
-<a id="build-a-plugin"></a>
+<h2 id="build-a-plugin">5. Build a plugin</h2>
 
-## 5. Build a plugin
-
-On the **desktop app**, open **Plugins** and choose **Build a plugin**. (The web UI does not offer this button.)
+On the **desktop app**, open **Plugins** and choose **Build a plugin**. The web UI does not offer this button.
 
 1. Answer a few short questions about what the plugin should do.
 2. A planner agent writes a plan. Review it, ask for changes, or approve it.
@@ -173,9 +164,8 @@ On the **desktop app**, open **Plugins** and choose **Build a plugin**. (The web
 
 If the check fails, you can try again or ask for plan changes. Discard removes the draft and any install that came from that build.
 
-<a id="create-a-plugin"></a>
+<h2 id="create-a-plugin">6. Create a plugin</h2>
 
-## 6. Create a plugin
 The simplest plugin is a folder with a `SKILL.md`. For a name, version and MCP tools, add a manifest.
 
 ```
@@ -189,6 +179,7 @@ hello-coppice/
 ```
 
 ### `plugin.json`
+
 Put it at `.claude-plugin/plugin.json`.
 
 ```json
@@ -215,9 +206,8 @@ Without `plugin.json`, a folder is still a plugin if it has either:
 
 The plugin takes the folder's name and version `0.0.0`.
 
-<a id="skills"></a>
+<h3 id="skills">Skills</h3>
 
-### Skills
 Each skill is a folder with a `SKILL.md`. The folder name is the skill name. The file starts with frontmatter:
 
 ```yaml
@@ -230,9 +220,8 @@ description: How to greet people in ticket comments. Load before writing a greet
 - `name` and `description` are required.
 - Write the description so the agent knows when to load the skill.
 
-<a id="mcp-tools"></a>
+<h3 id="mcp-tools">MCP tools</h3>
 
-### MCP tools
 Add `.mcp.json` with an `mcpServers` map. Each server is local or remote:
 
 - Local: `command`, plus optional `args` and `env`.
@@ -258,3 +247,23 @@ Add `.mcp.json` with an `mcpServers` map. Each server is local or remote:
 This example exposes the tool `hello-coppice__greet` and the skill `hello-coppice:greeting-style`. See the full example in [`examples/plugins`](https://github.com/fertile-org/coppice/tree/main/examples/plugins).
 
 `commands/`, `agents/` and `hooks/` folders aren't supported yet. They show "Not supported yet" and don't run.
+
+<DocsNextLinks
+  links={[
+    {
+      href: '/docs/providers',
+      title: 'Providers',
+      description: 'Supported agent CLIs and how sign-in works',
+    },
+    {
+      href: '/docs/concepts',
+      title: 'Concepts',
+      description: 'How a ticket moves from Backlog to Done, and what each agent does',
+    },
+    {
+      href: '/docs/signed-in-sites',
+      title: 'Signed-in sites',
+      description: 'Let agents work with sites behind a login',
+    },
+  ]}
+/>

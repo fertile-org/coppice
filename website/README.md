@@ -13,7 +13,7 @@ Astro site for the Beta marketing page and user docs. Contributor docs stay in t
 | `/docs` | `src/pages/docs/index.mdx` |
 | `/docs/install` | `src/pages/docs/install.mdx` |
 | `/docs/concepts` | `src/pages/docs/concepts.mdx` |
-| `/docs/providers` | `src/pages/docs/providers.md` |
+| `/docs/providers` | `src/pages/docs/providers.mdx` |
 | `/docs/faq` | `src/pages/docs/faq.md` |
 
 Copy follows `POSITIONING.md` (M12 Beta). Download buttons link to `/download`. Asset URLs live in `src/content/downloads.ts`. Homepage and download wording live in `src/i18n/pages/en.ts`.
