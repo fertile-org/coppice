@@ -216,6 +216,7 @@ esac"#,
             resume_session_id: None,
             read_only_tools: false,
             mcp: None,
+            launch_prompt: None,
         })
         .await
         .expect("cursor run");

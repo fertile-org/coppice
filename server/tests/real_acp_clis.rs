@@ -39,6 +39,7 @@ fn input(dir: &std::path::Path) -> AgentRunInput {
         resume_session_id: None,
         read_only_tools: true,
         mcp: None,
+    launch_prompt: None,
     }
 }
 

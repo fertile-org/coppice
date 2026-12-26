@@ -103,7 +103,7 @@ Ids: `claude-code`, `codex`, `cursor`, `opencode`, `kilo-code`, `copilot`, `qwen
 | `enabled` | bool | not set: on if the CLI is signed in | Turns the connector on or off. |
 | `model_providers` | list of strings | `[]` | Model providers for this connector. Filled in when you turn it on. |
 | `run_timeout_secs` | integer | `1800` for all connectors | Seconds before a run on this connector fails. |
-| `max_concurrent_runs` | integer | `2` | How many jobs this connector may run at once. Extra jobs stay queued and start oldest-first as slots free. Below 1 runs as 1. |
+| `max_concurrent_runs` | integer | `2` | How many ticket jobs this connector may run at once. Chat turns do not count against this limit. Extra ticket jobs stay queued and start oldest-first as slots free. Below 1 runs as 1. |
 | `command` | string | `cursor-agent` (Cursor), `codex`, `opencode`, `kilo`, `copilot`, `qwen`, `kimi`, `grok` | The CLI binary to run. Claude Code always runs `claude` and has no `command`. |
 
 OpenCode only:

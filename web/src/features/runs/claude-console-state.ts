@@ -116,17 +116,56 @@ function applyConsoleEvent(
       };
     }
     case 'thinking': {
-      const text = typeof event.text === 'string' ? event.text.trim() : '';
-      if (!text) return state;
+      const streamId = typeof event.id === 'string' && event.id ? event.id : '';
+      const text =
+        typeof event.text === 'string'
+          ? streamId
+            ? event.text
+            : event.text.trim()
+          : '';
+      if (!text.trim()) return state;
+      if (streamId) {
+        const index = state.entries.findIndex(
+          (entry) => entry.kind === 'thinking' && entry.id === streamId,
+        );
+        if (index >= 0) {
+          const entries = [...state.entries];
+          entries[index] = { kind: 'thinking', id: streamId, text };
+          return { ...state, entries };
+        }
+        return {
+          ...state,
+          entries: [...state.entries, { kind: 'thinking', id: streamId, text }],
+        };
+      }
       return {
         ...state,
         entries: [...state.entries, { kind: 'thinking', id: nextEntryId(), text }],
       };
     }
     case 'text': {
+      const streamId = typeof event.id === 'string' && event.id ? event.id : '';
       const markdown =
-        typeof event.markdown === 'string' ? event.markdown.trim() : '';
-      if (!markdown) return state;
+        typeof event.markdown === 'string'
+          ? streamId
+            ? event.markdown
+            : event.markdown.trim()
+          : '';
+      if (!markdown.trim()) return state;
+      if (streamId) {
+        const index = state.entries.findIndex(
+          (entry) => entry.kind === 'text' && entry.id === streamId,
+        );
+        if (index >= 0) {
+          const entries = [...state.entries];
+          entries[index] = { kind: 'text', id: streamId, markdown };
+          return { ...state, entries };
+        }
+        return {
+          ...state,
+          entries: [...state.entries, { kind: 'text', id: streamId, markdown }],
+        };
+      }
       return {
         ...state,
         entries: [...state.entries, { kind: 'text', id: nextEntryId(), markdown }],

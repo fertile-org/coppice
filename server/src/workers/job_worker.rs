@@ -104,7 +104,8 @@ fn fill_to_target(state: Arc<AppState>) {
                     tracing::info!(%worker_id, "job worker stopped after worker_count decrease");
                     return;
                 }
-                tokio::time::sleep(Duration::from_millis(500)).await;
+                // A posted chat message wakes this wait. Otherwise the idle poll stays 500 ms.
+                state.worker_pool.wait_for_work().await;
             }
         });
     }
@@ -127,7 +128,7 @@ async fn dispatch_sign_in_follow_ups(state: &AppState, pool: &sqlx::PgPool, run:
     }
 }
 
-async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<()> {
+async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<bool> {
     let pool = state.db.as_ref().context("no db")?;
     let job_svc = JobService::new(pool);
     let (job, run, _slot) = {
@@ -137,7 +138,7 @@ async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<(
             .saturated(&state.config.agent.connectors);
         let job = job_svc.claim_next_excluding(worker_id, &excluded).await?;
         let Some(job) = job else {
-            return Ok(());
+            return Ok(false);
         };
 
         let run_svc = RunService::new(pool);
@@ -163,7 +164,7 @@ async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<(
             if crate::domain::plugin_build::is_plugin_build_job(&run.job_type) {
                 revert_plugin_build_on_fail(pool, state, run.id, &run.job_type).await;
             }
-            return Ok(());
+            return Ok(true);
         }
 
         let connector = run_svc
@@ -171,9 +172,14 @@ async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<(
             .await
             .ok()
             .flatten();
-        let slot = connector
-            .as_ref()
-            .map(|name| state.connector_slots.acquire(name));
+        // Chat turns do not take a per-connector ticket slot.
+        let slot = if run.job_type == "chat_turn" {
+            None
+        } else {
+            connector
+                .as_ref()
+                .map(|name| state.connector_slots.acquire(name))
+        };
         (job, run, slot)
     };
     let run_svc = RunService::new(pool);
@@ -300,7 +306,7 @@ async fn process_one(state: &Arc<AppState>, worker_id: &str) -> anyhow::Result<(
         }
     }
 
-    Ok(())
+    Ok(true)
 }
 
 const FAILED_CHAT_TURN_DETAIL_CHARS: usize = 500;
@@ -848,6 +854,7 @@ async fn execute_job(
             resume_session_id: resume,
             read_only_tools: false,
             mcp: Some(grant.access.clone()),
+            launch_prompt: None,
         }
     };
     let session_for_retry = session_created_tx.clone();
@@ -1254,6 +1261,7 @@ async fn invoke_chat_provider(
     cancel_rx: watch::Receiver<bool>,
     resume_session_id: Option<String>,
     mcp: McpAccess,
+    launch_prompt: String,
 ) -> Result<AgentRunResult, ProviderError> {
     let connector = state
         .connectors
@@ -1296,6 +1304,7 @@ async fn invoke_chat_provider(
             resume_session_id,
             read_only_tools: true,
             mcp: Some(mcp),
+            launch_prompt: Some(launch_prompt),
         })
         .await;
     // The publisher task writes `agent_runs.session_id` after the CLI emits it.
@@ -1307,6 +1316,107 @@ async fn invoke_chat_provider(
     crate::services::run_service::record_reported_model(pool, run.id, &stream).await;
     crate::services::usage_service::record_usage(pool, run.id, &stream).await;
     result
+}
+
+async fn chat_result_ready_to_save(
+    pool: &PgPool,
+    run_id: Id,
+    stream: &crate::sessions::run_registry::RunStreamHandle,
+) -> Option<AgentRunResult> {
+    if let Ok(Some(submitted)) =
+        crate::mcp::tools::result::take_submitted_result(pool, run_id).await
+    {
+        return Some(submitted);
+    }
+    let mut texts = Vec::new();
+    let mut summary = None;
+    for message in stream.buffered_tail() {
+        let crate::sessions::LiveMessage::Event { event } = message else {
+            continue;
+        };
+        let ty = event.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        if ty.ends_with(".console.result") {
+            if let Some(text) = event
+                .get("contract")
+                .and_then(|contract| contract.get("summary"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+            {
+                summary = Some(text.to_string());
+            }
+        } else if ty.ends_with(".console.text") {
+            if let Some(text) = event
+                .get("markdown")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+            {
+                texts.push(text.to_string());
+            }
+        }
+    }
+    let summary = summary.or_else(|| {
+        let joined = texts.join("\n\n");
+        if joined.trim().is_empty() {
+            None
+        } else {
+            Some(joined)
+        }
+    })?;
+    serde_json::from_value(serde_json::json!({
+        "status": "done",
+        "summary": summary,
+    }))
+    .ok()
+}
+
+async fn persist_chat_agent_reply(
+    pool: &PgPool,
+    session_id: Id,
+    run_id: Id,
+    result: &AgentRunResult,
+) -> anyhow::Result<()> {
+    let summary = match result {
+        AgentRunResult::Done { summary, .. }
+        | AgentRunResult::Blocked { summary, .. }
+        | AgentRunResult::Continued { summary, .. } => summary.clone(),
+    };
+    let proposals = match result {
+        AgentRunResult::Done {
+            actions: Some(actions),
+            ..
+        } => match crate::domain::chat_action::parse_chat_actions(actions) {
+            Ok(list) => crate::domain::chat_action::proposals_metadata(&list),
+            Err(err) => {
+                tracing::warn!(%run_id, error = %err, "dropping invalid chat proposals");
+                None
+            }
+        },
+        _ => None,
+    };
+    let questions = match result {
+        AgentRunResult::Done { questions, .. } if !questions.is_empty() => {
+            if questions.len() > crate::copy::plan::MAX_PLAN_QUESTIONS {
+                tracing::warn!(
+                    %run_id,
+                    count = questions.len(),
+                    "dropping invalid chat questions (too many)"
+                );
+                Vec::new()
+            } else {
+                questions.clone()
+            }
+        }
+        _ => Vec::new(),
+    };
+    let action_metadata =
+        crate::domain::chat_action::merge_questions_metadata(proposals, &questions);
+    crate::services::chat_service::ChatService::new(pool)
+        .append_agent_message_with_proposals(session_id, run_id, &summary, action_metadata)
+        .await
+        .context("persist agent chat message")?;
+    Ok(())
 }
 
 async fn execute_chat_turn(
@@ -1385,12 +1495,17 @@ async fn execute_chat_turn(
     let mut chat_resume_used = false;
     let mut chat_resume_fallback = false;
 
+    let chat_turn_started = std::time::Instant::now();
+    let queue_wait_ms = (time::OffsetDateTime::now_utc() - run.created_at)
+        .whole_milliseconds()
+        .max(0) as u64;
     tracing::info!(
         run_id = %run.id,
         chat_session_id = %session_id,
         agent_id = %run.agent_id,
         cwd = %cwd_str,
         connector = connector_name,
+        queue_wait_ms,
         "chat turn started"
     );
 
@@ -1417,62 +1532,108 @@ async fn execute_chat_turn(
 
     let context_path = cwd.join(".agent").join("context.md");
 
-    let provider_result = if stored_resume.is_some() && connector_matches {
-        chat_resume_attempted = true;
-        chat_resume_used = true;
-        write_chat_context(
-            state,
-            pool,
-            &plugin_ids,
-            &agent,
-            &agent_key,
-            &cwd,
-            &human_body,
-            human_has_attachments,
-            true,
-        )
-        .await
-        .context("write slim chat context")?;
-        match invoke_chat_provider(
-            state,
-            pool,
-            run,
-            &agent,
-            &agent_key,
-            connector_name,
-            &context_path,
-            stream.clone(),
-            cancel_rx.clone(),
-            stored_resume.clone(),
-            grant.access.clone(),
-        )
-        .await
-        {
-            Ok(result) => Ok(result),
-            Err(err) if is_resume_session_invalid(&err) => {
-                chat_resume_used = false;
-                chat_resume_fallback = true;
-                tracing::info!(
-                    connector = connector_name,
-                    chat_resume_fallback = true,
-                    "chat resume invalid, using full transcript fallback"
-                );
-                // One retry, without the stale id. A second failure is not resumed.
-                ChatService::new(pool)
-                    .clear_provider_session(session_id)
-                    .await
-                    .context("clear stale chat provider session")?;
-                run_svc
-                    .clear_session_id(run.id)
-                    .await
-                    .context("clear stale run session id")?;
+    let mut reply_saved_at = None;
+    let provider_result = {
+        let provider_fut = async {
+            Ok::<_, anyhow::Error>(if stored_resume.is_some() && connector_matches {
+                chat_resume_attempted = true;
+                chat_resume_used = true;
+                write_chat_context(
+                    state,
+                    pool,
+                    &plugin_ids,
+                    &agent,
+                    &agent_key,
+                    &cwd,
+                    &human_body,
+                    human_has_attachments,
+                    true,
+                )
+                .await
+                .context("write slim chat context")?;
+                match invoke_chat_provider(
+                    state,
+                    pool,
+                    run,
+                    &agent,
+                    &agent_key,
+                    connector_name,
+                    &context_path,
+                    stream.clone(),
+                    cancel_rx.clone(),
+                    stored_resume.clone(),
+                    grant.access.clone(),
+                    crate::sessions::opencode_events::chat_launch_prompt(&human_body, true),
+                )
+                .await
+                {
+                    Ok(result) => Ok(result),
+                    Err(err) if is_resume_session_invalid(&err) => {
+                        chat_resume_used = false;
+                        chat_resume_fallback = true;
+                        tracing::info!(
+                            connector = connector_name,
+                            chat_resume_fallback = true,
+                            "chat resume invalid, using full transcript fallback"
+                        );
+                        // One retry, without the stale id. A second failure is not resumed.
+                        ChatService::new(pool)
+                            .clear_provider_session(session_id)
+                            .await
+                            .context("clear stale chat provider session")?;
+                        run_svc
+                            .clear_session_id(run.id)
+                            .await
+                            .context("clear stale run session id")?;
+                        let (transcript, has_attachments) = ChatService::new(pool)
+                            .format_model_transcript_with_attachments(
+                                session_id,
+                                state.config.knowledge.context_budget.latest_comments,
+                            )
+                            .await
+                            .context("format chat transcript for fallback")?;
+                        write_chat_context(
+                            state,
+                            pool,
+                            &plugin_ids,
+                            &agent,
+                            &agent_key,
+                            &cwd,
+                            &transcript,
+                            has_attachments,
+                            false,
+                        )
+                        .await
+                        .context("write full chat context fallback")?;
+                        invoke_chat_provider(
+                            state,
+                            pool,
+                            run,
+                            &agent,
+                            &agent_key,
+                            connector_name,
+                            &context_path,
+                            stream.clone(),
+                            cancel_rx,
+                            None,
+                            grant.access.clone(),
+                            crate::sessions::opencode_events::chat_launch_prompt(
+                                &transcript,
+                                false,
+                            ),
+                        )
+                        .await
+                    }
+                    Err(err) => Err(err),
+                }
+            } else {
                 let (transcript, has_attachments) = ChatService::new(pool)
                     .format_model_transcript_with_attachments(
                         session_id,
                         state.config.knowledge.context_budget.latest_comments,
                     )
                     .await
-                    .context("format chat transcript for fallback")?;
+                    .context("format chat transcript")?;
                 write_chat_context(
                     state,
                     pool,
@@ -1485,7 +1646,7 @@ async fn execute_chat_turn(
                     false,
                 )
                 .await
-                .context("write full chat context fallback")?;
+                .context("write chat context")?;
                 invoke_chat_provider(
                     state,
                     pool,
@@ -1498,47 +1659,31 @@ async fn execute_chat_turn(
                     cancel_rx,
                     None,
                     grant.access.clone(),
+                    crate::sessions::opencode_events::chat_launch_prompt(&transcript, false),
                 )
                 .await
+            })
+        };
+        tokio::pin!(provider_fut);
+        let mut ready = stream.subscribe_result_ready();
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut provider_fut => break result?,
+                changed = ready.changed(), if reply_saved_at.is_none() => {
+                    if changed.is_err() || !*ready.borrow() {
+                        continue;
+                    }
+                    stream.flush_console();
+                    if let Some(result) = chat_result_ready_to_save(pool, run.id, &stream).await {
+                        persist_chat_agent_reply(pool, session_id, run.id, &result).await?;
+                        reply_saved_at = Some(std::time::Instant::now());
+                    }
+                }
             }
-            Err(err) => Err(err),
         }
-    } else {
-        let (transcript, has_attachments) = ChatService::new(pool)
-            .format_model_transcript_with_attachments(
-                session_id,
-                state.config.knowledge.context_budget.latest_comments,
-            )
-            .await
-            .context("format chat transcript")?;
-        write_chat_context(
-            state,
-            pool,
-            &plugin_ids,
-            &agent,
-            &agent_key,
-            &cwd,
-            &transcript,
-            has_attachments,
-            false,
-        )
-        .await
-        .context("write chat context")?;
-        invoke_chat_provider(
-            state,
-            pool,
-            run,
-            &agent,
-            &agent_key,
-            connector_name,
-            &context_path,
-            stream.clone(),
-            cancel_rx,
-            None,
-            grant.access.clone(),
-        )
-        .await
     };
+    stream.flush_console();
     grant.revoke().await;
     let provider_result = prefer_submitted_result(pool, run.id, provider_result).await;
 
@@ -1580,49 +1725,17 @@ async fn execute_chat_turn(
         return Err(JobCancelled.into());
     }
 
-    let (summary, run_status) = match &result {
-        AgentRunResult::Done { summary, .. } => (summary.clone(), RunStatus::Succeeded),
-        AgentRunResult::Blocked { summary, .. } => (summary.clone(), RunStatus::Blocked),
-        AgentRunResult::Continued { summary, .. } => (summary.clone(), RunStatus::Succeeded),
+    let run_status = match &result {
+        AgentRunResult::Done { .. } | AgentRunResult::Continued { .. } => RunStatus::Succeeded,
+        AgentRunResult::Blocked { .. } => RunStatus::Blocked,
     };
 
-    let proposals = match &result {
-        AgentRunResult::Done {
-            actions: Some(actions),
-            ..
-        } => match crate::domain::chat_action::parse_chat_actions(actions) {
-            Ok(list) => crate::domain::chat_action::proposals_metadata(&list),
-            Err(err) => {
-                tracing::warn!(run_id = %run.id, error = %err, "dropping invalid chat proposals");
-                None
-            }
-        },
-        _ => None,
+    let reply_saved = if let Some(saved) = reply_saved_at {
+        saved
+    } else {
+        persist_chat_agent_reply(pool, session_id, run.id, &result).await?;
+        std::time::Instant::now()
     };
-
-    // prefer_submitted_result may skip validate_for_profile; drop bad questions instead of failing.
-    let questions = match &result {
-        AgentRunResult::Done { questions, .. } if !questions.is_empty() => {
-            if questions.len() > crate::copy::plan::MAX_PLAN_QUESTIONS {
-                tracing::warn!(
-                    run_id = %run.id,
-                    count = questions.len(),
-                    "dropping invalid chat questions (too many)"
-                );
-                Vec::new()
-            } else {
-                questions.clone()
-            }
-        }
-        _ => Vec::new(),
-    };
-    let action_metadata =
-        crate::domain::chat_action::merge_questions_metadata(proposals, &questions);
-
-    ChatService::new(pool)
-        .append_agent_message_with_proposals(session_id, run.id, &summary, action_metadata)
-        .await
-        .context("persist agent chat message")?;
 
     let finished_run = run_svc
         .finish_run(run.id, run_status, Some(cwd_str), None)
@@ -1649,6 +1762,26 @@ async fn execute_chat_turn(
     let session_id_opt = run_session_id(pool, run.id).await;
     persist_artifacts(state, &stream, run.id, connector_name, session_id_opt)?;
     state.run_streams.remove(run.id);
+
+    let timing = stream.stream_timing();
+    let turn_started = chat_turn_started;
+    let ms = |mark: Option<std::time::Instant>| {
+        mark.map(|at| at.saturating_duration_since(turn_started).as_millis() as u64)
+    };
+    tracing::info!(
+        connector = connector_name,
+        chat_resume_attempted,
+        chat_resume_used,
+        chat_resume_fallback,
+        run_id = %run.id,
+        chat_session_id = %session_id,
+        queue_wait_ms = queue_wait_ms,
+        process_start_ms = ms(timing.process_started),
+        first_text_ms = ms(timing.first_text),
+        last_text_ms = ms(timing.last_text),
+        reply_saved_ms = reply_saved.saturating_duration_since(turn_started).as_millis() as u64,
+        "chat turn timing"
+    );
 
     tracing::info!(
         connector = connector_name,

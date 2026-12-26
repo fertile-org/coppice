@@ -1,5 +1,5 @@
-use crate::domain::Id;
 use crate::domain::job::{job_status_from_str, job_status_to_str, AgentJob, JobStatus};
+use crate::domain::Id;
 use sqlx::PgPool;
 use sqlx::Row;
 pub struct JobService<'a> {
@@ -60,7 +60,11 @@ impl<'a> JobService<'a> {
                 LEFT JOIN agents a ON a.id = r.agent_id
                 WHERE j.status = 'pending'
                   AND j.available_at <= now()
-                  AND (a.connector IS NULL OR NOT (a.connector = ANY($2)))
+                  AND (
+                    j.job_type = 'chat_turn'
+                    OR a.connector IS NULL
+                    OR NOT (a.connector = ANY($2))
+                  )
                 ORDER BY j.available_at ASC
                 FOR UPDATE OF j SKIP LOCKED
                 LIMIT 1
@@ -300,6 +304,68 @@ mod tests {
         (run_id, job_id)
     }
 
+    async fn insert_pending_chat_job(
+        pool: &PgPool,
+        agent_id: Id,
+        available_at: OffsetDateTime,
+    ) -> Id {
+        let user_id = Id::new();
+        sqlx::query(
+            "INSERT INTO users (id, email, password_hash, role) VALUES ($1, $2, 'x', 'admin')",
+        )
+        .bind(user_id)
+        .bind(format!("chat-{user_id}@example.test"))
+        .execute(pool)
+        .await
+        .expect("insert user");
+
+        let session_id = Id::new();
+        sqlx::query(
+            "INSERT INTO chat_sessions (id, owner_user_id, agent_id, status) VALUES ($1, $2, $3, 'active')",
+        )
+        .bind(session_id)
+        .bind(user_id)
+        .bind(agent_id)
+        .execute(pool)
+        .await
+        .expect("insert chat session");
+
+        let run_id = Id::new();
+        sqlx::query(
+            r#"
+            INSERT INTO agent_runs (
+                id, ticket_id, chat_session_id, agent_id, job_type, status, sandbox_profile_id
+            )
+            VALUES ($1, NULL, $2, $3, 'chat_turn', 'queued', $4)
+            "#,
+        )
+        .bind(run_id)
+        .bind(session_id)
+        .bind(agent_id)
+        .bind(PROFILE_ID)
+        .execute(pool)
+        .await
+        .expect("insert chat run");
+
+        let job_id = Id::new();
+        sqlx::query(
+            r#"
+            INSERT INTO agent_jobs (
+                id, run_id, job_type, status, available_at
+            )
+            VALUES ($1, $2, 'chat_turn', $3, $4)
+            "#,
+        )
+        .bind(job_id)
+        .bind(run_id)
+        .bind(job_status_to_str(JobStatus::Pending))
+        .bind(available_at)
+        .execute(pool)
+        .await
+        .expect("insert chat job");
+        job_id
+    }
+
     #[tokio::test]
     async fn claim_next_excluding_skips_older_job_on_excluded_connector() {
         let Some(pool) = test_pool().await else {
@@ -353,6 +419,35 @@ mod tests {
             .expect("claim")
             .expect("orphan job still claimable");
         assert_eq!(claimed.id, orphan_job);
+    }
+
+    #[tokio::test]
+    async fn claim_next_excluding_still_claims_chat_when_connector_is_saturated() {
+        let Some(pool) = test_pool().await else {
+            return;
+        };
+        let cursor = insert_agent(&pool, "cursor").await;
+        let now = OffsetDateTime::now_utc();
+        let (_ticket_run, ticket_job) =
+            insert_pending_job(&pool, cursor, now - Duration::minutes(2)).await;
+        let chat_job = insert_pending_chat_job(&pool, cursor, now).await;
+
+        let claimed = JobService::new(&pool)
+            .claim_next_excluding("worker-test", &["cursor".into()])
+            .await
+            .expect("claim")
+            .expect("chat job");
+        assert_eq!(claimed.id, chat_job);
+        assert_ne!(claimed.id, ticket_job);
+
+        let next = JobService::new(&pool)
+            .claim_next_excluding("worker-test", &["cursor".into()])
+            .await
+            .expect("claim");
+        assert!(
+            next.is_none(),
+            "ticket job must wait while the connector is saturated"
+        );
     }
 
     #[tokio::test]

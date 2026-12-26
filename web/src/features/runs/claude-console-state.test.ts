@@ -21,6 +21,25 @@ describe('applyClaudeConsoleEvent', () => {
     });
   });
 
+  it('replaces a streaming text block that keeps the same id', () => {
+    let state = applyClaudeConsoleEvent(createClaudeConsoleState(), {
+      type: 'claude.console.text',
+      id: 'msg_1',
+      markdown: 'Hel',
+    });
+    state = applyClaudeConsoleEvent(state, {
+      type: 'claude.console.text',
+      id: 'msg_1',
+      markdown: 'Hello',
+    });
+    expect(state.entries).toHaveLength(1);
+    expect(state.entries[0]).toMatchObject({
+      kind: 'text',
+      id: 'msg_1',
+      markdown: 'Hello',
+    });
+  });
+
   it('coalesces Codex command lifecycle events into one shell card', () => {
     let state = applyClaudeConsoleEvent(createClaudeConsoleState(), {
       type: 'codex.console.tool',

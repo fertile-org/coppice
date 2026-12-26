@@ -19,6 +19,20 @@ pub fn coppice_run_prompt_for(job_type: &str) -> &'static str {
     }
 }
 
+/// Chat prompt: the human text is in the prompt, so the agent can answer
+/// without first opening `.agent/context.md`. Ticket drafts still go through
+/// `result_submit`.
+pub fn chat_launch_prompt(user_text: &str, resumed: bool) -> String {
+    let heading = if resumed {
+        "Latest human message"
+    } else {
+        "Conversation"
+    };
+    format!(
+        "{heading}: {user_text} Reply to the human in this Coppice chat. Answer an ordinary message in plain text. Use Coppice tools when you need ticket details, knowledge, or skills. If the human asked you to draft a ticket, propose knowledge, propose a plugin action, or ask structured questions, read `.agent/context.md` and finish with `result_submit`."
+    )
+}
+
 pub fn session_status_from_sse(event: &serde_json::Value, session_id: &str) -> Option<String> {
     if event.get("type")?.as_str()? != "session.status" {
         return None;
@@ -316,6 +330,16 @@ mod tests {
         assert!(plan.contains("Must do"));
         assert!(plan.contains("result_submit"));
         assert_ne!(plan, coppice_run_prompt());
+    }
+
+    #[test]
+    fn chat_launch_prompt_includes_the_human_message() {
+        let prompt = chat_launch_prompt("Can we ship Friday?", true);
+        assert!(prompt.contains("Can we ship Friday?"));
+        assert!(prompt.contains("plain text"));
+        assert!(prompt.contains("result_submit"));
+        assert!(!prompt.contains('\n'));
+        assert!(!prompt.contains("Read .agent/context.md and complete the task"));
     }
 
     #[test]

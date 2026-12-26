@@ -96,7 +96,7 @@ Kilo Code、GitHub Copilot、Qwen Code 和 Kimi Code 只要被 Coppice 找到就
 | `enabled` | 布林值 | 未設定：CLI 已登入則開啟 | 開啟或關閉該連接器。 |
 | `model_providers` | 字串列表 | `[]` | 該連接器的模型供應商。開啟連接器時自動填寫。 |
 | `run_timeout_secs` | 整數 | 所有連接器均為 `1800` | 該連接器上的一次執行超過多少秒算失敗。 |
-| `max_concurrent_runs` | 整數 | `2` | 該連接器同時可跑的任務數。多出來的保持排隊，空出位置後由最舊的先開始。小於 1 時按 1 處理。 |
+| `max_concurrent_runs` | 整數 | `2` | 該連接器同時可跑的工單任務數。聊天回合不計入此上限。多出來的工單任務保持排隊，空出位置後由最舊的先開始。小於 1 時按 1 處理。 |
 | `command` | 字串 | `cursor-agent`（Cursor）、`codex`、`opencode`、`kilo`、`copilot`、`qwen`、`kimi`、`grok` | 要執行的 CLI 執行檔。Claude Code 始終執行 `claude`，沒有 `command`。 |
 
 僅限 OpenCode：

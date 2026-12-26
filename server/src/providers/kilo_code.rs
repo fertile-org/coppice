@@ -1,16 +1,17 @@
 use super::cli_runner::{
-    log_launch, run_cli, run_log_dir, CliError, CliInvocation, LineHandler, LineStep, RunIo,
+    log_launch, run_cli_with_stdin, run_log_dir, CliError, CliInvocation, LineHandler, LineStep,
+    RunIo,
 };
-use super::usage::UsageHook;
 use super::cli_version;
 use super::kilo_console::KiloConsolePublisher;
+use super::usage::UsageHook;
 use super::{
     run_dir, worktree_dir_from_context, AgentProvider, AgentRunInput, AgentRunResult, ProviderError,
 };
 use crate::mcp::grant::McpAccess;
 use crate::mcp::wiring::McpServerSpec;
 use crate::services::ticket_attachments;
-use crate::sessions::opencode_events::{coppice_run_prompt_for, extract_result_from_text};
+use crate::sessions::opencode_events::extract_result_from_text;
 use crate::sessions::run_registry::RunStreamHandle;
 use async_trait::async_trait;
 use coppice_config::KiloCodeProviderConfig;
@@ -101,7 +102,7 @@ impl AgentProvider for KiloCodeProvider {
             })?;
         let worktree_arg = worktree.display().to_string();
         // Pinned flags (including `--dir`) come from the descriptor. The prompt
-        // is appended after them; model and session stay dynamic.
+        // goes on stdin; model and session stay dynamic.
         let pinned = contract.argv(&coppice_connectors::LaunchSubst {
             read_only: input.read_only_tools,
             plan: crate::domain::workflow::is_read_only_job(&input.job_type),
@@ -114,10 +115,8 @@ impl AgentProvider for KiloCodeProvider {
             input.artifacts_dir.as_deref(),
             input.ticket_id.as_deref(),
         );
-        let mut args = contract.with_prompt(
-            pinned,
-            &ticket_attachments::launch_prompt(coppice_run_prompt_for(&input.job_type), &staged),
-        );
+        let prompt = ticket_attachments::launch_prompt(&input.cli_prompt(), &staged);
+        let mut args = pinned;
 
         self.push_model_arg(&mut args, &input);
 
@@ -184,9 +183,10 @@ impl AgentProvider for KiloCodeProvider {
         let io = RunIo {
             cancel_rx: input.cancel_rx,
             session_created_tx: input.session_created_tx,
+            stream: input.stream.clone(),
         };
 
-        let exit = match run_cli(invocation, &mut handler, io).await {
+        let exit = match run_cli_with_stdin(invocation, Some(prompt), &mut handler, io).await {
             Ok(exit) => exit,
             Err(CliError::Spawn(e) | CliError::Io(e)) => return Err(ProviderError::Io(e)),
             Err(CliError::Cancelled) => return Err(ProviderError::Cancelled),
@@ -450,6 +450,7 @@ mod tests {
             resume_session_id: None,
             read_only_tools: false,
             mcp: None,
+            launch_prompt: None,
         };
         assert_eq!(
             provider.model_arg(&input).as_deref(),
@@ -482,6 +483,7 @@ mod tests {
             resume_session_id: None,
             read_only_tools: false,
             mcp: None,
+            launch_prompt: None,
         };
         assert_eq!(
             provider.model_arg(&input).as_deref(),
@@ -524,6 +526,7 @@ mod tests {
             resume_session_id: None,
             read_only_tools: false,
             mcp: None,
+            launch_prompt: None,
         };
         assert_eq!(
             provider.model_arg(&input).as_deref(),
@@ -556,6 +559,7 @@ mod tests {
             resume_session_id: None,
             read_only_tools: false,
             mcp: None,
+            launch_prompt: None,
         };
         assert!(provider.model_arg(&input).is_none());
     }
@@ -616,6 +620,7 @@ mod tests {
             resume_session_id: None,
             read_only_tools: false,
             mcp: None,
+            launch_prompt: None,
         }
     }
 

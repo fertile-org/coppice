@@ -20,6 +20,7 @@ import {
   type ClaudeConsoleEntry,
   type ClaudeConsoleState,
 } from '../runs/claude-console-state';
+import { createUiUpdateBatch } from '../runs/ui-update-batch';
 
 export type ChatRunLiveConnection =
   | 'connecting'
@@ -145,6 +146,7 @@ export function splitConsoleStream(
 ): LiveStreamChannels {
   const visible = entries.filter((entry) => entry.kind !== 'session');
   const thinkingParts: string[] = [];
+  const preResultText: string[] = [];
   const postResultText: string[] = [];
   let seenResult = false;
   let resultSummary = '';
@@ -156,7 +158,7 @@ export function splitConsoleStream(
     }
     if (entry.kind === 'text') {
       if (seenResult) postResultText.push(entry.markdown);
-      else thinkingParts.push(entry.markdown);
+      else preResultText.push(entry.markdown);
       continue;
     }
     if (entry.kind === 'result') {
@@ -174,8 +176,17 @@ export function splitConsoleStream(
     }
   }
 
+  // Ordinary chat answers stream as plain text and never emit a result event.
+  // Once result_submit lands, earlier text is progress and the summary is the reply.
+  if (!seenResult) {
+    return {
+      thinkingText: thinkingParts.join('\n\n').trim(),
+      replyText: preResultText.join('\n\n').trim(),
+    };
+  }
+
   return {
-    thinkingText: thinkingParts.join('\n\n').trim(),
+    thinkingText: [...thinkingParts, ...preResultText].join('\n\n').trim(),
     // Prefer result/continued summary when both summary and post-result text exist.
     replyText: (resultSummary || postResultText.join('\n\n')).trim(),
   };
@@ -282,6 +293,15 @@ export function useChatRunLiveStream(
     ws.onerror = () => {
       if (active) setConnection('closed');
     };
+    const pendingSession: SessionAction[] = [];
+    const pendingConsole: ConsoleAction[] = [];
+    const batch = createUiUpdateBatch(() => {
+      const sessionBatch = pendingSession.splice(0, pendingSession.length);
+      const consoleBatch = pendingConsole.splice(0, pendingConsole.length);
+      for (const action of sessionBatch) dispatchSession(action);
+      for (const action of consoleBatch) dispatchConsole(action);
+    });
+
     ws.onmessage = (event) => {
       const msg = JSON.parse(event.data as string) as {
         type?: string;
@@ -303,7 +323,7 @@ export function useChatRunLiveStream(
       }
 
       if (msg.type === 'snapshot') {
-        dispatchSession({
+        pendingSession.push({
           type: 'snapshot',
           snapshot: {
             sessionId: msg.sessionId ?? runId,
@@ -311,13 +331,15 @@ export function useChatRunLiveStream(
             parts: msg.parts ?? {},
           },
         });
+        batch.schedule();
         if ((msg.messages ?? []).length > 0) {
           hasStreamRef.current = true;
         }
       } else if (msg.type === 'event' && msg.event) {
         const liveEvent = msg.event;
         if (isConsoleEvent(liveEvent)) {
-          dispatchConsole({ type: 'event', event: liveEvent });
+          pendingConsole.push({ type: 'event', event: liveEvent });
+          batch.schedule();
           const ty = liveEvent.type;
           if (typeof ty === 'string' && !ty.endsWith('.console.session')) {
             hasStreamRef.current = true;
@@ -327,10 +349,11 @@ export function useChatRunLiveStream(
             liveEvent as unknown as OpenCodeEvent,
           );
           if (nextStatus) setSessionStatus(nextStatus);
-          dispatchSession({
+          pendingSession.push({
             type: 'event',
             event: liveEvent as unknown as OpenCodeEvent,
           });
+          batch.schedule();
           if (
             liveEvent.type === 'message.updated' ||
             liveEvent.type === 'message.part.updated' ||
@@ -340,6 +363,7 @@ export function useChatRunLiveStream(
           }
         }
       } else if (msg.type === 'end') {
+        batch.flush();
         if (shouldStopReconnect(msg)) {
           recoverableRef.current = false;
         }
@@ -363,6 +387,7 @@ export function useChatRunLiveStream(
 
     return () => {
       active = false;
+      batch.flush();
       ws.close();
     };
   }, [runId, reconnectToken, onFinished]);

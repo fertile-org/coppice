@@ -457,6 +457,7 @@ async fn drive_plan_run(
             resume_session_id: None,
             read_only_tools: connector_enforces_read_only(connector_name),
             mcp: Some(grant.access.clone()),
+            launch_prompt: None,
         })
         .await;
     crate::services::run_service::record_reported_model(pool, run.id, &stream).await;

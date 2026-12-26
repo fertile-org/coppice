@@ -11,6 +11,7 @@ pub struct CodexConsolePublisher {
     contract_published: bool,
     synthetic_error_id: u64,
     tool_names: ToolNameStyle,
+    streamed_ids: std::collections::HashSet<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -26,6 +27,7 @@ impl CodexConsolePublisher {
             contract_published: false,
             synthetic_error_id: 0,
             tool_names,
+            streamed_ids: std::collections::HashSet::new(),
         }
     }
 
@@ -100,10 +102,28 @@ impl CodexConsolePublisher {
             return;
         }
         match item_ty {
-            "agent_message" if lifecycle == ItemLifecycle::Completed => {
+            "agent_message"
+                if matches!(
+                    lifecycle,
+                    ItemLifecycle::Started | ItemLifecycle::Updated | ItemLifecycle::Completed
+                ) =>
+            {
                 if let Some(text) = item.get("text").and_then(|v| v.as_str()) {
-                    self.publish_text(stream, text);
-                } else {
+                    let id = item_id(item).unwrap_or("message").to_string();
+                    if lifecycle == ItemLifecycle::Completed {
+                        stream.flush_console();
+                        if self.streamed_ids.contains(&id) {
+                            if let Some(result) = extract_result_from_text(text.trim()) {
+                                self.publish_result(stream, &result);
+                            }
+                        } else {
+                            self.publish_text(stream, text);
+                        }
+                    } else if !text.is_empty() {
+                        self.streamed_ids.insert(id.clone());
+                        self.publish_stream_text(stream, &id, text);
+                    }
+                } else if lifecycle == ItemLifecycle::Completed {
                     debug_malformed_item(item_ty);
                 }
             }
@@ -121,7 +141,7 @@ impl CodexConsolePublisher {
             "error" if lifecycle == ItemLifecycle::Completed => {
                 self.handle_item_error(stream, item);
             }
-            "agent_message" | "reasoning" | "file_change" | "error" => {}
+            "reasoning" | "file_change" | "error" => {}
             item_type => {
                 tracing::debug!(
                     target: "codex.console",
@@ -142,6 +162,17 @@ impl CodexConsolePublisher {
             json!({
                 "type": "codex.console.thinking",
                 "text": text,
+            }),
+        );
+    }
+
+    fn publish_stream_text(&self, stream: &Arc<RunStreamHandle>, id: &str, text: &str) {
+        emit(
+            stream,
+            json!({
+                "type": "codex.console.text",
+                "id": id,
+                "markdown": text,
             }),
         );
     }
@@ -958,5 +989,48 @@ mod tests {
             }
         }
         assert_eq!(result_count, 1);
+    }
+
+    #[test]
+    fn agent_message_updates_stream_when_the_cli_sends_them() {
+        let registry = RunStreamRegistry::new();
+        let handle = registry.register(Id::new());
+        let mut publisher = publisher();
+        publisher.handle_json(
+            &handle,
+            &json!({
+                "type": "item.updated",
+                "item": {"id": "message_1", "type": "agent_message", "text": "Hel"}
+            }),
+        );
+        publisher.handle_json(
+            &handle,
+            &json!({
+                "type": "item.updated",
+                "item": {"id": "message_1", "type": "agent_message", "text": "Hello"}
+            }),
+        );
+        publisher.handle_json(
+            &handle,
+            &json!({
+                "type": "item.completed",
+                "item": {"id": "message_1", "type": "agent_message", "text": "Hello"}
+            }),
+        );
+        handle.flush_console();
+        let texts: Vec<Value> = handle
+            .buffered_tail()
+            .into_iter()
+            .filter_map(|message| match message {
+                LiveMessage::Event { event }
+                    if event.get("type").and_then(|v| v.as_str()) == Some("codex.console.text") =>
+                {
+                    Some(event)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0]["markdown"], "Hello");
     }
 }

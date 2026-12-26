@@ -10,6 +10,10 @@ use std::sync::Arc;
 pub struct ClaudeConsolePublisher {
     contract_published: bool,
     tool_names: ToolNameStyle,
+    stream_id: Option<String>,
+    streamed_text: String,
+    streamed_thinking: String,
+    streamed_message: bool,
 }
 
 impl ClaudeConsolePublisher {
@@ -17,6 +21,10 @@ impl ClaudeConsolePublisher {
         Self {
             contract_published: false,
             tool_names,
+            stream_id: None,
+            streamed_text: String::new(),
+            streamed_thinking: String::new(),
+            streamed_message: false,
         }
     }
 
@@ -26,10 +34,88 @@ impl ClaudeConsolePublisher {
         };
         match ty {
             "system" => self.handle_system(stream, value),
+            "stream_event" => self.handle_partial(stream, value),
             "assistant" | "user" => self.handle_message(stream, value),
-            "result" => self.handle_result(stream, value),
+            "result" => {
+                stream.flush_console();
+                self.handle_result(stream, value);
+            }
             _ => {}
         }
+    }
+
+    fn handle_partial(&mut self, stream: &Arc<RunStreamHandle>, value: &Value) {
+        if value
+            .get("parent_tool_use_id")
+            .and_then(|v| v.as_str())
+            .is_some_and(|id| !id.is_empty())
+        {
+            return;
+        }
+        let Some(event) = value.get("event") else {
+            return;
+        };
+        match event.get("type").and_then(|v| v.as_str()) {
+            Some("message_start") => {
+                stream.flush_console();
+                self.streamed_text.clear();
+                self.streamed_thinking.clear();
+                self.streamed_message = false;
+                self.stream_id = value
+                    .get("api_message_id")
+                    .or_else(|| event.pointer("/message/id"))
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+            }
+            Some("content_block_delta") => {
+                let delta = event.get("delta");
+                match delta.and_then(|d| d.get("type")).and_then(|v| v.as_str()) {
+                    Some("text_delta") => {
+                        if let Some(text) =
+                            delta.and_then(|d| d.get("text")).and_then(|v| v.as_str())
+                        {
+                            self.streamed_text.push_str(text);
+                            self.streamed_message = true;
+                            self.publish_stream_text(stream, "text", &self.streamed_text);
+                        }
+                    }
+                    Some("thinking_delta") => {
+                        if let Some(text) = delta
+                            .and_then(|d| d.get("thinking"))
+                            .and_then(|v| v.as_str())
+                        {
+                            self.streamed_thinking.push_str(text);
+                            self.streamed_message = true;
+                            self.publish_stream_text(stream, "thinking", &self.streamed_thinking);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Some("message_stop") => stream.flush_console(),
+            _ => {}
+        }
+    }
+
+    fn publish_stream_text(&self, stream: &Arc<RunStreamHandle>, kind: &str, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let id = self.stream_id.as_deref().unwrap_or("claude-stream");
+        let event = if kind == "thinking" {
+            json!({
+                "type": "claude.console.thinking",
+                "id": id,
+                "text": text,
+            })
+        } else {
+            json!({
+                "type": "claude.console.text",
+                "id": id,
+                "markdown": text,
+            })
+        };
+        stream.publish(LiveMessage::Event { event });
     }
 
     fn handle_system(&self, stream: &Arc<RunStreamHandle>, value: &Value) {
@@ -63,6 +149,9 @@ impl ClaudeConsolePublisher {
             };
             match block_ty {
                 "text" => {
+                    if self.streamed_message && !self.streamed_text.is_empty() {
+                        continue;
+                    }
                     if let Some(text) = block.get("text").and_then(|v| v.as_str()) {
                         self.publish_text(stream, text);
                     }
@@ -70,6 +159,9 @@ impl ClaudeConsolePublisher {
                 "tool_use" => self.publish_tool_start(stream, block),
                 "tool_result" => self.publish_tool_result(stream, block),
                 "thinking" => {
+                    if self.streamed_message && !self.streamed_thinking.is_empty() {
+                        continue;
+                    }
                     if let Some(text) = block.get("thinking").and_then(|v| v.as_str()) {
                         if !text.trim().is_empty() {
                             emit(
@@ -91,6 +183,12 @@ impl ClaudeConsolePublisher {
         let Some(text) = value.get("result").and_then(|v| v.as_str()) else {
             return;
         };
+        if self.streamed_message && !self.streamed_text.is_empty() {
+            if let Some(result) = extract_result_from_text(text.trim()) {
+                self.publish_result(stream, &result);
+            }
+            return;
+        }
         self.publish_text(stream, text);
     }
 
@@ -337,5 +435,109 @@ mod tests {
             }
         }
         assert_eq!(result_count, 1);
+    }
+
+    #[test]
+    fn partial_text_deltas_are_published_as_they_arrive() {
+        let registry = RunStreamRegistry::new();
+        let handle = registry.register(Id::new());
+        let mut publisher = publisher();
+        publisher.handle_stream_json(
+            &handle,
+            &json!({
+                "type": "stream_event",
+                "api_message_id": "msg_1",
+                "event": { "type": "message_start", "message": { "id": "msg_1" } }
+            }),
+        );
+        publisher.handle_stream_json(
+            &handle,
+            &json!({
+                "type": "stream_event",
+                "api_message_id": "msg_1",
+                "event": {
+                    "type": "content_block_delta",
+                    "delta": { "type": "text_delta", "text": "Hel" }
+                }
+            }),
+        );
+        publisher.handle_stream_json(
+            &handle,
+            &json!({
+                "type": "stream_event",
+                "api_message_id": "msg_1",
+                "event": {
+                    "type": "content_block_delta",
+                    "delta": { "type": "text_delta", "text": "lo" }
+                }
+            }),
+        );
+        publisher.handle_stream_json(
+            &handle,
+            &json!({
+                "type": "assistant",
+                "message": { "content": [{ "type": "text", "text": "Hello" }] }
+            }),
+        );
+        handle.flush_console();
+        let texts: Vec<_> = handle
+            .buffered_tail()
+            .into_iter()
+            .filter_map(|message| match message {
+                LiveMessage::Event { event }
+                    if event.get("type").and_then(|v| v.as_str())
+                        == Some("claude.console.text") =>
+                {
+                    Some(event)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0]["markdown"], "Hello");
+    }
+
+    #[test]
+    fn result_text_is_skipped_when_the_message_was_already_streamed() {
+        let registry = RunStreamRegistry::new();
+        let handle = registry.register(Id::new());
+        let mut publisher = publisher();
+        publisher.handle_stream_json(
+            &handle,
+            &json!({
+                "type": "stream_event",
+                "api_message_id": "msg_1",
+                "event": { "type": "message_start", "message": { "id": "msg_1" } }
+            }),
+        );
+        publisher.handle_stream_json(
+            &handle,
+            &json!({
+                "type": "stream_event",
+                "api_message_id": "msg_1",
+                "event": {
+                    "type": "content_block_delta",
+                    "delta": { "type": "text_delta", "text": "Hello" }
+                }
+            }),
+        );
+        publisher.handle_stream_json(&handle, &json!({ "type": "result", "result": "Hello" }));
+        handle.flush_console();
+        let texts: Vec<_> = handle
+            .buffered_tail()
+            .into_iter()
+            .filter_map(|message| match message {
+                LiveMessage::Event { event }
+                    if event.get("type").and_then(|v| v.as_str())
+                        == Some("claude.console.text") =>
+                {
+                    Some(event)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0]["markdown"], "Hello");
+        assert_eq!(texts[0]["id"], "msg_1");
     }
 }

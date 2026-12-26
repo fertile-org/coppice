@@ -103,7 +103,7 @@ Các id: `claude-code`, `codex`, `cursor`, `opencode`, `kilo-code`, `copilot`, `
 | `enabled` | bool | không đặt: bật nếu CLI đã đăng nhập | Bật hoặc tắt connector. |
 | `model_providers` | list of strings | `[]` | Các nhà cung cấp model cho connector này. Được điền khi bạn bật connector này. |
 | `run_timeout_secs` | integer | `1800` với mọi connector | Chạy quá số giây này trên connector đó thì báo lỗi. |
-| `max_concurrent_runs` | integer | `2` | Số job connector này được chạy cùng lúc. Job thừa giữ `queued` và chạy theo thứ tự cũ nhất khi có chỗ. Dưới 1 tính là 1. |
+| `max_concurrent_runs` | integer | `2` | Số job ticket connector này được chạy cùng lúc. Lượt chat không tính vào giới hạn này. Job ticket thừa giữ `queued` và chạy theo thứ tự cũ nhất khi có chỗ. Dưới 1 tính là 1. |
 | `command` | string | `cursor-agent` (Cursor), `codex`, `opencode`, `kilo`, `copilot`, `qwen`, `kimi`, `grok` | File chạy của CLI. Claude Code luôn chạy `claude` và không có `command`. |
 
 Chỉ dành cho OpenCode:

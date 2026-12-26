@@ -56,6 +56,7 @@ pub async fn run(input: AgentRunInput, run: AcpRun<'_>) -> Result<AgentRunResult
             input.run_id.as_deref(),
         ),
         sign_in_hint: run.sign_in_hint,
+        stream: input.stream.clone(),
     };
     let turn = AcpTurn {
         cwd: run.worktree,
@@ -95,8 +96,8 @@ pub async fn run(input: AgentRunInput, run: AcpRun<'_>) -> Result<AgentRunResult
     })
 }
 
-/// ACP updates as `<prefix>.console.*` events. Text and thinking arrive in
-/// small chunks and are published as whole blocks when something else starts.
+/// ACP updates as `<prefix>.console.*` events. Text and thinking chunks are
+/// published as they arrive; the shared stream groups those updates.
 pub struct AcpConsole {
     prefix: &'static str,
     stream: Option<Arc<RunStreamHandle>>,
@@ -105,6 +106,8 @@ pub struct AcpConsole {
     text: String,
     thinking: String,
     result_published: bool,
+    text_block: u64,
+    thinking_block: u64,
 }
 
 impl AcpConsole {
@@ -116,6 +119,8 @@ impl AcpConsole {
             text: String::new(),
             thinking: String::new(),
             result_published: false,
+            text_block: 0,
+            thinking_block: 0,
         }
     }
 
@@ -135,7 +140,17 @@ impl AcpConsole {
         let text = std::mem::take(&mut self.thinking);
         let text = text.trim();
         if !text.is_empty() {
-            self.emit("thinking", json!({ "text": text }));
+            self.emit(
+                "thinking",
+                json!({
+                    "id": format!("thinking-{}", self.thinking_block),
+                    "text": text,
+                }),
+            );
+        }
+        self.thinking_block += 1;
+        if let Some(stream) = &self.stream {
+            stream.flush_console();
         }
     }
 
@@ -143,6 +158,7 @@ impl AcpConsole {
         let text = std::mem::take(&mut self.text);
         let text = text.trim();
         if text.is_empty() {
+            self.text_block += 1;
             return;
         }
         if let Some(result) = extract_result_from_text(text) {
@@ -151,9 +167,51 @@ impl AcpConsole {
                 let contract = serde_json::to_value(&result).unwrap_or(json!({}));
                 self.emit("result", json!({ "contract": contract }));
             }
+            self.text_block += 1;
+            if let Some(stream) = &self.stream {
+                stream.flush_console();
+            }
             return;
         }
-        self.emit("text", json!({ "markdown": text }));
+        self.emit(
+            "text",
+            json!({
+                "id": format!("text-{}", self.text_block),
+                "markdown": text,
+            }),
+        );
+        self.text_block += 1;
+        if let Some(stream) = &self.stream {
+            stream.flush_console();
+        }
+    }
+
+    fn publish_growing_text(&self) {
+        let text = self.text.as_str();
+        if text.trim().is_empty() || text.trim_start().starts_with('{') {
+            return;
+        }
+        self.emit(
+            "text",
+            json!({
+                "id": format!("text-{}", self.text_block),
+                "markdown": text,
+            }),
+        );
+    }
+
+    fn publish_growing_thinking(&self) {
+        let text = self.thinking.as_str();
+        if text.trim().is_empty() {
+            return;
+        }
+        self.emit(
+            "thinking",
+            json!({
+                "id": format!("thinking-{}", self.thinking_block),
+                "text": text,
+            }),
+        );
     }
 
     fn flush(&mut self) {
@@ -183,12 +241,14 @@ impl AcpObserver for AcpConsole {
                 self.flush_thinking();
                 if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
                     self.text.push_str(text);
+                    self.publish_growing_text();
                 }
             }
             "agent_thought_chunk" => {
                 self.flush_text();
                 if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
                     self.thinking.push_str(text);
+                    self.publish_growing_thinking();
                 }
             }
             "tool_call" => {
@@ -385,6 +445,7 @@ mod tests {
             console.on_update(update);
         }
         console.on_end();
+        handle.flush_console();
         let mut out = Vec::new();
         while let Ok(message) = rx.try_recv() {
             if let LiveMessage::Event { event } = message {
@@ -408,25 +469,30 @@ mod tests {
             json!({ "sessionUpdate": "usage_update", "used": 10 }),
         ]);
         let kinds: Vec<&str> = got.iter().map(|e| e["type"].as_str().unwrap()).collect();
-        assert_eq!(
-            kinds,
-            [
-                "opencode.console.session",
-                "opencode.console.thinking",
-                "opencode.console.text",
-                "opencode.console.tool",
-                "opencode.console.tool",
-                "opencode.console.text"
-            ]
-        );
+        assert!(kinds.contains(&"opencode.console.session"));
+        assert!(got.iter().any(|e| e["text"] == "Let me "));
+        assert!(got.iter().any(|e| e["markdown"] == "Reading "));
+        let thinking = got
+            .iter()
+            .rev()
+            .find(|e| e["type"] == "opencode.console.thinking")
+            .unwrap();
+        let texts: Vec<_> = got
+            .iter()
+            .filter(|e| e["type"] == "opencode.console.text")
+            .collect();
         assert_eq!(got[0]["model"], "opencode/big-pickle");
-        assert_eq!(got[1]["text"], "Let me look.");
-        assert_eq!(got[2]["markdown"], "Reading the file.");
-        assert_eq!(got[3]["status"], "running");
-        assert_eq!(got[3]["variant"], "action");
-        assert_eq!(got[4]["status"], "completed");
-        assert_eq!(got[4]["output"], "first line");
-        assert_eq!(got[5]["markdown"], "Done.");
+        assert_eq!(thinking["text"], "Let me look.");
+        assert!(texts.iter().any(|e| e["markdown"] == "Reading the file."));
+        let tools: Vec<_> = got
+            .iter()
+            .filter(|e| e["type"] == "opencode.console.tool")
+            .collect();
+        assert_eq!(tools[0]["status"], "running");
+        assert_eq!(tools[0]["variant"], "action");
+        assert_eq!(tools[1]["status"], "completed");
+        assert_eq!(tools[1]["output"], "first line");
+        assert_eq!(texts.last().unwrap()["markdown"], "Done.");
     }
 
     #[test]

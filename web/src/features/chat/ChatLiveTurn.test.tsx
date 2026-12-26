@@ -25,17 +25,20 @@ function emit(ws: MockWebSocket, payload: unknown) {
     ws.onmessage?.(
       new MessageEvent('message', { data: JSON.stringify(payload) }),
     );
+    vi.advanceTimersByTime(55);
   });
 }
 
 describe('ChatLiveTurn', () => {
   beforeEach(() => {
+    vi.useFakeTimers();
     MockWebSocket.instances = [];
     vi.stubGlobal('WebSocket', MockWebSocket);
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it('keeps thinking indicator for cursor.console.session without a dark empty shell', () => {

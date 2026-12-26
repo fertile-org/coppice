@@ -51,6 +51,7 @@ async fn read_only_chat_turn_refuses_shell_and_writes() {
             resume_session_id: None,
             read_only_tools: true,
             mcp: None,
+            launch_prompt: None,
         })
         .await
         .expect("turn");

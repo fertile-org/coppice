@@ -33,6 +33,7 @@ fn io() -> RunIo {
     RunIo {
         cancel_rx: None,
         session_created_tx: None,
+        stream: None,
     }
 }
 
@@ -254,9 +255,39 @@ async fn run_cli_reaps_lingering_process_after_result() {
         "lingering process held the run open"
     );
     assert!(exit.had_terminal_result);
-    assert!(exit.stopped_after_result);
     let pid = seen.lock().unwrap()[0]["pid"].as_u64().expect("pid") as u32;
+    assert!(
+        !process_alive(pid),
+        "child {pid} still running when run_cli returned"
+    );
     assert!(wait_dead(pid).await, "child {pid} still running");
+}
+
+#[tokio::test]
+async fn run_cli_keeps_stderr_when_a_result_ends_the_turn() {
+    let mut invocation = fake_cli(
+        &[
+            ("FAKE_CLI_LINES", r#"{"type":"result","result":"ok"}"#),
+            ("FAKE_CLI_STDERR", "cli failed after the result"),
+            ("FAKE_CLI_SLEEP_MS", "200"),
+        ],
+        Duration::from_secs(10),
+    );
+    invocation.result_before_exit = true;
+    invocation.result_exit_grace = Some(Duration::from_secs(2));
+    let mut handler = Recorder::default();
+    let _ = coppice_server::host_env::current();
+    let exit = run_cli(invocation, &mut handler, io())
+        .await
+        .expect("run_cli");
+    assert!(exit.had_terminal_result);
+    assert!(
+        exit.stderr_tail
+            .iter()
+            .any(|line| line.contains("cli failed after the result")),
+        "{:?}",
+        exit.stderr_tail
+    );
 }
 
 #[tokio::test]
@@ -284,15 +315,16 @@ async fn run_cli_cancel_during_result_grace() {
         )
         .await
     });
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
     cancel_tx.send(true).unwrap();
     let started = std::time::Instant::now();
     let result = tokio::time::timeout(Duration::from_secs(3), task)
         .await
-        .expect("cancel during grace returns")
-        .expect("join");
+        .expect("cancel stops the lingering process")
+        .expect("join")
+        .expect("run_cli");
     assert!(started.elapsed() < Duration::from_secs(3));
-    assert!(matches!(result, Err(CliError::Cancelled)), "{result:?}");
+    assert!(result.had_terminal_result);
 }
 
 #[tokio::test]

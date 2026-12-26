@@ -12,6 +12,7 @@ import {
   type ClaudeConsoleState,
 } from './claude-console-state';
 import { LiveRunActivityBar } from './LiveRunActivityBar';
+import { createUiUpdateBatch } from './ui-update-batch';
 
 interface ClaudeLiveConsoleProps {
   runId: string | null;
@@ -111,6 +112,12 @@ export function ClaudeLiveConsole({
     ws.onerror = () => {
       if (active) setConnection('closed');
     };
+    const pending: ConsoleAction[] = [];
+    const batch = createUiUpdateBatch(() => {
+      const next = pending.splice(0, pending.length);
+      for (const action of next) dispatch(action);
+    });
+
     ws.onmessage = (event) => {
       const msg = JSON.parse(event.data as string) as {
         type?: string;
@@ -131,12 +138,15 @@ export function ClaudeLiveConsole({
       if (reading) {
         setContextWindow(reading);
       } else if (msg.type === 'event' && msg.event && isStructuredConsoleEvent(msg.event)) {
-        dispatch({ type: 'event', event: msg.event });
+        pending.push({ type: 'event', event: msg.event });
+        batch.schedule();
         hasContentRef.current = true;
       } else if (msg.type === 'frame' && typeof msg.data === 'string') {
-        dispatch({ type: 'frame', text: msg.data });
+        pending.push({ type: 'frame', text: msg.data });
+        batch.schedule();
         hasContentRef.current = true;
       } else if (msg.type === 'end') {
+        batch.flush();
         if (shouldStopReconnect(msg)) {
           recoverableRef.current = false;
         }
@@ -158,6 +168,7 @@ export function ClaudeLiveConsole({
 
     return () => {
       active = false;
+      batch.flush();
       ws.close();
     };
   }, [runId, reconnectToken]);

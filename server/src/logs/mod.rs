@@ -418,6 +418,7 @@ mod tests {
                     crate::providers::cli_runner::RunIo {
                         cancel_rx: None,
                         session_created_tx: None,
+                        stream: None,
                     },
                 )
                 .await

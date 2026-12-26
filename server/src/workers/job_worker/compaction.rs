@@ -143,6 +143,7 @@ pub(super) async fn execute_compaction(
             resume_session_id: None,
             read_only_tools: true,
             mcp: Some(grant.access.clone()),
+            launch_prompt: None,
         })
         .await;
     crate::services::run_service::record_reported_model(pool, run.id, &stream).await;

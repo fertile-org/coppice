@@ -91,7 +91,8 @@ Start at **System → Connectors** (admin): it shows whether `cursor-agent` is f
 **Ticket / write-capable runs** spawn roughly:
 
 ```text
-cursor-agent -p "<prompt>" --trust --force --output-format stream-json --workspace <worktree>
+cursor-agent -p --trust --force --output-format stream-json --stream-partial-output --workspace <worktree>
+# prompt on stdin
 ```
 
 Read-only runs (chat and planning) use `--mode ask` and omit `--force`. Neither mode was shown to block shell writes; read-only launches add the `Shell(*)` / `Write(**)` deny in `cli-config.json`. Stdout is NDJSON (`stream-json`); the final `result` event is parsed for Coppice’s JSON result contract. Live events are published as `cursor.console.*` on the run WebSocket. Ticket runs accept optional `--model` and `--resume <session_id>`.

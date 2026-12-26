@@ -8,7 +8,7 @@ import {
 } from './useChatRunLiveStream';
 
 describe('splitConsoleStream', () => {
-  it('puts thinking and pre-result text under thinking, not reply', () => {
+  it('treats streamed plain text as the reply before a result arrives', () => {
     const entries: ClaudeConsoleEntry[] = [
       { kind: 'thinking', id: 't1', text: 'Checking updater…' },
       {
@@ -18,8 +18,8 @@ describe('splitConsoleStream', () => {
       },
     ];
     expect(splitConsoleStream(entries)).toEqual({
-      thinkingText: 'Checking updater…\n\nCoppice already has electron-updater…',
-      replyText: '',
+      thinkingText: 'Checking updater…',
+      replyText: 'Coppice already has electron-updater…',
     });
   });
 

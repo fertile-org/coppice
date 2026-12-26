@@ -120,6 +120,9 @@ pub const IDLE_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 /// the process group. Claude Code 2.1.292+ keeps running while background
 /// commands finish; the same grace covers every streaming CLI that sets
 /// `result_before_exit`. The run timeout still applies when no result arrives.
+/// The caller is notified when the result arrives, then this wait finishes
+/// before [`run_cli`] returns so worktree git, session resume, and token
+/// revoke cannot overlap a still-running CLI.
 pub const RESULT_EXIT_GRACE: Duration = Duration::from_secs(2);
 
 pub trait LineHandler: Send {
@@ -170,6 +173,7 @@ pub struct LineStep {
 pub struct RunIo {
     pub cancel_rx: Option<watch::Receiver<bool>>,
     pub session_created_tx: Option<watch::Sender<String>>,
+    pub stream: Option<std::sync::Arc<crate::sessions::run_registry::RunStreamHandle>>,
 }
 
 #[derive(Debug)]
@@ -302,6 +306,9 @@ async fn run_cli_inner(
             },
         )
         .map_err(CliError::Spawn)?;
+    if let Some(stream) = &io.stream {
+        stream.note_process_started();
+    }
 
     let mut replies: Option<tokio::sync::mpsc::UnboundedSender<String>> = None;
     let stdin_task = match stdin {
@@ -488,6 +495,10 @@ async fn run_cli_inner(
     drop(replies);
     let finished = if stopped_on_result && inv.result_before_exit {
         summary.ended("result");
+        if let Some(stream) = &io.stream {
+            stream.flush_console();
+            stream.note_result_ready();
+        }
         finish_after_result(
             &mut tracked,
             &mut cancel_rx,
@@ -546,8 +557,10 @@ async fn finish_after_result(
     };
     match outcome {
         AfterResult::Cancelled => {
-            let _ = tracked.shutdown("cancelled").await;
-            Err(CliError::Cancelled)
+            // The result is already in. Stop the process, then still report
+            // the delivered result so chat can keep the reply.
+            let status = tracked.shutdown("cancelled").await.map_err(CliError::Io)?;
+            finish_ok(stdin_task, stderr_task, stderr_tail, status, true, true).await
         }
         AfterResult::Exited(status) => {
             finish_ok(stdin_task, stderr_task, stderr_tail, status, true, false).await
@@ -610,7 +623,12 @@ pub fn log_launch(
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or(program);
-    let line = format!("{name} {version} · flags: {}", args.join(" "));
+    let flags = args
+        .iter()
+        .map(|arg| arg.replace(['\n', '\r'], " "))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let line = format!("{name} {version} · flags: {flags}");
     tracing::info!(target: "cli_runner", "{line}");
     let Some(dir) = log_dir else {
         return;
@@ -729,6 +747,7 @@ mod tests {
                     RunIo {
                         cancel_rx: None,
                         session_created_tx: None,
+                        stream: None,
                     },
                 )
                 .await
@@ -804,12 +823,14 @@ mod tests {
 
     /// Prints `fixture` from `fixtures/claude-code/` as a CLI would, with usage
     /// read in `format`.
-    async fn replay(fixture: &str, format: coppice_connectors::UsageFormat) -> Arc<RunStreamHandle> {
+    async fn replay(
+        fixture: &str,
+        format: coppice_connectors::UsageFormat,
+    ) -> Arc<RunStreamHandle> {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../fixtures/claude-code")
             .join(fixture);
-        let stream = crate::sessions::run_registry::RunStreamRegistry::new()
-            .register(Id::new());
+        let stream = crate::sessions::run_registry::RunStreamRegistry::new().register(Id::new());
         let usage = super::super::usage::UsageHook::new(
             stream.clone(),
             format,
@@ -832,6 +853,7 @@ mod tests {
         let io = RunIo {
             cancel_rx: None,
             session_created_tx: None,
+            stream: None,
         };
         run_cli(invocation, &mut NopHandler, io).await.expect("sh");
         stream

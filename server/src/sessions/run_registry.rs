@@ -1,13 +1,17 @@
-use crate::domain::Id;
 use crate::domain::usage::{UsageEvent, UsageSnapshot, UsageTracker};
+use crate::domain::Id;
 use crate::providers::usage::{reader_for, ProcessContext, UsageReader};
 use crate::sessions::run_artifact_log::RunArtifactLog;
 use crate::sessions::LiveMessage;
 use coppice_connectors::UsageFormat;
 use dashmap::DashMap;
 use serde_json::Value;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, watch};
+
+/// How often a growing console text or thinking block is published.
+pub const CONSOLE_STREAM_INTERVAL: Duration = Duration::from_millis(55);
 pub struct RunStreamHandle {
     tx: broadcast::Sender<LiveMessage>,
     cancel_tx: watch::Sender<bool>,
@@ -27,6 +31,28 @@ pub struct RunStreamHandle {
     artifact_log: Option<RunArtifactLog>,
     /// Bumped on every snapshot change, so a checkpoint can wait for idle.
     snapshot_version: watch::Sender<u64>,
+    /// Set after `register` so a delayed flush can publish without the caller.
+    self_weak: Mutex<Weak<RunStreamHandle>>,
+    coalesce: Mutex<ConsoleCoalesce>,
+    timing: Mutex<StreamTiming>,
+    /// Set when the connector has a terminal result or final text, before
+    /// process cleanup finishes.
+    result_ready_tx: watch::Sender<bool>,
+}
+
+#[derive(Default)]
+struct ConsoleCoalesce {
+    pending: Option<Value>,
+    last_flush: Option<Instant>,
+    scheduled: bool,
+}
+
+/// Wall-clock marks for one run's live output. Chat turns log these.
+#[derive(Default, Clone, Copy)]
+pub struct StreamTiming {
+    pub process_started: Option<Instant>,
+    pub first_text: Option<Instant>,
+    pub last_text: Option<Instant>,
 }
 
 /// Structured console events are typed `<connector>.console.<kind>`.
@@ -44,12 +70,158 @@ pub fn is_console_event_type(ty: &str) -> bool {
     )
 }
 
+fn is_console_text_event(event: &Value) -> bool {
+    event
+        .get("type")
+        .and_then(|v| v.as_str())
+        .is_some_and(|ty| ty.ends_with(".console.text") || ty.ends_with(".console.thinking"))
+}
+
+fn is_streaming_console_event(event: &Value) -> bool {
+    is_console_text_event(event)
+        && event
+            .get("id")
+            .and_then(|v| v.as_str())
+            .is_some_and(|id| !id.is_empty())
+}
+
+/// Replace the last buffered streaming event when it has the same type and id.
+/// Returns `Some(true)` when replaced, `Some(false)` when the caller should push.
+fn replace_streaming_tail(buf: &mut [LiveMessage], msg: &LiveMessage) -> Option<bool> {
+    let LiveMessage::Event { event } = msg else {
+        return None;
+    };
+    if !is_streaming_console_event(event) {
+        return None;
+    }
+    let ty = event.get("type").and_then(|v| v.as_str())?;
+    let id = event.get("id").and_then(|v| v.as_str())?;
+    let Some(LiveMessage::Event { event: last }) = buf.last_mut() else {
+        return Some(false);
+    };
+    if last.get("type").and_then(|v| v.as_str()) == Some(ty)
+        && last.get("id").and_then(|v| v.as_str()) == Some(id)
+    {
+        *last = event.clone();
+        Some(true)
+    } else {
+        Some(false)
+    }
+}
+
 impl RunStreamHandle {
     pub fn subscribe(&self) -> broadcast::Receiver<LiveMessage> {
         self.tx.subscribe()
     }
 
     pub fn publish(&self, msg: LiveMessage) {
+        if let LiveMessage::Event { event } = &msg {
+            if is_streaming_console_event(event) {
+                self.note_text();
+                self.queue_stream_event(event.clone());
+                return;
+            }
+            if is_console_text_event(event) {
+                self.note_text();
+            }
+            self.flush_console();
+        }
+        self.publish_now(msg);
+    }
+
+    /// Publish any coalesced console text immediately. Call at the end of a
+    /// turn so the last tokens are not left waiting for the 55 ms window.
+    pub fn flush_console(&self) {
+        let pending = {
+            let mut coalesce = self.coalesce.lock().unwrap_or_else(|e| e.into_inner());
+            coalesce.scheduled = false;
+            coalesce.last_flush = Some(Instant::now());
+            coalesce.pending.take()
+        };
+        if let Some(event) = pending {
+            self.publish_now(LiveMessage::Event { event });
+        }
+    }
+
+    /// The CLI process for this run has started.
+    pub fn note_process_started(&self) {
+        let mut timing = self.timing.lock().unwrap_or_else(|e| e.into_inner());
+        if timing.process_started.is_none() {
+            timing.process_started = Some(Instant::now());
+        }
+    }
+
+    pub fn stream_timing(&self) -> StreamTiming {
+        *self.timing.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The turn's result or final text is in. Chat can save the reply while
+    /// the CLI is still shutting down.
+    pub fn note_result_ready(&self) {
+        let _ = self.result_ready_tx.send(true);
+    }
+
+    pub fn subscribe_result_ready(&self) -> watch::Receiver<bool> {
+        self.result_ready_tx.subscribe()
+    }
+
+    fn note_text(&self) {
+        let now = Instant::now();
+        let mut timing = self.timing.lock().unwrap_or_else(|e| e.into_inner());
+        if timing.first_text.is_none() {
+            timing.first_text = Some(now);
+        }
+        timing.last_text = Some(now);
+    }
+
+    fn queue_stream_event(&self, event: Value) {
+        let mut coalesce = self.coalesce.lock().unwrap_or_else(|e| e.into_inner());
+        coalesce.pending = Some(event);
+        let due = coalesce
+            .last_flush
+            .map(|at| at.elapsed() >= CONSOLE_STREAM_INTERVAL)
+            .unwrap_or(true);
+        if due {
+            coalesce.last_flush = Some(Instant::now());
+            coalesce.scheduled = false;
+            let event = coalesce.pending.take();
+            drop(coalesce);
+            if let Some(event) = event {
+                self.publish_now(LiveMessage::Event { event });
+            }
+            return;
+        }
+        if coalesce.scheduled {
+            return;
+        }
+        coalesce.scheduled = true;
+        let wait = CONSOLE_STREAM_INTERVAL.saturating_sub(
+            coalesce
+                .last_flush
+                .map(|at| at.elapsed())
+                .unwrap_or(Duration::ZERO),
+        );
+        drop(coalesce);
+        let Some(handle) = self
+            .self_weak
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .upgrade()
+        else {
+            self.flush_console();
+            return;
+        };
+        if tokio::runtime::Handle::try_current().is_err() {
+            handle.flush_console();
+            return;
+        }
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            handle.flush_console();
+        });
+    }
+
+    fn publish_now(&self, msg: LiveMessage) {
         if let Some(log) = &self.artifact_log {
             match &msg {
                 LiveMessage::Frame { data, .. } => log.frame(data),
@@ -66,7 +238,10 @@ impl RunStreamHandle {
         }
         let _ = self.tx.send(msg.clone());
         if let Ok(mut buf) = self.buffer.lock() {
-            buf.push(msg);
+            let replaced = replace_streaming_tail(&mut buf, &msg).unwrap_or(false);
+            if !replaced {
+                buf.push(msg);
+            }
             if buf.len() > 500 {
                 let drop = buf.len() - 500;
                 buf.drain(0..drop);
@@ -257,6 +432,7 @@ impl RunStreamRegistry {
         let (reported_tx, _) = watch::channel(String::new());
         let (usage_tx, _) = watch::channel(None);
         let (snapshot_version, _) = watch::channel(0);
+        let (result_ready_tx, _) = watch::channel(false);
         let artifact_log = self.artifacts.as_ref().map(|(dir, max_bytes)| {
             RunArtifactLog::start(
                 std::path::Path::new(dir)
@@ -277,7 +453,12 @@ impl RunStreamRegistry {
             usage_tx,
             artifact_log,
             snapshot_version,
+            self_weak: Mutex::new(Weak::new()),
+            coalesce: Mutex::new(ConsoleCoalesce::default()),
+            timing: Mutex::new(StreamTiming::default()),
+            result_ready_tx,
         });
+        *handle.self_weak.lock().unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(&handle);
         self.inner.insert(run_id, handle.clone());
         handle
     }
@@ -411,6 +592,80 @@ mod tests {
             Some(LiveMessage::Frame { seq, .. }) => assert_eq!(*seq, 599),
             other => panic!("expected last frame, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn streaming_console_text_replaces_the_same_block() {
+        let registry = RunStreamRegistry::new();
+        let handle = registry.register(Id::new());
+        handle.publish(LiveMessage::Event {
+            event: serde_json::json!({
+                "type": "claude.console.text",
+                "id": "block-1",
+                "markdown": "Hel"
+            }),
+        });
+        handle.publish(LiveMessage::Event {
+            event: serde_json::json!({
+                "type": "claude.console.text",
+                "id": "block-1",
+                "markdown": "Hello"
+            }),
+        });
+        handle.flush_console();
+        let texts: Vec<_> = handle
+            .buffered_tail()
+            .into_iter()
+            .filter_map(|msg| match msg {
+                LiveMessage::Event { event } => Some(event),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0]["markdown"], "Hello");
+        let timing = handle.stream_timing();
+        assert!(timing.first_text.is_some());
+        assert!(timing.last_text.is_some());
+    }
+
+    #[tokio::test]
+    async fn streaming_console_text_is_grouped_within_the_interval() {
+        let registry = RunStreamRegistry::new();
+        let handle = registry.register(Id::new());
+        let mut rx = handle.subscribe();
+        handle.publish(LiveMessage::Event {
+            event: serde_json::json!({
+                "type": "opencode.console.text",
+                "id": "t1",
+                "markdown": "A"
+            }),
+        });
+        handle.publish(LiveMessage::Event {
+            event: serde_json::json!({
+                "type": "opencode.console.text",
+                "id": "t1",
+                "markdown": "AB"
+            }),
+        });
+        handle.publish(LiveMessage::Event {
+            event: serde_json::json!({
+                "type": "opencode.console.text",
+                "id": "t1",
+                "markdown": "ABC"
+            }),
+        });
+        let first = rx.recv().await.expect("first");
+        match first {
+            LiveMessage::Event { event } => assert_eq!(event["markdown"], "A"),
+            other => panic!("{other:?}"),
+        }
+        tokio::time::sleep(CONSOLE_STREAM_INTERVAL + Duration::from_millis(20)).await;
+        let second = rx.recv().await.expect("grouped");
+        match second {
+            LiveMessage::Event { event } => assert_eq!(event["markdown"], "ABC"),
+            other => panic!("{other:?}"),
+        }
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

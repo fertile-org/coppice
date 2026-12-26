@@ -91,6 +91,7 @@ impl Run {
             ticket_id: None,
             task_log_dir: None,
             sign_in_hint: None,
+            stream: None,
         };
         let cwd: &Path = self.dir.path();
         let turn = AcpTurn {
@@ -429,6 +430,7 @@ async fn real_opencode_read_only_turn() {
         ticket_id: None,
         task_log_dir: None,
         sign_in_hint: None,
+        stream: None,
     };
     let model = std::env::var("COPPICE_REAL_OPENCODE_MODEL")
         .unwrap_or_else(|_| "opencode/big-pickle".into());
