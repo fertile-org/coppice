@@ -6,6 +6,16 @@ import { createDocsClient, installDocsEnvironment, type DocsTicketKind } from '.
 import { CHAT_SESSION_ID } from './ids';
 import { clickRowEdit, clickTab, useDocsReady } from './wait';
 
+function scrollingAncestor(node: HTMLElement): HTMLElement | null {
+  let current = node.parentElement;
+  while (current) {
+    const scrolls = /(auto|scroll)/.test(getComputedStyle(current).overflowY);
+    if (scrolls && current.scrollHeight > current.clientHeight + 4) return current;
+    current = current.parentElement;
+  }
+  return null;
+}
+
 function useClient(kind: DocsTicketKind, waitingQuestions = false) {
   return useMemo(() => {
     installDocsEnvironment(kind, waitingQuestions);
@@ -143,10 +153,18 @@ export function PlanReviewStill() {
       if (!(approve instanceof HTMLElement) || !document.querySelector('[data-testid="pending-plan"]')) {
         return false;
       }
+      const heading = [...document.querySelectorAll('h3')].find((node) =>
+        (node.textContent ?? '').includes('Proposed plan'),
+      );
+      const tabs = document.querySelector('[aria-label="Ticket sections"]');
+      if (!(heading instanceof HTMLElement) || !(tabs instanceof HTMLElement)) return false;
       const rect = approve.getBoundingClientRect();
+      const headingRect = heading.getBoundingClientRect();
+      const tabRect = tabs.getBoundingClientRect();
       return (
         rect.top > 120 &&
-        rect.bottom < 880 &&
+        rect.bottom <= 898 &&
+        headingRect.top >= tabRect.bottom + 16 &&
         document.body.innerText.includes('Add a dark mode switch to Settings') &&
         document.body.innerText.includes('Switch in the Settings row')
       );
@@ -160,13 +178,18 @@ export function PlanReviewStill() {
       const heading = [...document.querySelectorAll('h3')].find((node) =>
         (node.textContent ?? '').includes('Proposed plan'),
       );
-      if (heading instanceof HTMLElement) heading.scrollIntoView({ block: 'start' });
+      const tabs = document.querySelector('[aria-label="Ticket sections"]');
+      if (!(heading instanceof HTMLElement) || !(tabs instanceof HTMLElement)) return;
+      heading.scrollIntoView({ block: 'start' });
+      const scroller = scrollingAncestor(heading);
+      if (scroller) {
+        // scrollIntoView parks the heading against the tab bar. Lift the
+        // drawer 16px so "Proposed plan" has breathing room under Detail.
+        scroller.scrollTop = Math.max(0, scroller.scrollTop - 16);
+      }
       const approveRect = approve.getBoundingClientRect();
-      if (approveRect.bottom > 876) {
-        const scroller = approve.closest('.overflow-y-auto');
-        if (scroller instanceof HTMLElement) {
-          scroller.scrollTop += approveRect.bottom - 876;
-        }
+      if (approveRect.bottom > 898 && scroller) {
+        scroller.scrollTop += approveRect.bottom - 898;
       }
     },
   );
