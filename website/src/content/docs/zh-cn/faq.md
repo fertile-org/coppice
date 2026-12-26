@@ -1,52 +1,52 @@
 ---
 title: 常见问题
-metaTitle: "Coppice 常见问题：Beta、Docker、Windows 与合并"
-description: "Coppice 能用于生产吗？需要 Docker 或账号吗？智能体会不经你同意就合并吗？关于 Beta、Windows、冲突等问题的解答。"
+metaTitle: "Coppice 常见问题：智能体、计划、审核与价格"
+description: "在一块看板上运行 Claude Code、Codex、Cursor 和另外 6 个 CLI。先批准计划，再审核 diff，并继续使用你已有的 CLI 订阅。"
 ---
 
 # 常见问题
 
-<a id="is-coppice-production-ready"></a>
+<a id="can-i-run-several-agent-clis-on-one-board"></a>
 
-## Coppice 可以用于生产环境了吗？
-还不行。Coppice 正处于 Beta 阶段，面向想要一块本地智能体看板、并且真正由人把关的早期用户。智能体以你的本地权限运行。
+## 能在一块看板上运行多个智能体 CLI 吗？
+能。Coppice 在一块看板上运行 Claude Code、Codex、Cursor，以及另外 6 个 CLI：OpenCode、Kilo Code、GitHub Copilot、Qwen Code、Kimi Code 和 Grok。多个工单可以同时运行。完整列表见[提供商](/docs/providers)。
 
-<a id="do-i-need-docker-or-an-account"></a>
+<a id="do-parallel-tickets-share-one-checkout"></a>
 
-## 需要 Docker 或账号吗？
-不需要。下载桌面应用，打开就能用。不需要 Docker，不需要配置服务器，也不需要 Coppice 账号。
+## 并行工单会共用同一个检出目录吗？
+不会。每个工单都有自己的 git worktree，智能体在各自的分支上工作，不会动你的主检出目录。你可以在工单上查看正在进行的运行。
 
-<a id="is-this-a-jira--linear-replacement"></a>
+<a id="can-planning-coding-and-review-use-different-models"></a>
 
-## 它能替代 Jira / Linear 吗？
-不能。Coppice 是一块用来驱动编程智能体的看板，不是面向整个公司的完整问题跟踪系统。
+## 规划、写代码和审核可以用不同的模型吗？
+可以。每个智能体都有一个角色，比如 PM、Technical Lead 或 Backend Engineer，并运行在一个 CLI 上。你为该智能体选择模型，因此写计划的智能体和写代码的智能体可以使用不同的 CLI 或模型。
 
-<a id="is-this-a-cloud-coding-agent"></a>
+<a id="do-i-approve-a-plan-before-code-is-written"></a>
 
-## 这是云端编程智能体吗？
-不是。智能体通过你电脑上的 CLI，在你的仓库里运行。云端智能体服务把工作交给别人的电脑；Coppice 让工作留在本地，并由你把关。
+## 写代码之前，我需要先批准计划吗？
+需要。点击 **Run agent** 后，PM 智能体写计划。工单停在 Plan Review，直到你批准计划或要求修改。规划不会改动工单的代码。
 
-<a id="will-agents-merge-without-me"></a>
+<a id="can-i-skip-planning-for-a-small-task"></a>
 
-## 智能体会不经过我就合并吗？
-不会。Human Review（人工审核）是 Coppice 的核心关卡。你打开 diff，由你决定。
+## 小任务可以跳过规划吗？
+可以。在工单上打开 **Skip planning**，工单会从 Backlog 直接进入 Ready。改动足够小、不需要先写计划时，可以用这个选项。
 
-<a id="what-happens-if-a-tickets-changes-conflict-with-main"></a>
+<a id="how-do-i-review-an-agents-change"></a>
 
-## 如果工单的改动和 main 冲突怎么办？
-Coppice 会在合并前停下，不动 main。Coppice 会列出冲突的文件，并把工单送回 In Progress，由同一个智能体开始解决冲突。之后你需要在 Human Review 中再接受一次，才会合并。
+## 我怎样审核智能体的改动？
+智能体在工单自己的分支上构建、审查和测试改动。工作就绪后，你在 Coppice 里打开 git diff。你可以在任意一行留下评论，并把反馈发回给智能体。
 
-<a id="what-about-set-and-forget-autopilots"></a>
+<a id="does-accept-merge-the-change"></a>
 
-## “设好就不用管”的自动驾驶呢？
-那不是 Coppice 要做的产品。Coppice 是为管理智能体而打造的：工作由你发起，每个改动都由你接受。
+## 点 Accept 就会合并改动吗？
+不会。**Accept** 和 **Merge…** 是分开的两步。接受之后，由你决定何时合并。如果文件和 main 冲突，Coppice 不会动 main，并列出冲突的文件。
 
-<a id="windows"></a>
+<a id="is-coppice-free"></a>
 
-## Windows 呢？
-Windows 11 应该可以通过 WSL 运行 Linux x64 版本，但我们还没有测试过。参见 [Windows 11（通过 WSL）](/docs/install#windows-11-through-wsl)。如果你试了，欢迎[在 GitHub 上告诉我们结果](https://github.com/fertile-org/coppice/issues)。本次 Beta 没有计划推出原生 Windows 应用。
+## Coppice 免费吗？
+免费。Coppice 免费且开源，许可证是 Apache-2.0。你不需要 Coppice 账号，也不需要新的 Coppice 订阅。它使用你已经在跑的编程 CLI，以及这些 CLI 已有的订阅或 API key。
 
-<a id="where-do-contributors-look"></a>
+<a id="which-platforms-does-coppice-run-on"></a>
 
-## 贡献者该看哪里？
-架构、开发和测试文档都在 [GitHub 仓库](https://github.com/fertile-org/coppice/tree/main/docs)中。本站讲的是如何使用 Coppice。
+## Coppice 能在哪些平台上运行？
+Coppice 是在你电脑上本地运行的桌面应用。官方安装包是 macOS 的 `.dmg` 和 Linux 的 `.deb`。在 Windows 11 上，你可以通过 WSL 运行 Linux 版本。参见[安装](/docs/install)。

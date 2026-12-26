@@ -15,7 +15,7 @@ Coppice réunit une équipe d’agents de code sur un seul tableau. Mettez le tr
 | [Concepts](/docs/concepts) | Comment un ticket passe de Backlog à Done, et qui fait quoi |
 | [Fournisseurs](/docs/providers) | Les CLI d’agents que Coppice pilote |
 | [Plugins](/docs/plugins) | Donner aux agents des skills et des outils MCP |
-| [FAQ](/docs/faq) | Périmètre de la Beta, la suite, et ce que Coppice n’est pas |
+| [FAQ](/docs/faq) | Agents, plans, revue, tarif et plateformes |
 
 <a id="advanced"></a>
 

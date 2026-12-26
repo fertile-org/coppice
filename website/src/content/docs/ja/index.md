@@ -15,7 +15,7 @@ Coppice は、コーディングエージェントのチームを 1 つのボー
 | [コンセプト](/docs/concepts) | チケットが Backlog から Done まで進む流れと、誰が何をするか |
 | [プロバイダー](/docs/providers) | Coppice が使えるエージェント CLI |
 | [プラグイン](/docs/plugins) | エージェントにスキルと MCP ツールを渡す |
-| [よくある質問](/docs/faq) | Beta の範囲、今後の予定、Coppice ではないもの |
+| [よくある質問](/docs/faq) | エージェント、計画、レビュー、料金、対応環境 |
 
 <a id="advanced"></a>
 

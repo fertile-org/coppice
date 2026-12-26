@@ -15,7 +15,7 @@ Coppice 把一组编程智能体放到同一块看板上。工作排成工单，
 | [核心概念](/docs/concepts) | 工单如何从 Backlog 走到 Done，以及各自由谁负责 |
 | [提供商](/docs/providers) | Coppice 能调用哪些智能体 CLI |
 | [插件](/docs/plugins) | 为智能体提供技能和 MCP 工具 |
-| [常见问题](/docs/faq) | Beta 范围、后续计划，以及 Coppice 不是什么 |
+| [常见问题](/docs/faq) | 智能体、计划、审核、价格和平台 |
 
 <a id="advanced"></a>
 

@@ -15,7 +15,7 @@ Coppice gom cả một đội coding agent lên cùng một bảng: chia việc 
 | [Khái niệm](/docs/concepts) | Ticket đi từ Backlog đến Done ra sao, và ai làm việc gì |
 | [Nhà cung cấp](/docs/providers) | Coppice dùng được những agent CLI nào |
 | [Plugin](/docs/plugins) | Thêm skill và công cụ MCP cho agent |
-| [Hỏi đáp](/docs/faq) | Bản Beta có gì, sắp tới làm gì, và Coppice không phải là gì |
+| [Hỏi đáp](/docs/faq) | Agent, kế hoạch, review, giá và nền tảng |
 
 <a id="advanced"></a>
 

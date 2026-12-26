@@ -1,52 +1,52 @@
 ---
 title: FAQ
-metaTitle: "FAQ Coppice : Beta, Docker, Windows et merge"
-description: "Coppice est-il prêt pour la production ? Faut-il Docker ou un compte ? Les agents fusionnent-ils sans vous ? Réponses sur la Beta, Windows, les conflits, etc."
+metaTitle: "FAQ Coppice : agents, plans, revue et tarif"
+description: "Faites tourner Claude Code, Codex, Cursor et 6 autres CLI sur un tableau. Approuvez le plan, relisez le diff, et gardez les abonnements CLI déjà payés."
 ---
 
 # FAQ
 
-<a id="is-coppice-production-ready"></a>
+<a id="can-i-run-several-agent-clis-on-one-board"></a>
 
-## Coppice est-il prêt pour la production ?
-Non, pas encore. Coppice est en beta, pour les premiers utilisateurs qui veulent un tableau d’agents local avec de vraies validations humaines. Les agents tournent avec vos permissions locales.
+## Puis-je faire tourner plusieurs CLI d’agents sur un même tableau ?
+Oui. Coppice fait tourner Claude Code, Codex, Cursor et 6 autres CLI sur un tableau : OpenCode, Kilo Code, GitHub Copilot, Qwen Code, Kimi Code et Grok. Plusieurs tickets peuvent tourner en même temps. La liste complète est sur [Fournisseurs](/docs/providers).
 
-<a id="do-i-need-docker-or-an-account"></a>
+<a id="do-parallel-tickets-share-one-checkout"></a>
 
-## Faut-il Docker ou un compte ?
-Non. Téléchargez l’application de bureau, ouvrez-la, et travaillez. Pas de Docker, pas de serveur à installer, pas de compte Coppice.
+## Les tickets en parallèle partagent-ils le même checkout ?
+Non. Chaque ticket a son propre worktree git, donc les agents travaillent sur des branches séparées et ne touchent pas à votre checkout principal. Vous pouvez suivre un lancement sur le ticket pendant qu’il tourne.
 
-<a id="is-this-a-jira--linear-replacement"></a>
+<a id="can-planning-coding-and-review-use-different-models"></a>
 
-## Est-ce un remplaçant de Jira / Linear ?
-Non. Coppice est un tableau pour piloter des agents de code, pas un outil de suivi de tickets pour toute l’entreprise.
+## Le plan, le code et la revue peuvent-ils utiliser des modèles différents ?
+Oui. Chaque agent a un rôle, comme PM, Technical Lead ou Backend Engineer, et tourne sur une CLI. Vous choisissez le modèle de cet agent, donc l’agent qui écrit le plan et celui qui écrit le code peuvent utiliser des CLI ou des modèles différents.
 
-<a id="is-this-a-cloud-coding-agent"></a>
+<a id="do-i-approve-a-plan-before-code-is-written"></a>
 
-## Est-ce un agent de code dans le cloud ?
-Non. Les agents tournent via des CLI sur votre machine, sur vos dépôts. Les services d’agents dans le cloud confient le travail à l’ordinateur de quelqu’un d’autre. Coppice garde le travail en local. C’est vous qui validez.
+## Dois-je approuver un plan avant que le code soit écrit ?
+Oui. Appuyez sur **Run agent**, et votre agent PM écrit un plan. Le ticket attend en Plan Review jusqu’à ce que vous approuviez ce plan ou demandiez des changements. La planification ne modifie pas le code du ticket.
 
-<a id="will-agents-merge-without-me"></a>
+<a id="can-i-skip-planning-for-a-small-task"></a>
 
-## Les agents vont-ils fusionner sans moi ?
-Non. La Human Review est une étape de validation à part entière. Vous ouvrez le diff et vous décidez.
+## Puis-je sauter la planification pour une petite tâche ?
+Oui. Activez **Skip planning** sur le ticket, et il passe directement de Backlog à Ready. Utilisez-le quand le changement est assez petit pour ne pas avoir besoin d’un plan écrit d’abord.
 
-<a id="what-happens-if-a-tickets-changes-conflict-with-main"></a>
+<a id="how-do-i-review-an-agents-change"></a>
 
-## Que se passe-t-il si les changements d’un ticket entrent en conflit avec main ?
-Coppice s’arrête avant la fusion et ne touche pas à main. Coppice liste les fichiers en conflit et renvoie le ticket en In Progress, où le même agent commence à les résoudre. Vous l’acceptez ensuite de nouveau en Human Review avant la fusion.
+## Comment relire le changement d’un agent ?
+Les agents construisent, relisent et testent le changement sur la branche du ticket. Quand le travail est prêt, vous ouvrez le diff git dans Coppice. Vous pouvez commenter n’importe quelle ligne et renvoyer ce retour à l’agent.
 
-<a id="what-about-set-and-forget-autopilots"></a>
+<a id="does-accept-merge-the-change"></a>
 
-## Et les pilotes automatiques « on lance et on oublie » ?
-Ce n’est pas le produit Coppice. Coppice est fait pour gérer des agents. C’est vous qui lancez le travail. Vous acceptez chaque changement.
+## Accepter fusionne-t-il le changement ?
+Non. **Accept** et **Merge…** sont deux étapes distinctes. Après avoir accepté, vous choisissez quand fusionner. Si des fichiers entrent en conflit avec main, Coppice ne touche pas à main et liste les fichiers en conflit.
 
-<a id="windows"></a>
+<a id="is-coppice-free"></a>
 
-## Et Windows ?
-Windows 11 devrait pouvoir faire tourner la version Linux x64 via WSL, mais nous ne l’avons pas encore testé. Voir [Windows 11 (via WSL)](/docs/install#windows-11-through-wsl). Si vous essayez, [racontez-nous sur GitHub](https://github.com/fertile-org/coppice/issues). Aucune application Windows native n’est prévue pour cette beta.
+## Coppice est-il gratuit ?
+Oui. Coppice est gratuit et open source sous licence Apache-2.0. Vous n’avez besoin ni d’un compte Coppice, ni d’un nouvel abonnement Coppice. Il utilise les CLI de code que vous faites déjà tourner, avec les abonnements ou les clés d’API que ces CLI ont déjà.
 
-<a id="where-do-contributors-look"></a>
+<a id="which-platforms-does-coppice-run-on"></a>
 
-## Où regardent les contributeurs ?
-La documentation d’architecture, de développement et de tests reste dans le [dépôt GitHub](https://github.com/fertile-org/coppice/tree/main/docs). Ce site sert à utiliser Coppice.
+## Sur quelles plateformes Coppice tourne-t-il ?
+Coppice est une application de bureau qui tourne en local sur votre machine. Les paquets officiels sont un `.dmg` pour macOS et un `.deb` pour Linux. Sur Windows 11, vous pouvez faire tourner la version Linux via WSL. Voir [Installer](/docs/install).

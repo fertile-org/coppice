@@ -1,52 +1,52 @@
 ---
 title: よくある質問
-metaTitle: "Coppice のよくある質問：Beta、Docker、Windows"
-description: "Coppice は本番で使える？Docker やアカウントは必要？エージェントが勝手にマージする？Beta、Windows、コンフリクトなどへの回答。"
+metaTitle: "Coppice のよくある質問：エージェント、計画、レビュー"
+description: "Claude Code、Codex、Cursor など 9 つの CLI を 1 つのボードで動かします。計画を承認し、diff をレビューし、既存の CLI 契約をそのまま使います。"
 ---
 
 # よくある質問
 
-<a id="is-coppice-production-ready"></a>
+<a id="can-i-run-several-agent-clis-on-one-board"></a>
 
-## Coppice は本番で使えますか？
-いいえ、まだです。Coppice は Beta 版で、人による確認のゲートを備えたローカルのエージェントボードを試したい早期ユーザー向けです。エージェントは、あなたのローカル権限で動きます。
+## 複数のエージェント CLI を 1 つのボードで動かせますか？
+はい。Coppice は Claude Code、Codex、Cursor に加え、OpenCode、Kilo Code、GitHub Copilot、Qwen Code、Kimi Code、Grok の 6 つを、1 つのボードで動かします。複数のチケットを同時に実行できます。一覧は[プロバイダー](/docs/providers)を見てください。
 
-<a id="do-i-need-docker-or-an-account"></a>
+<a id="do-parallel-tickets-share-one-checkout"></a>
 
-## Docker やアカウントは必要ですか？
-いいえ。デスクトップアプリをダウンロードして開けば、すぐに使えます。Docker もサーバーの設定も Coppice アカウントも要りません。
+## 並行するチケットは同じチェックアウトを共有しますか？
+いいえ。チケットごとに専用の git worktree があるので、エージェントは別々のブランチで作業し、メインのチェックアウトには触れません。実行中の様子はチケット上で追えます。
 
-<a id="is-this-a-jira--linear-replacement"></a>
+<a id="can-planning-coding-and-review-use-different-models"></a>
 
-## Jira や Linear の代わりになりますか？
-いいえ。Coppice はコーディングエージェントを動かすためのボードで、会社全体の課題管理ツールではありません。
+## 計画、実装、レビューで別のモデルを使えますか？
+はい。各エージェントには PM、Technical Lead、Backend Engineer などの役割があり、1 つの CLI で動きます。エージェントごとにモデルを選べるので、計画を書くエージェントとコードを書くエージェントで、CLI やモデルを分けられます。
 
-<a id="is-this-a-cloud-coding-agent"></a>
+<a id="do-i-approve-a-plan-before-code-is-written"></a>
 
-## クラウドのコーディングエージェントですか？
-いいえ。エージェントは、あなたのマシン上の CLI を通して、あなたのリポジトリで動きます。クラウドのエージェントサービスは、作業を他人のコンピューターに任せます。Coppice は作業をローカルに置き、あなたのゲートを通します。
+## コードを書く前に、計画を承認しますか？
+はい。**Run agent** を押すと、PM エージェントが計画を書きます。あなたが計画を承認するか、修正を求めるまで、チケットは Plan Review で待ちます。計画づくりでチケットのコードが変わることはありません。
 
-<a id="will-agents-merge-without-me"></a>
+<a id="can-i-skip-planning-for-a-small-task"></a>
 
-## エージェントが勝手にマージしますか？
-いいえ。Human Review は正式なゲートです。diff を開いて決めるのはあなたです。
+## 小さな作業では計画を飛ばせますか？
+はい。チケットの **Skip planning** をオンにすると、Backlog から直接 Ready に進みます。先に文章の計画が要らないほど変更が小さいときに使います。
 
-<a id="what-happens-if-a-tickets-changes-conflict-with-main"></a>
+<a id="how-do-i-review-an-agents-change"></a>
 
-## チケットの変更が main と競合したらどうなりますか？
-Coppice はマージの前で止まり、main には手を付けません。Coppice は競合するファイルを一覧にし、チケットを In Progress に戻します。同じエージェントが解決に取りかかります。その後、マージの前に、Human Review でもう一度承認します。
+## エージェントの変更はどうレビューしますか？
+エージェントはチケットのブランチで変更を作り、レビューし、テストします。作業が終わったら、Coppice で git diff を開きます。任意の行にコメントし、そのフィードバックをエージェントに戻せます。
 
-<a id="what-about-set-and-forget-autopilots"></a>
+<a id="does-accept-merge-the-change"></a>
 
-## 「任せっぱなし」の自動運転はどうですか？
-それは Coppice の目指すものではありません。Coppice はエージェントを管理するためのものです。作業を始めるのはあなたで、すべての変更を承認するのもあなたです。
+## Accept すると変更はマージされますか？
+いいえ。**Accept** と **Merge…** は別の操作です。承認したあと、マージするタイミングはあなたが選びます。ファイルが main と競合した場合、Coppice は main に手を付けず、競合したファイルを一覧にします。
 
-<a id="windows"></a>
+<a id="is-coppice-free"></a>
 
-## Windows は？
-Windows 11 では WSL を通して Linux x64 版が動くはずですが、まだ試していません。[Windows 11（WSL 経由）](/docs/install#windows-11-through-wsl)を見てください。試した場合は、[GitHub で結果を教えてください](https://github.com/fertile-org/coppice/issues)。この Beta でネイティブの Windows アプリを出す予定はありません。
+## Coppice は無料ですか？
+はい。Coppice は Apache-2.0 ライセンスの無料オープンソースです。Coppice のアカウントも、新しい Coppice の契約も要りません。すでに動かしているコーディング CLI と、その CLI が持っている契約や API キーを使います。
 
-<a id="where-do-contributors-look"></a>
+<a id="which-platforms-does-coppice-run-on"></a>
 
-## 貢献したい人はどこを見ればいいですか？
-アーキテクチャ、開発、テストのドキュメントは [GitHub リポジトリ](https://github.com/fertile-org/coppice/tree/main/docs)にあります。このサイトは Coppice を使うためのものです。
+## Coppice はどの環境で動きますか？
+Coppice は、あなたのマシン上で動くデスクトップアプリです。公式パッケージは macOS の `.dmg` と Linux の `.deb` です。Windows 11 では、WSL を通して Linux 版を動かせます。[インストール](/docs/install)を見てください。
