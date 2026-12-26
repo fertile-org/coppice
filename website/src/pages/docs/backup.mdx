@@ -5,7 +5,10 @@ metaTitle: "Back Up and Move Your Coppice Data"
 description: "Download a backup of Coppice, import it on a new computer, copy the data folders by hand, and replace your keys if a backup ever leaks."
 ---
 
-# Backup data
+import DocsCallout from '../../components/docs/DocsCallout.astro';
+import DocsNextLinks from '../../components/docs/DocsNextLinks.astro';
+
+A backup is one file from Coppice, or a copy of the data folder after you quit the app. Either way, keep that copy private, and replace the keys if someone else may have it.
 
 ## Download a backup
 
@@ -30,10 +33,36 @@ You can also quit Coppice and copy its data folder:
 | macOS | `~/Library/Application Support/Coppice` | `~/Library/Logs/Coppice` |
 | Linux | `~/.config/Coppice` | `~/.local/state/Coppice/logs` |
 
-This copy includes the `secrets` folder, so treat it like a password. Your CLI sign-ins aren't in it. Each CLI keeps its own.
+<DocsCallout tone="warning" title="Treat this copy like a password">
+  This copy includes the `secrets` folder, so treat it like a password.
+</DocsCallout>
+
+Your CLI sign-ins aren't in it. Each CLI keeps its own.
 
 ## Replace keys
 
-If you shared a backup, or think someone else has a copy, make new keys.
+Open **System**, then **Backup**, and choose **Replace keys**. Enter a new admin password and check the box. Coppice will make new keys and database passwords.
 
-Open **System**, then **Backup**, and choose **Replace keys**. Enter a new admin password and check the box. Coppice will make new keys and database passwords. Saved tokens keep working, and everyone is signed out.
+<DocsCallout tone="warning" title="If a backup may have leaked">
+  If you shared a backup, or think someone else has a copy, make new keys. Saved tokens keep working, and everyone is signed out.
+</DocsCallout>
+
+<DocsNextLinks
+  links={[
+    {
+      href: '/docs/settings',
+      title: 'Settings',
+      description: 'Every field in config.toml',
+    },
+    {
+      href: '/docs/install',
+      title: 'Install',
+      description: 'Packages by platform and architecture',
+    },
+    {
+      href: '/docs/faq',
+      title: 'FAQ',
+      description: 'Agents, plans, review, pricing, and platforms',
+    },
+  ]}
+/>
