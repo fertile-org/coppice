@@ -1,0 +1,95 @@
+---
+layout: ../../layouts/Docs.astro
+title: Docs
+metaTitle: "Coppice Docs: Multi-Agent Coding on One Board"
+description: "Coppice puts a team of coding agents on one board: queue work as tickets, let agents build on their own branches, and review every diff. Start with Install."
+---
+
+import DocsCard from '../../components/docs/DocsCard.astro';
+import DocsCardGrid from '../../components/docs/DocsCardGrid.astro';
+import DocsMedia from '../../components/docs/DocsMedia.astro';
+
+Coppice is a desktop board for coding work. You install a `.dmg` or `.deb`, queue tickets, and review each change after agents build it on a separate branch.
+
+<DocsMedia
+  video="/assets/docs/board-workflow.mp4"
+  webm="/assets/docs/board-workflow.webm"
+  poster="/assets/docs/board-workflow.webp"
+  alt="A Coppice board with tickets in Backlog, Plan Review, Ready, and In Progress."
+  caption="Tickets move across the board as agents plan, build, and wait for your review."
+  width={1440}
+  height={900}
+/>
+
+## Start here
+
+These three guides take you from the installer to a first ticket and the path that ticket follows.
+
+<DocsCardGrid columns={3}>
+  <DocsCard
+    href="/docs/install"
+    title="Install"
+    description="Packages by platform and architecture"
+  />
+  <DocsCard
+    href="/docs/getting-started"
+    title="Getting started"
+    description="Sign in to one agent CLI and run your first ticket"
+  />
+  <DocsCard
+    href="/docs/concepts"
+    title="Concepts"
+    description="How a ticket moves from Backlog to Done, and what each agent does"
+  />
+</DocsCardGrid>
+
+## Configure and extend
+
+After the first run, pick the agent CLIs, add reusable skills, and let agents open sites that need a login.
+
+<DocsCardGrid columns={3}>
+  <DocsCard
+    href="/docs/providers"
+    title="Providers"
+    description="Supported agent CLIs and how sign-in works"
+  />
+  <DocsCard
+    href="/docs/plugins"
+    title="Plugins"
+    description="Give agents reusable skills and MCP tools"
+  />
+  <DocsCard
+    href="/docs/signed-in-sites"
+    title="Signed-in sites"
+    description="Let agents work with sites behind a login"
+  />
+</DocsCardGrid>
+
+## Reference and help
+
+Use these pages when you need a setting, a shortcut, a backup step, or a short answer.
+
+<DocsCardGrid columns={2}>
+  <DocsCard
+    href="/docs/settings"
+    title="Settings reference"
+    description="Every field in config.toml"
+  />
+  <DocsCard
+    href="/docs/shortcuts"
+    title="Keyboard shortcuts"
+    description="Default keys for the board, tickets, and review"
+  />
+  <DocsCard
+    href="/docs/backup"
+    title="Backup data"
+    description="Back up, move, and replace keys"
+  />
+  <DocsCard
+    href="/docs/faq"
+    title="FAQ"
+    description="Agents, plans, review, pricing, and platforms"
+  />
+</DocsCardGrid>
+
+If you are changing the Coppice code, see the [repo docs](https://github.com/fertile-org/coppice/tree/main/docs) on GitHub.

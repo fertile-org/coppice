@@ -226,7 +226,8 @@ try {
 
       for (const code of report.inline) {
         const where = `${label} inline ${JSON.stringify(code.text)}`;
-        if (code.background !== 'rgb(245, 240, 230)') {
+        // Dark is the default theme (`#18181b`); light theme uses `#f5f0e6`.
+        if (code.background !== 'rgb(24, 24, 27)' && code.background !== 'rgb(245, 240, 230)') {
           fail(`${where}: background is ${code.background}`);
         }
         const padding = code.padding.split(' ').map((part) => parseFloat(part));

@@ -4,6 +4,7 @@ interface Props {
   alt?: string;
   caption?: string;
   video?: string;
+  webm?: string;
   poster?: string;
   width?: number;
   height?: number;
@@ -14,11 +15,12 @@ const {
   alt = '',
   caption,
   video,
+  webm,
   poster,
   width = 1440,
   height = 900,
 } = Astro.props;
-const isVideo = Boolean(video);
+const isVideo = Boolean(video || webm);
 const imageSrc = src || poster;
 ---
 
@@ -37,7 +39,8 @@ const imageSrc = src || poster;
             width={width}
             height={height}
           >
-            <source src={video} />
+            {webm && <source src={webm} type="video/webm" />}
+            {video && <source src={video} type="video/mp4" />}
           </video>
           {poster && (
             <img

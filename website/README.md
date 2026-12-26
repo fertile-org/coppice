@@ -10,9 +10,9 @@ Astro site for the Beta marketing page and user docs. Contributor docs stay in t
 | `/download` | `src/pages/download.astro` |
 | `/blog` | `src/pages/blog/index.astro` |
 | `/blog/<slug>` | `src/content/blog/en/<slug>.md` |
-| `/docs` | `src/pages/docs/index.md` |
+| `/docs` | `src/pages/docs/index.mdx` |
 | `/docs/install` | `src/pages/docs/install.md` |
-| `/docs/concepts` | `src/pages/docs/concepts.md` |
+| `/docs/concepts` | `src/pages/docs/concepts.mdx` |
 | `/docs/providers` | `src/pages/docs/providers.md` |
 | `/docs/faq` | `src/pages/docs/faq.md` |
 

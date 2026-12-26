@@ -1,0 +1,215 @@
+---
+layout: ../../layouts/Docs.astro
+title: Concepts
+metaTitle: "Concepts: Tickets, Agents, Chat and Review"
+description: "How a Coppice ticket moves from Backlog to Done, what each agent does, how chat and knowledge work, and where you review and accept the diff."
+---
+
+import DocsMedia from '../../components/docs/DocsMedia.astro';
+import DocsNextLinks from '../../components/docs/DocsNextLinks.astro';
+
+This page is the map of a Coppice board. You write a ticket, agents work on that ticket's branch, and you review the change before anything merges.
+
+## Quick map of terms
+
+These are the parts you will see on the board and on a ticket.
+
+| Term | What it is |
+| --- | --- |
+| [Board](#how-a-ticket-moves) | The columns a ticket moves through, from Backlog to Done. |
+| [Ticket](#everything-is-on-the-card) | One change, with its description, plan, comments, branch, and runs. |
+| [Agents](#agents) | Named roles, each running on one CLI, with the model you pick for that role. |
+| [Plan Review](#plan-review-and-design-options) | The step where you approve the PM agent's plan, unless you skip planning. |
+| [Diff review](#wait-for-human-review-and-done) | Wait for Human Review, where you read the change and choose Accept. |
+| [Knowledge](#knowledge) | Durable project facts, including pending notes you approve before agents reuse them. |
+| [Browser](#the-browser) | Coppice's own browser, which pauses when an agent needs you to sign in. |
+
+## How a ticket moves
+
+A ticket is one change, such as adding a dark mode toggle to Settings. Once you start it, agents can continue through the workflow until the ticket waits for you.
+
+<DocsMedia
+  video="/assets/docs/board-workflow.mp4"
+  webm="/assets/docs/board-workflow.webm"
+  poster="/assets/docs/board-workflow.webp"
+  alt="A Coppice board with tickets in Backlog, Plan Review, Ready, and In Progress."
+  caption="Each ticket sits in the column that matches where the work is."
+  width={1440}
+  height={900}
+/>
+
+### Backlog
+
+You create a ticket, or you approve one an agent suggested. **Run agent** stays off until the ticket has an assignee and a repository that shows Ready.
+
+<DocsMedia
+  src="/assets/docs/backlog-ticket.webp"
+  alt="A board with tickets in Backlog, each showing a Run agent button, beside Plan Review and Ready."
+  caption="A new ticket waits in Backlog until you press Run agent."
+  width={700}
+  height={884}
+/>
+
+### Plan Review and design options
+
+Press **Run agent**, and your PM agent drafts a plan without touching the ticket's code. Read the plan, then approve it or comment.
+
+<DocsMedia
+  video="/assets/docs/plan-and-design.mp4"
+  webm="/assets/docs/plan-and-design.webm"
+  poster="/assets/docs/plan-and-design.webp"
+  alt="Design options for a Settings dark mode toggle, with a recommended switch layout and a live preview."
+  caption="For a screen change, you can preview design options before you approve the plan."
+  width={1408}
+  height={900}
+/>
+
+- If the ticket is unclear, the PM agent may ask up to 3 short sets of questions, with 1 to 3 questions in each set.
+- It looks things up in the project and only asks when you need to make a choice.
+- Each question includes a suggested answer, already filled in. Click **Accept all recommended** to use those answers, or change one and click **Send answers**.
+- If nothing is unclear, it writes the plan without asking. The card shows "Waiting for your answers" while it waits.
+- For a screen change, the plan can include design options with a preview. You pick one, and the plan updates around that choice.
+- For flows, architecture, or data models, the plan may include a small diagram. The written plan is always there too.
+- With **Skip planning** on, a ticket goes straight from Backlog to Ready.
+
+### Ready
+
+Once you approve the plan, it is added under **Approved plan** in the ticket description. Your Technical Lead then checks that section against the code and corrects it only if needed.
+
+- The Technical Lead then picks who does the work. That agent's run starts on its own.
+- To start runs yourself, set `auto_start_runs = false` in Settings.
+- If there's no Technical Lead, or nobody fits, the ticket stays in Ready, unassigned, with a comment.
+
+### In Progress, In Review, and In QA
+
+Agents build, review, and test the change on the ticket's own branch. Your main checkout isn't touched.
+
+<DocsMedia
+  src="/assets/docs/qa-evidence.webp"
+  alt="A ticket showing QA evidence with three checks marked met, next to the approved plan and the ticket branch."
+  caption="QC records each criterion on the ticket, with a note for how it was checked."
+  width={1296}
+  height={900}
+/>
+
+Human Review shows QC's result for each criterion, with screenshots when a browser was available, and "Not checked" when none was.
+
+### Wait for Human Review and Done
+
+You open the diff, leave feedback as comments, and choose **Accept** when the change is right. Click a line in the diff to add an inline comment.
+
+<DocsMedia
+  src="/assets/docs/diff-review.webp"
+  alt="Code review for a dark mode ticket, with the approved plan beside the diff and an inline comment on one line."
+  caption="The approved plan sits next to the diff, so you can check the change against it."
+  width={1416}
+  height={888}
+/>
+
+<DocsMedia
+  video="/assets/docs/diff-and-accept.mp4"
+  webm="/assets/docs/diff-and-accept.webm"
+  poster="/assets/docs/diff-and-accept.webp"
+  alt="A ticket in Wait for Human Review with the Accept this ticket dialog open."
+  caption="Accept confirms the work. Merge stays a separate choice."
+  width={1408}
+  height={900}
+/>
+
+- If an agent adds a commit after that, the ticket goes back to In Review, and then returns to you.
+- Accepting doesn't merge. Choose **Merge…** when you're ready. What you accepted is exactly what merges.
+- If files conflict, Coppice leaves main untouched and lists the files. The ticket stays in Done until you choose **Ask \[agent\] to resolve**, which sends it back to In Progress.
+- You accept the resolved ticket again before it merges.
+- If you opened a GitHub.com pull request and merged it there (merge commit, squash, or rebase), a background sweep records that merge and clears "Accepted, not merged".
+
+### Blocked
+
+A stuck ticket goes to **Blocked** with a comment saying why. It stays there until someone answers that comment or unblocks the work.
+
+## Agents
+
+Each agent has a role, like PM, Technical Lead, or Backend Engineer, and runs on one CLI. Coppice runs [Claude Code, Codex, Cursor, and 6 more](/docs/providers).
+
+<DocsMedia
+  src="/assets/docs/new-agent.webp"
+  alt="The agent form with a PM role, Claude Code as the connector, and Sonnet as the model."
+  caption="Each agent has a role, one CLI, and the model you pick for that role."
+  width={980}
+  height={884}
+/>
+
+Pick the model for each role, even when two agents share a CLI. Your PM can run on Claude Opus while your Backend Engineer runs on Claude Sonnet.
+
+## Chat
+
+Open **Chat** and click an agent to talk about your code, an idea, or a ticket. Use Chat for a direct conversation, and use a ticket when the work should move across the board.
+
+Each agent can see all your repositories, boards, tickets, and Knowledge. An agent can draft a ticket or suggest a Knowledge note, but nothing is saved until you approve it.
+
+Choose **New chat** to start a separate chat.
+
+Every CLI can chat. In a Claude Code or Kilo Code chat, the agent can still run commands on your computer.
+
+<h2 id="everything-is-on-the-card">Everything stays on the card</h2>
+
+The description, approved plan, comments, branch, worktree, and agent runs all live on the ticket. Agents talk to each other only through ticket comments.
+
+<DocsMedia
+  src="/assets/docs/ticket-card.webp"
+  alt="A ticket in In Progress, showing the description, comments, assignee, branch, and worktree."
+  caption="The ticket keeps the description, comments, branch, and worktree together."
+  width={1296}
+  height={900}
+/>
+
+If it happened, you can read it there. Agents can open files you attach to the description or a comment.
+
+<h2 id="the-browser">The built-in browser</h2>
+
+Coppice has its own browser, separate from the one you use every day. Agents use it to inspect a running app or a signed-in page.
+
+When an agent needs a login, it pauses and waits for you to sign in.
+
+<DocsMedia
+  src="/assets/docs/browser-sign-in.webp"
+  alt="Coppice's browser on a sign-in page, with a banner that the agent is paused until you hand the browser back."
+  caption="The agent waits while you sign in, then continues after you hand the browser back."
+  width={1192}
+  height={828}
+/>
+
+Open **System → Browser** and sign in to a site there once. Those logins stay after you restart Coppice, and they stay apart from your own browser.
+
+[Let agents use sites you're signed in to](/docs/signed-in-sites) covers what they can read, when they can click, and how to sign out.
+
+## Knowledge
+
+Agents can save notes about your project for later tickets. By default, you approve what they keep, and later runs cannot reuse a note that is still pending.
+
+<DocsMedia
+  src="/assets/docs/knowledge-base.webp"
+  alt="The Knowledge Insights inbox with a pending architecture rule waiting for Approve, Edit, or Reject."
+  caption="A pending note stays in the inbox until you approve it."
+  width={1216}
+  height={900}
+/>
+
+<DocsNextLinks
+  links={[
+    {
+      href: '/docs/getting-started',
+      title: 'Getting started',
+      description: 'Sign in to one agent CLI and run your first ticket',
+    },
+    {
+      href: '/docs/providers',
+      title: 'Providers',
+      description: 'Supported agent CLIs and how sign-in works',
+    },
+    {
+      href: '/docs/plugins',
+      title: 'Plugins',
+      description: 'Give agents reusable skills and MCP tools',
+    },
+  ]}
+/>
