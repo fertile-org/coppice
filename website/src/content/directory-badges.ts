@@ -1,0 +1,35 @@
+/**
+ * Launch and directory badges on the homepage.
+ * Add a row here to show another badge. Keep href and image URLs exact.
+ * `src` is the dark-theme image. `srcLight` is used when the site is in light theme.
+ */
+export interface DirectoryBadge {
+  id: string;
+  href: string;
+  alt: string;
+  src: string;
+  srcLight?: string;
+  width: number;
+  height: number;
+}
+
+export const DIRECTORY_BADGES: readonly DirectoryBadge[] = [
+  {
+    id: 'startupbase',
+    href: 'https://startupbase.io/products/coppice?utm_source=startupbase&utm_medium=badge&utm_campaign=launch-badge-dark',
+    alt: 'Launched on StartupBase',
+    src: 'https://statics.startupbase.io/site/badges/launched-on-sb-dark.svg',
+    srcLight: 'https://statics.startupbase.io/site/badges/launched-on-sb.svg',
+    width: 359,
+    height: 100,
+  },
+  {
+    id: 'alternativeto',
+    href: 'https://alternativeto.net/software/coppice-multi-agent-coding/about/?utm_source=badge&utm_medium=referral',
+    alt: 'Coppice | AlternativeTo',
+    src: 'https://alternativeto.net/static/badges/badge-compact-dark.svg',
+    srcLight: 'https://alternativeto.net/static/badges/badge-compact-light.svg',
+    width: 244,
+    height: 83,
+  },
+];

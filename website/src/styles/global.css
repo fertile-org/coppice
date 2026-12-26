@@ -1584,3 +1584,44 @@ html[data-theme='light'] .theme-toggle svg.theme-icon-moon {
 .works-with a {
   font-weight: 600;
 }
+
+.directory-badges {
+  margin-top: 3.25rem;
+}
+
+.directory-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.directory-badges a {
+  display: inline-flex;
+  align-items: center;
+  line-height: 0;
+  text-decoration: none;
+}
+
+.directory-badges img {
+  display: block;
+  height: 55px;
+  width: auto;
+  max-width: 100%;
+}
+
+.directory-badges .badge-light {
+  display: none;
+}
+
+html[data-theme='light'] .directory-badges .badge-dark {
+  display: none;
+}
+
+html[data-theme='light'] .directory-badges .badge-light {
+  display: block;
+}

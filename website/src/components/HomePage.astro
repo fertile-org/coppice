@@ -6,6 +6,7 @@ import { hrefFor, useI18n } from '../i18n/runtime';
 import Base from '../layouts/Base.astro';
 import { softwareSchema } from '../lib/page-schema';
 import { withBase } from '../lib/url';
+import DirectoryBadges from './DirectoryBadges.astro';
 import DownloadLinks from './DownloadLinks.astro';
 import HeroMedia from './HeroMedia.astro';
 import HomeSketches from './HomeSketches.astro';
@@ -189,6 +190,8 @@ const providersHref = hrefFor(ctx.locale, '/docs/providers');
         {copy.notItems.map((item) => <li>{item}</li>)}
       </ul>
     </section>
+
+    <DirectoryBadges />
   </div>
   <script is:inline>
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
