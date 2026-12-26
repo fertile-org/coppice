@@ -5,9 +5,11 @@ metaTitle: Let agents use sites you're signed in to
 description: "Ask an agent to open a site. When it needs a login, a sign-in card appears. Open the browser, sign in, and choose Done. The agent continues."
 ---
 
-# Let agents use sites you're signed in to
+import DocsCallout from '../../components/docs/DocsCallout.astro';
+import DocsMedia from '../../components/docs/DocsMedia.astro';
+import DocsNextLinks from '../../components/docs/DocsNextLinks.astro';
 
-Ask an agent to do something on a site: check a staging page, read a private issue, or open a doc only your team can see. Coppice uses its own browser for that, not the browser you use every day.
+Ask an agent to do something on a site: check a staging page, read a private issue, or open a doc only your team can see. Coppice uses its own browser for that, separate from the browser you use every day.
 
 When the agent needs you to sign in, a sign-in card appears in the chat, or on the ticket. On the board the ticket says **Needs you · Sign in**.
 
@@ -17,10 +19,13 @@ When the agent needs you to sign in, a sign-in card appears in the chat, or on t
 
 The agent continues from there. It can open the site, read the page, and take a screenshot.
 
-<figure>
-<img src="/assets/docs/sign-in-card.webp" width="1440" height="900" alt="A chat asking to open Gmail and create tickets, with a sign-in card for mail.google.com that has Open browser, Done, and Cancel.">
-<figcaption>Open Gmail, sign in, then choose Done.</figcaption>
-</figure>
+<DocsMedia
+  src="/assets/docs/sign-in-card.webp"
+  alt="A chat asking to open Gmail and create tickets, with a sign-in card for mail.google.com that has Open browser, Done, and Cancel."
+  caption="Open Gmail, sign in, then choose Done."
+  width={960}
+  height={860}
+/>
 
 **Cancel** stops this sign-in. The agent does not continue from it. Ask again when you want it to try.
 
@@ -28,10 +33,13 @@ A sign-in expires after 24 hours if you have not finished it. Ask the agent to r
 
 You can also sign in ahead of time. Open **System → Browser**, sign in, and leave the page. The next time an agent opens that site, it is already signed in. If the agent still needs you, use the card.
 
-<figure>
-<img src="/assets/docs/browser-sign-in.webp" width="1440" height="900" alt="The Browser page under System, with the Google sign-in screen for Gmail.">
-<figcaption>Gmail's sign-in page, open in System → Browser.</figcaption>
-</figure>
+<DocsMedia
+  src="/assets/docs/browser-sign-in.webp"
+  alt="The Browser page under System, with the Google sign-in screen for Gmail."
+  caption="Gmail's sign-in page, open in System → Browser."
+  width={1192}
+  height={828}
+/>
 
 ## Clicking and typing
 
@@ -39,7 +47,9 @@ Clicking, typing, choosing from a menu, and pressing a key stay off until you tu
 
 To allow it, open that agent and turn on **Let this agent click and type**. Add the site. Other sites stay read-only for that agent. Adding `example.com` also covers its subdomains, such as `www.example.com`.
 
-Posting, sending, buying, deleting, and submitting a form do not run until you approve them. The agent asks in the chat and waits.
+<DocsCallout title="Approval in chat">
+  Posting, sending, buying, deleting, and submitting a form wait for your approval in chat. The agent asks there and waits.
+</DocsCallout>
 
 While an agent is using the browser, you can take over and use it yourself. Its next step waits until you hand the browser back. If you don't, that step stops after five minutes.
 
@@ -58,3 +68,23 @@ Open **System → Settings**. Under **Browser**, clear one site, or clear every 
 Agents cannot use the cookies from your own browser, or open a file on your computer as if it were a web page.
 
 The short version is in [Concepts](/docs/concepts#the-browser).
+
+<DocsNextLinks
+  links={[
+    {
+      href: '/docs/concepts#the-browser',
+      title: 'The built-in browser',
+      description: 'How Coppice pauses when an agent needs you to sign in',
+    },
+    {
+      href: '/docs/plugins',
+      title: 'Plugins',
+      description: 'Give agents reusable skills and MCP tools',
+    },
+    {
+      href: '/docs/settings',
+      title: 'Settings',
+      description: 'Every field in config.toml',
+    },
+  ]}
+/>
