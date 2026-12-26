@@ -19,8 +19,8 @@ These are the parts you will see on the board and on a ticket.
 | [Board](#how-a-ticket-moves) | The columns a ticket moves through, from Backlog to Done. |
 | [Ticket](#everything-is-on-the-card) | One change, with its description, plan, comments, branch, and runs. |
 | [Agents](#agents) | Named roles, each running on one CLI, with the model you pick for that role. |
-| [Plan Review](#plan-review-and-design-options) | The step where you approve the PM agent's plan, unless you skip planning. |
-| [Diff review](#wait-for-human-review) | Wait for Human Review, where you read the change and choose Accept. |
+| [Plan Review](#2-plan-review-and-design-options) | The step where you approve the PM agent's plan, unless you skip planning. |
+| [Diff review](#5-wait-for-human-review) | Wait for Human Review, where you read the change and choose Accept. |
 | [Knowledge](#knowledge) | Durable project facts, including pending notes you approve before agents reuse them. |
 | [Browser](#the-browser) | Coppice's own browser, which pauses when an agent needs you to sign in. |
 
@@ -28,17 +28,7 @@ These are the parts you will see on the board and on a ticket.
 
 A ticket is one change, such as adding a dark mode toggle to Settings. Once you start it, agents can continue through the workflow until the ticket waits for you.
 
-<DocsMedia
-  video="/assets/docs/board-workflow.mp4"
-  webm="/assets/docs/board-workflow.webm"
-  poster="/assets/docs/board-workflow.webp"
-  alt="A Coppice board with tickets in Backlog, Plan Review, Ready, and In Progress."
-  caption="Each ticket sits in the column that matches where the work is."
-  width={1440}
-  height={900}
-/>
-
-### Backlog
+### 1. Backlog
 
 You create a ticket, or you approve one an agent suggested. **Run agent** stays off until the ticket has an assignee and a repository that shows Ready.
 
@@ -50,7 +40,7 @@ You create a ticket, or you approve one an agent suggested. **Run agent** stays 
   height={884}
 />
 
-### Plan Review and design options
+### 2. Plan Review and design options
 
 Press **Run agent**, and your PM agent drafts a plan without touching the ticket's code. Read the plan, then approve it or comment.
 
@@ -72,7 +62,7 @@ Press **Run agent**, and your PM agent drafts a plan without touching the ticket
 - For flows, architecture, or data models, the plan may include a small diagram. The written plan is always there too.
 - With **Skip planning** on, a ticket goes straight from Backlog to Ready.
 
-### Ready
+### 3. Ready
 
 Once you approve the plan, it is added under **Approved plan** in the ticket description. Your Technical Lead then checks that section against the code and corrects it only if needed.
 
@@ -80,7 +70,7 @@ Once you approve the plan, it is added under **Approved plan** in the ticket des
 - To start runs yourself, set `auto_start_runs = false` in Settings.
 - If there's no Technical Lead, or nobody fits, the ticket stays in Ready, unassigned, with a comment.
 
-### In Progress, In Review, and In QA
+### 4. In Progress, In Review, and In QA
 
 Agents build, review, and test the change on the ticket's own branch. Your main checkout isn't touched.
 
@@ -94,7 +84,7 @@ Agents build, review, and test the change on the ticket's own branch. Your main 
 
 Human Review shows QC's result for each criterion, with screenshots when a browser was available, and "Not checked" when none was.
 
-### Wait for Human Review
+### 5. Wait for Human Review
 
 You open the diff and leave feedback as comments. Click a line in the diff to add an inline comment.
 
@@ -108,7 +98,7 @@ You open the diff and leave feedback as comments. Click a line in the diff to ad
 
 If an agent adds a commit after that, the ticket goes back to In Review, and then returns to you.
 
-### Done
+### 6. Done
 
 Choose **Accept** when the change is right. Accepting doesn't merge, so **Mergeâ€¦** stays a separate choice.
 
@@ -127,7 +117,7 @@ Choose **Accept** when the change is right. Accepting doesn't merge, so **Mergeâ
 - You accept the resolved ticket again before it merges.
 - If you opened a GitHub.com pull request and merged it there (merge commit, squash, or rebase), a background sweep records that merge and clears "Accepted, not merged".
 
-### Blocked
+### 7. Blocked
 
 A stuck ticket goes to **Blocked** with a comment saying why. It stays there until someone answers that comment or unblocks the work.
 

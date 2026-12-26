@@ -35,7 +35,7 @@ The **Plugins** page has three tabs:
 
 The plugin appears on the **Installed** tab, disabled. Next, [enable it](#enable-it). A plugin works for every agent you give it to, whatever CLI that agent runs on.
 
-<h4 id="marketplace-sources">Sources</h4>
+<h3 id="marketplace-sources">Sources</h3>
 
 Five sources are listed out of the box:
 
@@ -51,7 +51,7 @@ How sources load:
 - That source loads again in the background if it is older than 24 hours.
 - A failed source chip shows an error. Click the chip to retry that source.
 
-<h4 id="community-plugins">Who reviewed a plugin</h4>
+<h3 id="community-plugins">Who reviewed a plugin</h3>
 
 - Cards marked **Coppice** come from the Coppice catalog.
 - A catalog entry that pins a `sha` installs that exact commit, even if the branch has moved.
@@ -60,7 +60,7 @@ How sources load:
   Cards marked **Community: not reviewed by Coppice** are not reviewed by Coppice. Review these before you enable them.
 </DocsCallout>
 
-<h4 id="manage-sources">Manage sources</h4>
+<h3 id="manage-sources">Manage sources</h3>
 
 Click **Manage sources** to see each source and its last refresh.
 
@@ -68,7 +68,7 @@ Click **Manage sources** to see each source and its last refresh.
 - **Fetch again**: click **Refresh**, or **Retry** after an error.
 - **Remove a source**: you can remove any source except **coppice**. Plugins you installed from it stay installed. A removed default source does not come back.
 
-<h4 id="example-github">Example: GitHub</h4>
+<h3 id="example-github">Example: GitHub</h3>
 
 1. Install `github` from the marketplace.
 2. Open it, paste a GitHub personal access token into `GITHUB_PERSONAL_ACCESS_TOKEN` under **Settings**, and click **Save settings**.
@@ -154,7 +154,7 @@ To see what was used:
 
 <h2 id="build-a-plugin">5. Build a plugin</h2>
 
-On the **desktop app**, open **Plugins** and choose **Build a plugin**. The web UI does not offer this button.
+In the desktop app, open **Plugins** and choose **Build a plugin**.
 
 1. Answer a few short questions about what the plugin should do.
 2. A planner agent writes a plan. Review it, ask for changes, or approve it.

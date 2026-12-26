@@ -26,6 +26,7 @@ const description = translation?.description || frontmatter.description;
 const indexed = ctx.translated;
 
 const guides = [
+  { href: '/docs', label: ctx.ui.docs.overview, icon: 'overview' },
   { href: '/docs/install', label: ctx.ui.docs.install, icon: 'install' },
   { href: '/docs/getting-started', label: ctx.ui.docs.gettingStarted, icon: 'start' },
   { href: '/docs/concepts', label: ctx.ui.docs.concepts, icon: 'concepts' },
@@ -43,15 +44,10 @@ const advanced = [
 
 const topLevel = guides;
 const advancedOpen = advanced.some((link) => ctx.englishPath === link.href);
-const eyebrow =
-  ctx.englishPath === '/docs'
-    ? ctx.ui.nav.docs
-    : advancedOpen
-      ? ctx.ui.docs.advanced
-      : ctx.ui.docs.guides;
+const eyebrow = advancedOpen ? ctx.ui.docs.advanced : ctx.ui.docs.guides;
 
-// Reading order for previous / next: the docs home, then the sidebar from top to bottom.
-const sequence = [{ href: '/docs', label: ctx.ui.nav.docs }, ...topLevel, ...advanced];
+// Reading order for previous / next: the sidebar from top to bottom.
+const sequence = [...topLevel, ...advanced];
 const position = sequence.findIndex((link) => link.href === ctx.englishPath);
 const previous = position > 0 ? sequence[position - 1] : null;
 const next = position >= 0 && position < sequence.length - 1 ? sequence[position + 1] : null;
@@ -117,15 +113,6 @@ const icons: Record<string, string> = {
       />
     </div>
     <nav class="docs-nav" data-pagefind-ignore id="docs-nav" aria-label={ctx.ui.docs.navLabel}>
-      <p class="docs-nav-heading">{ctx.ui.nav.docs}</p>
-      <a
-        class="docs-nav-link"
-        href={hrefFor(ctx.locale, '/docs')}
-        aria-current={ctx.englishPath === '/docs' ? 'page' : undefined}
-      >
-        <span class="docs-nav-icon" set:html={icons.overview} />
-        {ctx.ui.docs.overview}
-      </a>
       <p class="docs-nav-heading">{ctx.ui.docs.guides}</p>
       {
         guides.map((link) => {
