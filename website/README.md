@@ -11,7 +11,7 @@ Astro site for the Beta marketing page and user docs. Contributor docs stay in t
 | `/blog` | `src/pages/blog/index.astro` |
 | `/blog/<slug>` | `src/content/blog/en/<slug>.md` |
 | `/docs` | `src/pages/docs/index.mdx` |
-| `/docs/install` | `src/pages/docs/install.md` |
+| `/docs/install` | `src/pages/docs/install.mdx` |
 | `/docs/concepts` | `src/pages/docs/concepts.mdx` |
 | `/docs/providers` | `src/pages/docs/providers.md` |
 | `/docs/faq` | `src/pages/docs/faq.md` |

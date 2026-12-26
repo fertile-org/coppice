@@ -5,9 +5,41 @@ metaTitle: "Install Coppice on macOS, Linux and Windows (WSL)"
 description: "Install Coppice on macOS (Apple Silicon or Intel) or Linux (x64 or ARM64), or on Windows 11 through WSL. No Docker and no Coppice account."
 ---
 
-# Install
+import DocsCallout from '../../components/docs/DocsCallout.astro';
+import DocsCard from '../../components/docs/DocsCard.astro';
+import DocsCardGrid from '../../components/docs/DocsCardGrid.astro';
+import DocsNextLinks from '../../components/docs/DocsNextLinks.astro';
 
-Coppice Beta is a desktop app. You don't need Docker, a server, or a Coppice account. You do need a local git checkout and one supported agent CLI, signed in with that CLI. [Providers](/docs/providers) lists the CLIs. Coppice does not install them, and it never asks for a provider API key.
+Coppice Beta is a desktop app. You need a local git checkout and one signed-in agent CLI from [Providers](/docs/providers). Coppice does not install those CLIs, and it does not ask for a provider API key.
+
+## Download
+
+Pick the package for your computer. Each card links to the latest GitHub release file.
+
+<DocsCardGrid columns={2}>
+  <DocsCard
+    href="https://github.com/fertile-org/coppice/releases/latest/download/Coppice-mac-arm64.dmg"
+    title="macOS (Apple Silicon) .dmg"
+    description="Coppice-mac-arm64.dmg"
+  />
+  <DocsCard
+    href="https://github.com/fertile-org/coppice/releases/latest/download/Coppice-mac-x64.dmg"
+    title="macOS (Intel) .dmg"
+    description="Coppice-mac-x64.dmg"
+  />
+  <DocsCard
+    href="https://github.com/fertile-org/coppice/releases/latest/download/Coppice-linux-amd64.deb"
+    title="Linux (x64) .deb"
+    description="Coppice-linux-amd64.deb"
+  />
+  <DocsCard
+    href="https://github.com/fertile-org/coppice/releases/latest/download/Coppice-linux-arm64.deb"
+    title="Linux (ARM64) .deb"
+    description="Coppice-linux-arm64.deb"
+  />
+</DocsCardGrid>
+
+You can also get every build from [GitHub Releases](https://github.com/fertile-org/coppice/releases).
 
 ## Packages by platform and architecture
 
@@ -21,17 +53,9 @@ Coppice Beta is a desktop app. You don't need Docker, a server, or a Coppice acc
 
 Not sure which Mac you have? Open Apple menu → About This Mac. If it lists a Chip, choose Apple Silicon. If it lists a Processor, choose Intel.
 
-## Download
-- [macOS (Apple Silicon) `.dmg`](https://github.com/fertile-org/coppice/releases/latest/download/Coppice-mac-arm64.dmg)
-- [macOS (Intel) `.dmg`](https://github.com/fertile-org/coppice/releases/latest/download/Coppice-mac-x64.dmg)
-- [Linux (x64) `.deb`](https://github.com/fertile-org/coppice/releases/latest/download/Coppice-linux-amd64.deb)
-- [Linux (ARM64) `.deb`](https://github.com/fertile-org/coppice/releases/latest/download/Coppice-linux-arm64.deb)
-
-You can also get every build from [GitHub Releases](https://github.com/fertile-org/coppice/releases).
-
 ## Linux
 
-Download the `.deb` for your architecture from the list above. In the folder that contains the file, install the x64 package with `sudo apt install ./Coppice-linux-amd64.deb`. On ARM64, use `./Coppice-linux-arm64.deb` instead. Use `apt`, not `dpkg -i`. `apt` also installs what Coppice needs.
+Download the `.deb` for your architecture from [Download](#download). In the folder that contains the file, install the x64 package with `sudo apt install ./Coppice-linux-amd64.deb`. On ARM64, use `./Coppice-linux-arm64.deb` instead. Use `apt`, not `dpkg -i`. `apt` also installs what Coppice needs.
 
 Then follow [Getting started](/docs/getting-started).
 
@@ -43,7 +67,10 @@ Coppice checks for new versions in the background. To turn this off, open **Syst
 - **Linux:** installing the `.deb` adds Coppice's package source, so new versions arrive with your other updates in Software Updater, or run `sudo apt update && sudo apt upgrade`.
 
 ## Windows 11 (through WSL)
-The Linux x64 build should run on Windows 11 through WSL. We haven't tested this yet. If you try it, please [tell us how it went](https://github.com/fertile-org/coppice/issues).
+
+<DocsCallout tone="warning" title="Untested path">
+  The Linux x64 build should run on Windows 11 through WSL. We haven't tested this yet. If you try it, please [tell us how it went](https://github.com/fertile-org/coppice/issues).
+</DocsCallout>
 
 You need Windows 11, because older Windows 10 builds can't show Linux app windows. Windows on Arm PCs aren't covered for now.
 
@@ -76,20 +103,43 @@ WSL adds your Windows PATH to Ubuntu, so Coppice could find a Windows copy of a 
 Keep your repos in your Linux home folder, for example `~/code/my-app`, not under `/mnt/c/`. Git and file access are much slower across that boundary. The folder picker shows Linux paths.
 
 ## First run
+
 1. Install and open Coppice.
 2. Point it at a local git checkout you already have on disk.
 3. Sign in to your agent CLI in your terminal before a ticket runs. Coppice does not ask for a provider API key. [Getting started](/docs/getting-started) walks through the connector check. [Providers](/docs/providers) lists the CLIs and the statuses you can see.
 
-   To turn a connector off later, use the toggle in System → Connectors, or set `enabled = false` for it in your Coppice `config.toml`:
+   To turn a connector off later, use the toggle in **System → Connectors**, or set `enabled = false` for it in your Coppice `config.toml`:
 
    - macOS: `~/Library/Application Support/Coppice/config.toml`
    - Linux: `~/.config/Coppice/config.toml`
 
-4. Create a ticket and run it. You approve the plan before coding starts, unless you choose Skip planning. Once you start a ticket, agents can continue automatically through the workflow. You review and accept the final diff. Accept and Merge are separate choices.
+4. Create a ticket and run it. You approve the plan before coding starts, unless you choose **Skip planning**. Once you start a ticket, agents can continue automatically through the workflow. You review and accept the final diff. **Accept** and **Merge** are separate choices.
 
 ## Requirements
-- A local git repository you can write to (Coppice uses isolated worktrees)
+
+- A local git repository you can write to. Coppice uses isolated worktrees.
 - At least one supported agent CLI installed and signed in the way that CLI normally signs in. See [Providers](/docs/providers).
 
 ## Troubleshooting
-If the app won't start, or an agent never picks up a ticket, check the live terminal on the ticket and the FAQ. For a build from source, see the [contributor docs](https://github.com/fertile-org/coppice/blob/main/docs/development.md) in the repo.
+
+If the app won't start, or an agent never picks up a ticket, check the live terminal on the ticket and the [FAQ](/docs/faq). For a build from source, see the [contributor docs](https://github.com/fertile-org/coppice/blob/main/docs/development.md) in the repo.
+
+<DocsNextLinks
+  links={[
+    {
+      href: '/docs/getting-started',
+      title: 'Getting started',
+      description: 'Sign in to one agent CLI and run your first ticket',
+    },
+    {
+      href: '/docs/providers',
+      title: 'Providers',
+      description: 'Supported agent CLIs and how sign-in works',
+    },
+    {
+      href: '/docs/faq',
+      title: 'FAQ',
+      description: 'Agents, plans, review, pricing, and platforms',
+    },
+  ]}
+/>

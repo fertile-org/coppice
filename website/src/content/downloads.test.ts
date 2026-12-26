@@ -158,16 +158,19 @@ describe('detectOs', () => {
 });
 
 describe('install doc downloads', () => {
-  const install = fs.readFileSync(new URL('../pages/docs/install.md', import.meta.url), 'utf8');
+  const install = fs.readFileSync(new URL('../pages/docs/install.mdx', import.meta.url), 'utf8');
 
   it('lists the same four latest-release files', () => {
-    const lines = [
-      `- [macOS (Apple Silicon) \`.dmg\`](${asset('Coppice-mac-arm64.dmg')})`,
-      `- [macOS (Intel) \`.dmg\`](${asset('Coppice-mac-x64.dmg')})`,
-      `- [Linux (x64) \`.deb\`](${asset('Coppice-linux-amd64.deb')})`,
-      `- [Linux (ARM64) \`.deb\`](${asset('Coppice-linux-arm64.deb')})`,
+    const files = [
+      'Coppice-mac-arm64.dmg',
+      'Coppice-mac-x64.dmg',
+      'Coppice-linux-amd64.deb',
+      'Coppice-linux-arm64.deb',
     ];
-    for (const line of lines) assert.equal(install.includes(line), true, line);
+    for (const file of files) {
+      const href = asset(file);
+      assert.equal(install.includes(href), true, href);
+    }
   });
 
   it('points readers at GitHub Releases for every build', () => {
