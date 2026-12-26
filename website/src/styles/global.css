@@ -838,12 +838,6 @@ html[data-theme='light'] .theme-toggle svg.theme-icon-moon {
   font-weight: 600;
 }
 
-.docs-shell {
-  display: grid;
-  gap: 1.5rem;
-  padding-block: 2.25rem 4.5rem;
-}
-
 .docs-header {
   display: flex;
   justify-content: flex-end;
@@ -1026,77 +1020,8 @@ html[data-theme='light'] .theme-toggle svg.theme-icon-moon {
   display: none;
 }
 
-.docs-nav,
 .prose {
   min-width: 0;
-}
-
-.docs-nav {
-  display: flex;
-  gap: 0.4rem 1rem;
-  overflow-x: auto;
-  padding-bottom: 0.2rem;
-}
-
-.docs-nav a {
-  color: var(--color-bark-700);
-  font-weight: 600;
-  white-space: nowrap;
-  text-decoration: none;
-}
-
-.docs-nav a[aria-current='page'] {
-  color: var(--color-bark-900);
-  text-decoration: underline;
-  text-underline-offset: 0.28em;
-}
-
-.docs-nav-group,
-.docs-nav-sub {
-  display: flex;
-  gap: 0.4rem 1rem;
-  align-items: baseline;
-}
-
-.docs-nav-sub {
-  padding-left: 0.75rem;
-}
-
-.docs-nav-sub[hidden] {
-  display: none;
-}
-
-.docs-nav-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--color-bark-700);
-  font: inherit;
-  font-weight: 600;
-  line-height: inherit;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.docs-nav-toggle:hover {
-  color: var(--color-bark-900);
-}
-
-.docs-nav-toggle::before {
-  content: '';
-  width: 0.38em;
-  height: 0.38em;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: translateY(-0.12em) rotate(-45deg);
-}
-
-.docs-nav-toggle[aria-expanded='true']::before {
-  transform: translateY(0.05em) rotate(45deg);
 }
 
 .prose :first-child {
@@ -1343,41 +1268,6 @@ html[data-theme='light'] .theme-toggle svg.theme-icon-moon {
 }
 
 @media (min-width: 880px) {
-  .docs-shell {
-    grid-template-columns: 10.5rem minmax(0, 1fr);
-    grid-template-areas:
-      'nav search'
-      'nav content';
-    gap: 1rem 3rem;
-    align-items: start;
-  }
-
-  .docs-nav {
-    position: sticky;
-    top: 5.25rem;
-    display: grid;
-    gap: 0.45rem;
-    overflow: visible;
-  }
-
-  .docs-nav-group,
-  .docs-nav-sub {
-    display: grid;
-    gap: 0.45rem;
-  }
-
-  .docs-nav {
-    grid-area: nav;
-  }
-
-  .docs-header {
-    grid-area: search;
-  }
-
-  .docs-content {
-    grid-area: content;
-  }
-
   .docs-search-open {
     padding-right: 1.9rem;
   }
@@ -1409,10 +1299,6 @@ html[data-theme='light'] .theme-toggle svg.theme-icon-moon {
 @media (max-width: 640px) {
   .shell {
     width: min(var(--shell), calc(100% - 2rem));
-  }
-
-  .docs-header {
-    justify-content: flex-end;
   }
 
   .docs-search {

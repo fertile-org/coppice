@@ -1,0 +1,11 @@
+---
+interface Props {
+  columns?: 1 | 2 | 3;
+}
+
+const { columns = 2 } = Astro.props;
+---
+
+<div class:list={['docs-card-grid', `docs-card-grid-${columns}`]}>
+  <slot />
+</div>

@@ -1,0 +1,14 @@
+---
+interface Props {
+  label?: string;
+}
+
+const { label = 'Example prompt' } = Astro.props;
+---
+
+<aside class="docs-prompt">
+  <p class="docs-prompt-label">{label}</p>
+  <div class="docs-prompt-body">
+    <slot />
+  </div>
+</aside>

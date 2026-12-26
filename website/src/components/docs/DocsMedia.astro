@@ -1,0 +1,67 @@
+---
+interface Props {
+  src?: string;
+  alt?: string;
+  caption?: string;
+  video?: string;
+  poster?: string;
+  width?: number;
+  height?: number;
+}
+
+const {
+  src,
+  alt = '',
+  caption,
+  video,
+  poster,
+  width = 1440,
+  height = 900,
+} = Astro.props;
+const isVideo = Boolean(video);
+const imageSrc = src || poster;
+---
+
+<figure class:list={['docs-media', isVideo && 'docs-media-video']}>
+  <div class="docs-media-stage">
+    {
+      isVideo ? (
+        <>
+          <video
+            class="docs-media-video-el"
+            muted
+            loop
+            playsinline
+            preload="none"
+            poster={poster}
+            width={width}
+            height={height}
+          >
+            <source src={video} />
+          </video>
+          {poster && (
+            <img
+              class="docs-media-still"
+              src={poster}
+              alt={alt}
+              width={width}
+              height={height}
+              loading="lazy"
+            />
+          )}
+          <button type="button" class="docs-media-toggle" aria-pressed="true">
+            <span class="docs-media-toggle-pause">Pause</span>
+            <span class="docs-media-toggle-play">Play</span>
+          </button>
+        </>
+      ) : (
+        imageSrc && (
+          <button type="button" class="docs-media-zoom" aria-haspopup="dialog">
+            <img src={imageSrc} alt={alt} width={width} height={height} loading="lazy" />
+          </button>
+        )
+      )
+    }
+  </div>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
