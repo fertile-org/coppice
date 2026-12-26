@@ -35,7 +35,9 @@ function headingId(heading: HTMLElement): string {
 }
 
 function articleHeadings(article: HTMLElement): HTMLElement[] {
-  return [...article.querySelectorAll<HTMLElement>('h2, h3')].filter((heading) => !heading.closest('.docs-page-header'));
+  return [...article.querySelectorAll<HTMLElement>('h2, h3')].filter(
+    (heading) => !heading.closest('.docs-page-header') && !heading.closest('.docs-next'),
+  );
 }
 
 function buildToc(article: HTMLElement, lists: HTMLElement[]) {
@@ -131,6 +133,16 @@ function openLightbox(dialog: HTMLDialogElement, src: string, alt: string) {
   image.src = src;
   image.alt = alt;
   if (typeof dialog.showModal === 'function') dialog.showModal();
+}
+
+function wrapTables(article: HTMLElement) {
+  for (const table of article.querySelectorAll('table')) {
+    if (table.parentElement?.classList.contains('docs-table-wrap')) continue;
+    const wrap = document.createElement('div');
+    wrap.className = 'docs-table-wrap';
+    table.replaceWith(wrap);
+    wrap.append(table);
+  }
 }
 
 function enhanceFigures(article: HTMLElement, copy: DocsCopy, dialog: HTMLDialogElement) {
@@ -233,6 +245,7 @@ export function startDocsRuntime() {
   const headings = buildToc(article, lists);
   watchHeadings(headings, lists);
   const dialog = ensureLightbox(copy);
+  wrapTables(article);
   enhanceFigures(article, copy, dialog);
   setupVideos(shell, copy);
 }
