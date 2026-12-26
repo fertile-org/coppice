@@ -1301,6 +1301,10 @@ html[data-theme='light'] .theme-toggle svg.theme-icon-moon {
     width: min(var(--shell), calc(100% - 2rem));
   }
 
+  .directory-badges {
+    width: min(74rem, calc(100vw - 2rem));
+  }
+
   .docs-search {
     width: auto;
   }
@@ -1473,6 +1477,9 @@ html[data-theme='light'] .theme-toggle svg.theme-icon-moon {
 
 .directory-badges {
   margin-top: 3.25rem;
+  width: min(74rem, calc(100vw - 2.5rem));
+  margin-left: 50%;
+  transform: translateX(-50%);
 }
 
 .directory-badges-row {
@@ -1484,6 +1491,13 @@ html[data-theme='light'] .theme-toggle svg.theme-icon-moon {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+@media (max-width: 1180px) {
+  .directory-badges-row {
+    max-width: 38rem;
+    margin-inline: auto;
+  }
 }
 
 .directory-badges a {
