@@ -1,38 +1,64 @@
 ---
 import { DIRECTORY_BADGES } from '../content/directory-badges';
+
+const tracks = [
+  { duplicate: false },
+  { duplicate: true },
+] as const;
+const copies = [0, 1] as const;
 ---
 
 {
   DIRECTORY_BADGES.length > 0 && (
-    <section class="directory-badges" aria-label="Directory listings">
-      <ul class="directory-badges-row">
-        {DIRECTORY_BADGES.map((badge) => (
-          <li>
-            <a href={badge.href} target="_blank" rel="noopener noreferrer">
-              <img
-                class={badge.srcLight ? 'badge-dark' : undefined}
-                src={badge.src}
-                alt={badge.alt}
-                width={badge.width}
-                height={badge.height}
-                loading="lazy"
-                decoding="async"
-              />
-              {badge.srcLight && (
-                <img
-                  class="badge-light"
-                  src={badge.srcLight}
-                  alt={badge.alt}
-                  width={badge.width}
-                  height={badge.height}
-                  loading="lazy"
-                  decoding="async"
-                />
+    <section
+      class="directory-badges"
+      aria-label="Directory listings"
+      style={`--directory-badge-count: ${DIRECTORY_BADGES.length}; --directory-track-copies: ${copies.length}`}
+    >
+      <div class="directory-badges-viewport">
+        <div class="directory-badges-marquee">
+          {tracks.map(({ duplicate }) => (
+            <ul class="directory-badges-track" aria-hidden={duplicate ? 'true' : undefined}>
+              {copies.map((copy) =>
+                DIRECTORY_BADGES.map((badge) => {
+                  const hidden = duplicate || copy > 0;
+                  return (
+                    <li aria-hidden={copy > 0 && !duplicate ? 'true' : undefined}>
+                      <a
+                        href={badge.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        tabindex={hidden ? -1 : undefined}
+                      >
+                        <img
+                          class={badge.srcLight ? 'badge-dark' : undefined}
+                          src={badge.src}
+                          alt={hidden ? '' : badge.alt}
+                          width={badge.width}
+                          height={badge.height}
+                          loading="eager"
+                          decoding="async"
+                        />
+                        {badge.srcLight && (
+                          <img
+                            class="badge-light"
+                            src={badge.srcLight}
+                            alt={hidden ? '' : badge.alt}
+                            width={badge.width}
+                            height={badge.height}
+                            loading="eager"
+                            decoding="async"
+                          />
+                        )}
+                      </a>
+                    </li>
+                  );
+                }),
               )}
-            </a>
-          </li>
-        ))}
-      </ul>
+            </ul>
+          ))}
+        </div>
+      </div>
     </section>
   )
 }

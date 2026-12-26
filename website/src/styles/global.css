@@ -1301,10 +1301,6 @@ html[data-theme='light'] .theme-toggle svg.theme-icon-moon {
     width: min(var(--shell), calc(100% - 2rem));
   }
 
-  .directory-badges {
-    width: min(74rem, calc(100vw - 2rem));
-  }
-
   .docs-search {
     width: auto;
   }
@@ -1476,28 +1472,41 @@ html[data-theme='light'] .theme-toggle svg.theme-icon-moon {
 }
 
 .directory-badges {
+  --directory-badge-gap: 1.5rem;
+  --directory-badge-height: 44px;
+  --directory-marquee-duration: calc(var(--directory-badge-count, 6) * var(--directory-track-copies, 1) * 5.833s);
   margin-top: 3.25rem;
-  width: min(74rem, calc(100vw - 2.5rem));
-  margin-left: 50%;
-  transform: translateX(-50%);
 }
 
-.directory-badges-row {
+.directory-badges-viewport {
+  overflow: hidden;
+  mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent);
+}
+
+.directory-badges-marquee {
   display: flex;
-  flex-wrap: wrap;
+  width: max-content;
+  animation: directory-badges-marquee var(--directory-marquee-duration) linear infinite;
+}
+
+.directory-badges-viewport:hover .directory-badges-marquee,
+.directory-badges-viewport:focus-within .directory-badges-marquee {
+  animation-play-state: paused;
+}
+
+.directory-badges-track {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 1rem 1.25rem;
+  gap: var(--directory-badge-gap);
+  width: max-content;
   margin: 0;
-  padding: 0;
+  padding: 0 var(--directory-badge-gap) 0 0;
   list-style: none;
 }
 
-@media (max-width: 1180px) {
-  .directory-badges-row {
-    max-width: 38rem;
-    margin-inline: auto;
-  }
+.directory-badges-track li {
+  flex-shrink: 0;
 }
 
 .directory-badges a {
@@ -1509,9 +1518,51 @@ html[data-theme='light'] .theme-toggle svg.theme-icon-moon {
 
 .directory-badges img {
   display: block;
-  height: 55px;
+  height: var(--directory-badge-height);
   width: auto;
-  max-width: 100%;
+  max-width: none;
+  flex-shrink: 0;
+}
+
+@keyframes directory-badges-marquee {
+  from {
+    transform: translateX(-50%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@media (max-width: 640px) {
+  .directory-badges {
+    --directory-badge-height: 38px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .directory-badges-viewport {
+    overflow-x: auto;
+    mask-image: none;
+    -webkit-mask-image: none;
+  }
+
+  .directory-badges-marquee {
+    width: 100%;
+    animation: none;
+    transform: none;
+    justify-content: center;
+  }
+
+  .directory-badges-track {
+    flex-wrap: wrap;
+    justify-content: center;
+    padding-right: 0;
+  }
+
+  .directory-badges-track[aria-hidden='true'],
+  .directory-badges-track li[aria-hidden='true'] {
+    display: none;
+  }
 }
 
 .directory-badges .badge-light {
