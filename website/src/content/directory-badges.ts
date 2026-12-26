@@ -50,4 +50,22 @@ export const DIRECTORY_BADGES: readonly DirectoryBadge[] = [
     width: 313,
     height: 100,
   },
+  {
+    id: 'libhunt',
+    href: 'https://www.libhunt.com/r/coppice',
+    alt: 'Coppice on LibHunt',
+    src: '/assets/badges/listed-on-libhunt-dark.svg',
+    srcLight: '/assets/badges/listed-on-libhunt-light.svg',
+    width: 168,
+    height: 58,
+  },
+  {
+    id: 'g2',
+    href: 'https://www.g2.com/products/coppice-coppice/reviews',
+    alt: 'Coppice on G2',
+    src: '/assets/badges/listed-on-g2-dark.svg',
+    srcLight: '/assets/badges/listed-on-g2-light.svg',
+    width: 168,
+    height: 58,
+  },
 ];
