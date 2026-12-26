@@ -20,7 +20,7 @@ These are the parts you will see on the board and on a ticket.
 | [Ticket](#everything-is-on-the-card) | One change, with its description, plan, comments, branch, and runs. |
 | [Agents](#agents) | Named roles, each running on one CLI, with the model you pick for that role. |
 | [Plan Review](#plan-review-and-design-options) | The step where you approve the PM agent's plan, unless you skip planning. |
-| [Diff review](#wait-for-human-review-and-done) | Wait for Human Review, where you read the change and choose Accept. |
+| [Diff review](#wait-for-human-review) | Wait for Human Review, where you read the change and choose Accept. |
 | [Knowledge](#knowledge) | Durable project facts, including pending notes you approve before agents reuse them. |
 | [Browser](#the-browser) | Coppice's own browser, which pauses when an agent needs you to sign in. |
 
@@ -94,9 +94,9 @@ Agents build, review, and test the change on the ticket's own branch. Your main 
 
 Human Review shows QC's result for each criterion, with screenshots when a browser was available, and "Not checked" when none was.
 
-### Wait for Human Review and Done
+### Wait for Human Review
 
-You open the diff, leave feedback as comments, and choose **Accept** when the change is right. Click a line in the diff to add an inline comment.
+You open the diff and leave feedback as comments. Click a line in the diff to add an inline comment.
 
 <DocsMedia
   src="/assets/docs/diff-review.webp"
@@ -105,6 +105,12 @@ You open the diff, leave feedback as comments, and choose **Accept** when the ch
   width={1416}
   height={888}
 />
+
+If an agent adds a commit after that, the ticket goes back to In Review, and then returns to you.
+
+### Done
+
+Choose **Accept** when the change is right. Accepting doesn't merge, so **Merge…** stays a separate choice.
 
 <DocsMedia
   video="/assets/docs/diff-and-accept.mp4"
@@ -116,8 +122,7 @@ You open the diff, leave feedback as comments, and choose **Accept** when the ch
   height={900}
 />
 
-- If an agent adds a commit after that, the ticket goes back to In Review, and then returns to you.
-- Accepting doesn't merge. Choose **Merge…** when you're ready. What you accepted is exactly what merges.
+- Choose **Merge…** when you're ready. What you accepted is exactly what merges.
 - If files conflict, Coppice leaves main untouched and lists the files. The ticket stays in Done until you choose **Ask \[agent\] to resolve**, which sends it back to In Progress.
 - You accept the resolved ticket again before it merges.
 - If you opened a GitHub.com pull request and merged it there (merge commit, squash, or rebase), a background sweep records that merge and clears "Accepted, not merged".
