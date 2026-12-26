@@ -3,11 +3,13 @@
  * Docs stills for the website guides.
  *
  * Same stack as the marketing capture (`make screenshot`): the
- * coppice-screenshot Compose project, desktop mode, and a 1440×900 light
- * frame. Installs a Cursor CLI that prints a stable model list, seeds one
- * PM agent, one repository, and one Backlog ticket, then writes WebP files
- * under website/public/assets/docs/. The marketplace still shows the real
- * catalogs, so this run needs network access.
+ * coppice-screenshot Compose project, desktop mode, and a 1440×900 dark
+ * frame (`coppice.theme=dark`). Installs a Cursor CLI that prints a stable
+ * model list, seeds one PM agent, one repository, and one Backlog ticket,
+ * then writes cropped WebP files under website/public/assets/docs/. The
+ * website docs pipeline is `make docs-media`, which crops the same dark UI
+ * from Remotion. The marketplace still shows the real catalogs, so this run
+ * needs network access.
  *
  * Run after the screenshot stack is up:
  *   node e2e/screenshot/capture-docs.mjs
@@ -38,18 +40,22 @@ const HEALTH_INTERVAL_MS = 1000;
 const SHOTS = [
   {
     name: 'model-picker',
+    crop: '980:884:230:8',
     alt: "The model picker on an agent, listing the models from the agent's CLI, with Refresh models below.",
   },
   {
     name: 'new-agent',
-    alt: 'The new agent form with a name, a role and a CLI chosen.',
+    crop: '980:884:230:8',
+    alt: 'The agent setup form with a name, a role, a CLI, and a model chosen.',
   },
   {
     name: 'backlog-ticket',
+    crop: '700:884:224:8',
     alt: 'A board with a new ticket in Backlog and the Run agent button showing.',
   },
   {
     name: 'plugin-marketplace',
+    crop: '1216:820:224:0',
     alt: 'The Marketplace tab on the Plugins page, with search, source filters and plugin cards with Install buttons.',
   },
 ];
@@ -337,25 +343,23 @@ async function preparePage(page) {
 }
 
 async function shoot(page, name) {
+  const shot = SHOTS.find((item) => item.name === name);
   const scratch = await mkdtemp(path.join(tmpdir(), 'coppice-docs-shot-'));
   const png = path.join(scratch, `${name}.png`);
   await page.screenshot({ path: png, type: 'png', animations: 'disabled' });
   const webp = path.join(DOCS_ASSETS, `${name}.webp`);
   await mkdir(DOCS_ASSETS, { recursive: true });
-  await runFfmpeg([
-    '-y',
-    '-i',
-    png,
-    '-c:v',
-    'libwebp',
-    '-quality',
-    '82',
-    '-compression_level',
-    '6',
-    webp,
-  ]);
+  const ffmpegArgs = ['-y', '-i', png];
+  if (shot?.crop) ffmpegArgs.push('-vf', `crop=${shot.crop}`);
+  ffmpegArgs.push('-c:v', 'libwebp', '-quality', '82', '-compression_level', '6', webp);
+  await runFfmpeg(ffmpegArgs);
   const dims = await webpSize(webp);
-  if (dims.width !== VIEWPORT.width || dims.height !== VIEWPORT.height) {
+  if (shot?.crop) {
+    const [width, height] = shot.crop.split(':').map(Number);
+    if (dims.width !== width || dims.height !== height) {
+      fail(`${name} is ${dims.width}x${dims.height}, expected ${width}x${height}`);
+    }
+  } else if (dims.width !== VIEWPORT.width || dims.height !== VIEWPORT.height) {
     fail(`${name} is ${dims.width}x${dims.height}, expected ${VIEWPORT.width}x${VIEWPORT.height}`);
   }
   await rm(scratch, { recursive: true, force: true });
@@ -444,21 +448,22 @@ async function captureModelPicker(page) {
 
 async function captureNewAgent(page) {
   await page.goto(`${WEB}/agents`, { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: 'New agent' }).click();
-  await page.getByRole('heading', { name: 'New agent' }).waitFor();
-  await selectCombobox(page, 'agent-preset', 'pm — PM');
-  await page.locator('#agent-name').fill('PM');
+  await page.getByRole('heading', { name: 'Agents', level: 1 }).waitFor({ timeout: 30_000 });
+  const row = page.getByRole('row', { name: 'Edit PM' });
+  await row.waitFor();
+  await row.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('heading', { name: 'Edit agent' }).waitFor();
+  await page.locator('#agent-name').waitFor();
   await page.locator('#agent-role').waitFor();
-  await page.waitForFunction(() => {
-    const role = document.getElementById('agent-role');
-    return role instanceof HTMLInputElement && role.value === 'PM';
-  });
   await page.locator('#agent-connector').waitFor();
-  await selectCombobox(page, 'agent-connector', 'Cursor — Ready');
-  // The system prompt is 20 rows, so name, role, and connector cannot share a
-  // 900px frame until the prompt field is shortened. The control is resizable.
+  await page.locator('#agent-model').waitFor();
+  // The system prompt is tall, so name, role, connector, and model cannot share
+  // a 900px frame until the prompt field is shortened. The control is resizable.
   await page.locator('#agent-system-prompt').evaluate((node) => {
-    node.style.height = '7.5rem';
+    node.style.height = '3.25rem';
+  });
+  await page.locator('#agent-responsibilities').evaluate((node) => {
+    node.style.height = '3.5rem';
   });
   await page.locator('#agent-name').evaluate((node) => {
     node.scrollIntoView({ block: 'start' });
@@ -468,12 +473,13 @@ async function captureNewAgent(page) {
     const name = document.getElementById('agent-name');
     const role = document.getElementById('agent-role');
     const connector = document.getElementById('agent-connector');
-    if (!dialog || !name || !role || !connector) return false;
+    const model = document.getElementById('agent-model');
+    if (!dialog || !name || !role || !connector || !model) return false;
     const box = dialog.getBoundingClientRect();
-    const boxes = [name, role, connector].map((node) => node.getBoundingClientRect());
+    const boxes = [name, role, connector, model].map((node) => node.getBoundingClientRect());
     return boxes.every((rect) => rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1);
   });
-  if (!fitted) fail('new agent form does not show the name, role, and CLI together');
+  if (!fitted) fail('agent setup form does not show the name, role, CLI, and model together');
   await preparePage(page);
   await shoot(page, 'new-agent');
 }
@@ -517,13 +523,13 @@ async function capture(scene) {
     const context = await browser.newContext({
       viewport: VIEWPORT,
       deviceScaleFactor: 1,
-      colorScheme: 'light',
+      colorScheme: 'dark',
       reducedMotion: 'reduce',
       locale: 'en-US',
       timezoneId: 'UTC',
     });
     await context.addInitScript(() => {
-      localStorage.setItem('coppice.theme', 'light');
+      localStorage.setItem('coppice.theme', 'dark');
       localStorage.setItem('coppice.sidebar.collapsed', '0');
       localStorage.setItem('coppice.plugins.guideOpen', '0');
     });

@@ -1,0 +1,157 @@
+/*
+ * Remotion paints each frame on its own. CSS transitions would flicker.
+ * Motion comes from the frame clock.
+ */
+*,
+*::before,
+*::after {
+  transition: none !important;
+  animation: none !important;
+  caret-color: transparent !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+}
+
+*:focus,
+*:focus-visible {
+  outline: none !important;
+}
+
+.keyboard-focus:focus-visible,
+.field-control:focus-visible,
+.markdown-editor:focus-within {
+  box-shadow: none !important;
+  border-color: inherit;
+}
+
+[aria-label='Ticket detail'] {
+  animation: none !important;
+  transition: none !important;
+  opacity: 1 !important;
+  transform: translateX(var(--docs-drawer-x, 0%)) !important;
+  z-index: 50 !important;
+}
+
+[role='dialog']:not([aria-label='Ticket detail']) {
+  animation: none !important;
+  transition: none !important;
+  opacity: var(--docs-dialog, 1) !important;
+  z-index: 80 !important;
+}
+
+.bg-overlay {
+  animation: none !important;
+  transition: none !important;
+  opacity: var(--docs-overlay, var(--docs-dialog, 1)) !important;
+}
+
+.bg-overlay:has(+ [role='dialog']:not([aria-label='Ticket detail'])) {
+  z-index: 70 !important;
+}
+
+.bg-\[\#f6f1e9\] {
+  background: #18181b !important;
+}
+
+.docs-approve-glow {
+  box-shadow: 0 0 0 3px rgba(107, 155, 122, 0.7) !important;
+}
+
+iframe {
+  background: #18181b !important;
+}
+
+.docs-agent-still fieldset {
+  display: none !important;
+}
+
+.docs-compact-ticket .min-h-\[200px\] {
+  min-height: 4.5rem !important;
+}
+
+.docs-compact-ticket .markdown-editor,
+.docs-compact-ticket [contenteditable='true'] {
+  min-height: 4.25rem !important;
+  max-height: 5.5rem !important;
+}
+
+.docs-plan-still [aria-label='Ticket detail'] .min-h-\[200px\] {
+  min-height: 3.25rem !important;
+}
+
+.docs-plan-still [aria-label='Ticket detail'] form textarea,
+.docs-plan-still [aria-label='Ticket detail'] [contenteditable='true'] {
+  min-height: 2.75rem !important;
+  max-height: 2.75rem !important;
+}
+
+.docs-marketplace-still ul.grid > li:nth-child(n + 5) {
+  display: none !important;
+}
+
+.docs-plan-video [aria-label='Ticket detail'] .min-h-\[200px\] {
+  min-height: 4.5rem !important;
+}
+
+.docs-compact-ticket .markdown-editor,
+.docs-compact-ticket [contenteditable='true'] {
+  overflow: auto !important;
+}
+
+.docs-browser-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #111113;
+  color: #e4e4e7;
+  font-family: Roboto, ui-sans-serif, system-ui, sans-serif;
+}
+
+.docs-browser-card {
+  width: min(420px, calc(100% - 48px));
+  padding: 28px 28px 24px;
+  border: 1px solid #27272a;
+  border-radius: 16px;
+  background: #18181b;
+}
+
+.docs-browser-card h2 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.docs-browser-card p {
+  margin: 0 0 18px;
+  color: #a1a1aa;
+  font-size: 14px;
+}
+
+.docs-browser-card label {
+  display: block;
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: #d4d4d8;
+}
+
+.docs-browser-card .docs-browser-field {
+  height: 40px;
+  margin-bottom: 14px;
+  border: 1px solid #3f3f46;
+  border-radius: 8px;
+  background: #09090b;
+}
+
+.docs-browser-card .docs-browser-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  border-radius: 8px;
+  background: #3f6b52;
+  color: #f4f4f5;
+  font-size: 14px;
+  font-weight: 600;
+}

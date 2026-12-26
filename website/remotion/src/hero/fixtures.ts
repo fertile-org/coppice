@@ -13,18 +13,18 @@ import type { Connector } from '../../../../web/src/lib/schemas/connector';
 import { NAMED_CONNECTORS } from './connectors';
 
 export const STAMP = '2026-06-01T12:00:00.000Z';
-export const BOARD_ID = 'boardhero0001';
+export const BOARD_ID = 'boardhero001';
 export const REPO_ID = 'repohero0001';
-export const STORY_ID = 'ticketdark01';
+export const STORY_ID = 'darkmode0001';
 export const USER_ID = 'userhero0001';
 export const DESIGN_SET_ID = 'dset00000001';
-export const PLAN_RUN_ID = 'runplan00001';
+export const PLAN_RUN_ID = 'planrun00001';
 export const HEAD_SHA = 'a1b2c3d4e5';
 export const WORKTREE = 'workspaces/dark-mode-toggle';
 export const BRANCH = 'agent/dark-mode';
 export const FILE_PATH = 'src/settings/ThemeToggle.tsx';
 
-export const CLAUDE_ID = 'agentclaude01';
+export const CLAUDE_ID = 'agentclaude1';
 export const CODEX_ID = 'agentcodex01';
 export const CURSOR_ID = 'agentcursor1';
 
