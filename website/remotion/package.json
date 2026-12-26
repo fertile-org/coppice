@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "render": "node render.mjs",
-    "marketing": "node render-marketing.mjs"
+    "marketing": "node render-marketing.mjs",
+    "docs-media": "node render-docs-media.mjs",
+    "docs-media-qa": "node qa-docs-media.mjs"
   },
   "dependencies": {
     "@fontsource/roboto": "^5.2.5",
