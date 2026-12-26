@@ -1,0 +1,38 @@
+---
+import { DIRECTORY_BADGES } from '../content/directory-badges';
+---
+
+{
+  DIRECTORY_BADGES.length > 0 && (
+    <section class="directory-badges" aria-label="Directory listings">
+      <ul class="directory-badges-row">
+        {DIRECTORY_BADGES.map((badge) => (
+          <li>
+            <a href={badge.href} target="_blank" rel="noopener noreferrer">
+              <img
+                class={badge.srcLight ? 'badge-dark' : undefined}
+                src={badge.src}
+                alt={badge.alt}
+                width={badge.width}
+                height={badge.height}
+                loading="lazy"
+                decoding="async"
+              />
+              {badge.srcLight && (
+                <img
+                  class="badge-light"
+                  src={badge.srcLight}
+                  alt={badge.alt}
+                  width={badge.width}
+                  height={badge.height}
+                  loading="lazy"
+                  decoding="async"
+                />
+              )}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
