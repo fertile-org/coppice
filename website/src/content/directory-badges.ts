@@ -68,4 +68,22 @@ export const DIRECTORY_BADGES: readonly DirectoryBadge[] = [
     width: 168,
     height: 58,
   },
+  {
+    id: 'indieneed',
+    href: 'https://www.indieneed.com/products/coppice',
+    alt: 'Coppice on IndieNeed',
+    src: '/assets/badges/listed-on-indieneed-dark.svg',
+    srcLight: '/assets/badges/listed-on-indieneed-light.svg',
+    width: 168,
+    height: 58,
+  },
+  {
+    id: 'opensourcealternative',
+    href: 'https://opensourcealternative.to/project/coppice',
+    alt: 'Coppice on OpenSourceAlternative.to',
+    src: '/assets/badges/listed-on-opensourcealternative-dark.svg',
+    srcLight: '/assets/badges/listed-on-opensourcealternative-light.svg',
+    width: 316,
+    height: 58,
+  },
 ];
