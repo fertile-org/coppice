@@ -77,4 +77,13 @@ export const DIRECTORY_BADGES: readonly DirectoryBadge[] = [
     width: 168,
     height: 58,
   },
+  {
+    id: 'opensourcealternative',
+    href: 'https://opensourcealternative.to/project/coppice',
+    alt: 'Coppice on OpenSourceAlternative.to',
+    src: '/assets/badges/listed-on-opensourcealternative-dark.svg',
+    srcLight: '/assets/badges/listed-on-opensourcealternative-light.svg',
+    width: 316,
+    height: 58,
+  },
 ];
