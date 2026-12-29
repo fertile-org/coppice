@@ -86,4 +86,13 @@ export const DIRECTORY_BADGES: readonly DirectoryBadge[] = [
     width: 316,
     height: 58,
   },
+  {
+    id: 'saashub',
+    href: 'https://www.saashub.com/coppice-app?utm_source=badge&utm_campaign=badge&utm_content=coppice-app&utm_medium=badge',
+    alt: 'Coppice on SaaSHub',
+    src: '/assets/badges/saashub-approved-dark.png',
+    srcLight: '/assets/badges/saashub-approved-light.png',
+    width: 300,
+    height: 100,
+  },
 ];
