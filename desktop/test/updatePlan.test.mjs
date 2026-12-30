@@ -34,6 +34,22 @@ test('bannerForUpdate covers linux, mac download, ready, failed, move, and quiet
     [
       {
         platform: 'darwin',
+        macInPlaceUpdates: false,
+        availability: available,
+        download: null,
+        inPlaceUnavailableReason:
+          'electron-updater did not export autoUpdater with setFeedURL and checkForUpdates',
+      },
+      {
+        kind: 'download',
+        version: '1.4.0-rc.2',
+        url: DOWNLOAD_PAGE_URL,
+        reason: 'electron-updater did not export autoUpdater with setFeedURL and checkForUpdates',
+      },
+    ],
+    [
+      {
+        platform: 'darwin',
         macInPlaceUpdates: true,
         availability: available,
         download: { phase: 'downloading', version: '1.4.0-rc.2' },
@@ -56,7 +72,7 @@ test('bannerForUpdate covers linux, mac download, ready, failed, move, and quiet
         availability: available,
         download: { phase: 'failed', version: '1.4.0-rc.2', reason: 'offline' },
       },
-      { kind: 'download', version: '1.4.0-rc.2', url: DOWNLOAD_PAGE_URL },
+      { kind: 'download', version: '1.4.0-rc.2', url: DOWNLOAD_PAGE_URL, reason: 'offline' },
     ],
     [
       {

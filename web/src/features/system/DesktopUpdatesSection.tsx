@@ -50,6 +50,12 @@ function checkText(state: CheckState): string | null {
 
 const RUN_BLOCKED_TEXT = 'Wait for the agent run to finish, then try again.';
 
+function automaticInstallUnavailableText(reason: string | undefined): string | null {
+  const detail = typeof reason === 'string' ? reason.trim().replace(/\.+$/, '') : '';
+  if (!detail) return null;
+  return `Automatic install isn't available: ${detail}. Download the update instead.`;
+}
+
 function UpdateGuidePanel({
   info,
   platform,
@@ -70,6 +76,8 @@ function UpdateGuidePanel({
   const macReady = info.kind === 'ready' && platform === 'darwin';
   const macDownload = info.kind === 'download';
   const macMove = info.kind === 'move';
+  const inPlaceReason =
+    info.kind === 'download' ? automaticInstallUnavailableText(info.reason) : null;
   if (!linuxAvailable && !linuxReady && !macReady && !macDownload && !macMove) {
     return null;
   }
@@ -103,9 +111,14 @@ function UpdateGuidePanel({
         </Button>
       ) : null}
       {macDownload ? (
-        <Button type="button" className="mt-3" onClick={() => onDownload(info.url)}>
-          Download update
-        </Button>
+        <>
+          {inPlaceReason ? (
+            <p className="mt-1 font-body text-sm text-text-secondary">{inPlaceReason}</p>
+          ) : null}
+          <Button type="button" className="mt-3" onClick={() => onDownload(info.url)}>
+            Download update
+          </Button>
+        </>
       ) : null}
       {macMove ? (
         <>

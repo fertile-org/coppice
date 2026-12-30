@@ -10,6 +10,7 @@ import { startServer } from './src/serverProcess.mjs';
 import { startupFailureMessage } from './src/startupError.mjs';
 import { resolveLoginShellPath } from './src/shellPath.mjs';
 import { macInstallBlocked } from './src/macInstallLocation.mjs';
+import { loadElectronUpdaterAutoUpdater } from './src/loadElectronUpdater.mjs';
 import {
   attachMacUpdater,
   configureMacFeed,
@@ -84,6 +85,7 @@ let downloadState = null;
 let macUpdater = null;
 let macUpdaterLoading = null;
 let macInPlaceReady = packagedMacInPlaceUpdates();
+let macInPlaceUnavailableReason = null;
 let installingUpdate = false;
 let linuxInstalled = null;
 let linuxInstallWatch = null;
@@ -165,6 +167,7 @@ function publishBanner() {
       download: downloadState,
       linuxInstalled,
       installBlocked: currentMacInstallBlocked(),
+      inPlaceUnavailableReason: macInPlaceUnavailableReason,
     }),
   );
 }
@@ -202,9 +205,8 @@ async function ensureMacUpdater() {
   if (!macUpdaterLoading) {
     macUpdaterLoading = (async () => {
       try {
-        const { autoUpdater } = await import('electron-updater');
+        const autoUpdater = loadElectronUpdaterAutoUpdater();
         configureMacFeed(autoUpdater, packagedMacFeed());
-        autoUpdater.autoInstallOnAppQuit = automaticUpdatesEnabled();
         macUpdater = attachMacUpdater(autoUpdater, {
           onLog: logUpdater,
           onDownloaded(info) {
@@ -227,10 +229,12 @@ async function ensureMacUpdater() {
             }
           },
         });
+        macInPlaceUnavailableReason = null;
       } catch (error) {
         macInPlaceReady = false;
         macUpdater = null;
-        logUpdater(`mac updater load failed: ${error?.message || error}`);
+        macInPlaceUnavailableReason = error?.message || String(error || 'The macOS updater failed to load.');
+        logUpdater(`mac updater load failed: ${macInPlaceUnavailableReason}`);
       }
     })();
   }
@@ -238,7 +242,10 @@ async function ensureMacUpdater() {
 }
 
 async function startInPlaceDownload(version, { awaitCheck = false } = {}) {
-  if (!macUpdater) return;
+  if (!macUpdater) {
+    markInPlaceFailed(macInPlaceUnavailableReason || 'The in-place updater is not available.');
+    return;
+  }
   const already = downloadState?.phase === 'downloaded' && downloadState.version === version;
   if (already) return;
   downloadState = { phase: 'downloading', version };
@@ -297,7 +304,8 @@ ipcMain.handle('coppice:update-settings-set', (_event, value) => {
   const saved = writeUpdateSettings(settingsPath(), {
     automaticUpdates: value?.automaticUpdates === true,
   });
-  macUpdater?.setAutoInstallOnQuit(saved.automaticUpdates);
+  // Keep MacUpdater.autoInstallOnAppQuit true so Squirrel is primed after the
+  // zip downloads. Automatic updates still decides whether quit installs.
   if (saved.automaticUpdates) startUpdateChecks();
   else {
     stopUpdateChecks();
@@ -314,6 +322,9 @@ ipcMain.handle('coppice:check-for-updates', async () => {
       installBlocked: currentMacInstallBlocked(),
       latest: result,
     });
+  }
+  if (result.status === 'available' && macInPlaceUnavailableReason) {
+    return { status: 'failed', reason: macInPlaceUnavailableReason };
   }
   if (result.status === 'available') return { status: 'available', version: result.version };
   if (result.status === 'up-to-date') return { status: 'up-to-date' };

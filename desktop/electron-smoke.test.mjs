@@ -17,3 +17,27 @@ test('electron main module loads', async () => {
   const [code] = await once(child, 'close');
   assert.equal(code, 0);
 });
+
+test('packaged-style loader gets autoUpdater from electron-updater', async () => {
+  const electronPath = path.join(__dirname, 'node_modules', 'electron', 'cli.js');
+  const child = spawn(
+    process.execPath,
+    [electronPath, path.join(__dirname, 'test', 'electron-load-updater.mjs')],
+    {
+      cwd: __dirname,
+      env: { ...process.env, ELECTRON_DISABLE_SANDBOX: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk) => {
+    stdout += chunk;
+  });
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
+  const [code] = await once(child, 'close');
+  assert.equal(code, 0, stderr || stdout);
+  assert.match(stdout, /autoUpdater ready/);
+});
