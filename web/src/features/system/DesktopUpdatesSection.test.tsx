@@ -321,6 +321,29 @@ describe('DesktopUpdatesSection', () => {
     expect(screen.getByRole('heading', { name: 'Update to Coppice 2.0.0' })).toBeInTheDocument();
   });
 
+  it('shows why automatic install is unavailable next to Download update', async () => {
+    const reason = 'electron-updater did not export autoUpdater with setFeedURL and checkForUpdates';
+    shell(
+      { platform: 'darwin', macInPlaceUpdates: false },
+      {
+        getUpdateInfo: vi.fn(async () => ({
+          kind: 'download' as const,
+          version: '9.0.0',
+          url: 'https://example/release',
+          reason,
+        })),
+      },
+    );
+
+    renderSection();
+    expect(await screen.findByRole('button', { name: 'Download update' })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Automatic install isn't available: electron-updater did not export autoUpdater with setFeedURL and checkForUpdates. Download the update instead.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('offers Restart to update on signed macOS once the package is ready', async () => {
     shell(
       { platform: 'darwin', macInPlaceUpdates: true },

@@ -8,7 +8,7 @@ export type DesktopAppInfo = {
 
 export type DesktopUpdateInfo =
   | { kind: 'linux'; version: string }
-  | { kind: 'download'; version: string; url: string }
+  | { kind: 'download'; version: string; url: string; reason?: string }
   | { kind: 'ready'; version: string }
   | { kind: 'move'; version: string };
 

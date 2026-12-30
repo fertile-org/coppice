@@ -74,7 +74,7 @@ Linux packages copy the committed public keyring `build/linux/coppice-archive-ke
 
 macOS in-place install is one flag. `scripts/dist.mjs` sets `updater-mode.json` → `macInPlaceUpdates` to `true` only when `CSC_LINK` is non-blank (Developer ID signing). The same file records `updateBase`. The app then uses `electron-updater` and `<updateBase>/updates/latest-mac.yml`. Unsigned builds leave the flag `false` and the banner opens the release page. To turn in-place install on, add the signing secrets listed in [docs/development.md](../docs/development.md#desktop-release-tag-and-publish).
 
-In-place updates only work from `/Applications`. A build still on a DMG, under App Translocation, or outside Applications cannot replace itself; the shell shows a **Move to Applications** banner instead. If an in-place check or download fails for another reason, the shell falls back to the **Download** banner and appends events to `updater.log` under `~/Library/Logs/Coppice` (the same folder the startup error window opens). That file is not the System → Logs page.
+In-place updates only work from `/Applications`. A build still on a DMG, under App Translocation, or outside Applications cannot replace itself; the shell shows a **Move to Applications** banner instead. If the macOS updater fails to load, or an in-place check or download fails for another reason, the shell falls back to the **Download** banner, shows the reason on **System → Updates**, and appends events to `updater.log` under `~/Library/Logs/Coppice` (the same folder the startup error window opens). That file is not the System → Logs page. Users on a build that cannot install in place need one manual DMG install to pick up a fixed updater; later signed updates can then install in place.
 
 ## Tests
 

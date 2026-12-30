@@ -7,6 +7,8 @@ export function configureMacFeed(autoUpdater, feed = MAC_UPDATE_FEED) {
   autoUpdater.allowPrerelease = true;
   autoUpdater.allowDowngrade = false;
   autoUpdater.autoDownload = true;
+  // On macOS this flag asks Squirrel.Mac to fetch the zip after download.
+  // Coppice keeps it on and uses Automatic updates only to decide whether quit installs.
   autoUpdater.autoInstallOnAppQuit = true;
 }
 
@@ -55,6 +57,7 @@ export function attachMacUpdater(autoUpdater, { onDownloaded, onError, onNotAvai
       return autoUpdater.checkForUpdates();
     },
     install() {
+      // MacUpdater.quitAndInstall() takes no options; extra args are ignored.
       autoUpdater.quitAndInstall(false, true);
     },
     setAutoInstallOnQuit(enabled) {

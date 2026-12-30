@@ -98,7 +98,12 @@ test('update-not-available while downloading fails in place and shows Download',
       availability: { version: '1.4.0-rc.2', url: 'https://example/rc' },
       download,
     }),
-    { kind: 'download', version: '1.4.0-rc.2', url: DOWNLOAD_PAGE_URL },
+    {
+      kind: 'download',
+      version: '1.4.0-rc.2',
+      url: DOWNLOAD_PAGE_URL,
+      reason: IN_PLACE_NOT_AVAILABLE_REASON,
+    },
   );
   assert.match(download.reason, /latest-mac\.yml/);
 });

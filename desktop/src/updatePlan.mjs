@@ -6,6 +6,12 @@ export const UPDATE_INTERVAL_MS = 4 * 60 * 60 * 1000;
 // path failed (Download) or the install cannot update in place (Move).
 // Downloading is not a banner. On Linux, a newer package already installed by
 // apt is ready to restart into.
+function downloadBanner(version, reason) {
+  const banner = { kind: 'download', version, url: DOWNLOAD_PAGE_URL };
+  if (typeof reason === 'string' && reason.trim() !== '') banner.reason = reason.trim();
+  return banner;
+}
+
 export function bannerForUpdate({
   platform,
   macInPlaceUpdates,
@@ -13,6 +19,7 @@ export function bannerForUpdate({
   download,
   linuxInstalled,
   installBlocked,
+  inPlaceUnavailableReason,
 }) {
   if (platform === 'linux' && linuxInstalled) return { kind: 'ready', version: linuxInstalled };
   if (platform === 'darwin' && installBlocked && availability?.version) {
@@ -23,14 +30,14 @@ export function bannerForUpdate({
       return { kind: 'ready', version: download.version };
     }
     if (download?.phase === 'failed' && availability?.version) {
-      return { kind: 'download', version: availability.version, url: DOWNLOAD_PAGE_URL };
+      return downloadBanner(availability.version, download.reason || 'Update download failed.');
     }
     return null;
   }
   if (!availability?.version) return null;
   if (platform === 'linux') return { kind: 'linux', version: availability.version };
   if (platform === 'darwin') {
-    return { kind: 'download', version: availability.version, url: DOWNLOAD_PAGE_URL };
+    return downloadBanner(availability.version, inPlaceUnavailableReason);
   }
   return null;
 }
