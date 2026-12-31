@@ -47,7 +47,7 @@ Placeholders such as `${GITHUB_PERSONAL_ACCESS_TOKEN}` resolve from the plugin's
 
 **Contributing to the Coppice catalog:** add a folder under `server/marketplace/coppice/plugins/<name>/` and list it in `server/marketplace/coppice/.claude-plugin/marketplace.json`. Skills should name only `<plugin>__<tool>` gateway tools and generic shell or git commands, never one CLI. The unit test that parses every embedded entry must pass.
 
-**Two GitHub tokens:** the forge token from Settings (used by the git and PR features, M07) and the `github` plugin's `GITHUB_PERSONAL_ACCESS_TOKEN` (used by its MCP server) are separate. Setting one does not set the other.
+**Two GitHub tokens:** the repository token from Settings (used by the git and PR features, M07) and the `github` plugin's `GITHUB_PERSONAL_ACCESS_TOKEN` (used by its MCP server) are separate. Setting one does not set the other. When a repository has no saved token, those git and PR features can use `gh auth token` instead.
 
 
 ### Supported layouts

@@ -30,6 +30,7 @@ pub async fn db_available() -> bool {
 }
 
 async fn prepare_test_pool() -> sqlx::PgPool {
+    isolate_host_gh_login();
     let pool = db::shared_test_pool()
         .await
         .expect("embedded test database (see docs/testing.md)");
@@ -38,8 +39,16 @@ async fn prepare_test_pool() -> sqlx::PgPool {
     pool
 }
 
+/// Keep host `gh` logins out of tests that are not about the GitHub CLI fallback.
+fn isolate_host_gh_login() {
+    if std::env::var_os("COPPICE_GH_BIN").is_none() {
+        std::env::set_var("COPPICE_GH_BIN", "/no/such/coppice-gh");
+    }
+}
+
 /// Auth integration tests only need sessions/users cleared.
 pub async fn prepare_test_pool_for_auth() -> sqlx::PgPool {
+    isolate_host_gh_login();
     let pool = db::shared_test_pool()
         .await
         .expect("embedded test database (see docs/testing.md)");

@@ -3,14 +3,17 @@ use crate::domain::Id;
 
 use std::path::PathBuf;
 
-use sqlx::{PgPool, Row};
 use crate::crypto::SecretStore;
 use crate::services::git_ops::{
     ahead_behind, fetch_default_refspec, fetch_gate, git_rev_parse, git_status_clean,
     network_remote, push_argv, push_gate, push_refspec, run_git, sanitize_token, GitOpsError,
 };
+use crate::services::github_auth::{
+    self, github_host_from_remote, looks_like_auth_failure, TokenSource,
+};
 use crate::services::pr_create_url::https_remote_url;
 use crate::services::secret_service::SecretService;
+use sqlx::{PgPool, Row};
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -231,7 +234,7 @@ impl<'a> RepoGitService<'a> {
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .ok_or(RepoGitError::NoRemoteUrl)?;
-        let (token, _secret_mask) = self.decrypt_forge_token_optional(&ctx).await;
+        let (token, _source, _secret_mask) = self.decrypt_forge_token_optional(&ctx).await;
         let fetch_remote = network_remote(remote_url, token.as_deref())?;
         let refspec = fetch_default_refspec(&ctx.default_branch);
         match run_git(&ctx.git_dir, &["fetch", &fetch_remote, &refspec]).await {
@@ -263,31 +266,46 @@ impl<'a> RepoGitService<'a> {
             .filter(|s| !s.trim().is_empty())
             .ok_or(RepoGitError::NoRemoteUrl)?;
         let https = https_remote_url(remote_url).ok_or(RepoGitError::NoRemoteUrl)?;
-        let (token, _secret_mask) = self.decrypt_forge_token_optional(&ctx).await;
+        let (mut token, mut source, _secret_mask) = self.decrypt_forge_token_optional(&ctx).await;
 
         self.enforce_push_gates(&ctx).await?;
 
-        let push_remote = network_remote(remote_url, token.as_deref())?;
         let refspec = push_refspec(&ctx.default_branch);
-        let args = push_argv(&push_remote, &refspec);
-        debug_assert!(
-            !args.iter().any(|a| *a == "--force"
-                || *a == "--force-with-lease"
-                || *a == "-f"
-                || a.starts_with("--force")),
-            "default-branch push must never force"
-        );
+        let mut retried = false;
+        loop {
+            let push_remote = network_remote(remote_url, token.as_deref())?;
+            let args = push_argv(&push_remote, &refspec);
+            debug_assert!(
+                !args.iter().any(|a| *a == "--force"
+                    || *a == "--force-with-lease"
+                    || *a == "-f"
+                    || a.starts_with("--force")),
+                "default-branch push must never force"
+            );
 
-        match run_git(&ctx.git_dir, &args).await {
-            Ok(()) => {}
-            Err(GitOpsError::Git(msg)) => {
-                let sanitized = match token.as_deref() {
-                    Some(t) => sanitize_token(&msg, t),
-                    None => msg,
-                };
-                return Err(RepoGitError::Git(sanitized));
+            match run_git(&ctx.git_dir, &args).await {
+                Ok(()) => break,
+                Err(GitOpsError::Git(msg)) => {
+                    let sanitized = match token.as_deref() {
+                        Some(t) => sanitize_token(&msg, t),
+                        None => msg,
+                    };
+                    if !retried
+                        && source == Some(TokenSource::Gh)
+                        && looks_like_auth_failure(None, &sanitized)
+                    {
+                        retried = true;
+                        let host = github_host_from_remote(Some(remote_url));
+                        if let Some(refreshed) = github_auth::refresh_gh_token_async(&host).await {
+                            token = Some(refreshed.value);
+                            source = Some(TokenSource::Gh);
+                            continue;
+                        }
+                    }
+                    return Err(RepoGitError::Git(sanitized));
+                }
+                Err(other) => return Err(other.into()),
             }
-            Err(other) => return Err(other.into()),
         }
 
         // Refresh remote-tracking ref to match what we just pushed (no network).
@@ -354,7 +372,7 @@ impl<'a> RepoGitService<'a> {
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .ok_or(RepoGitError::NoRemoteUrl)?;
-        let (token, _secret_mask) = self.decrypt_forge_token_optional(&ctx).await;
+        let (token, _source, _secret_mask) = self.decrypt_forge_token_optional(&ctx).await;
         let fetch_remote = network_remote(remote_url, token.as_deref())?;
         self.fetch_then_ff_pull(&ctx, &fetch_remote, token.as_deref())
             .await
@@ -382,7 +400,7 @@ impl<'a> RepoGitService<'a> {
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .ok_or(RepoGitError::NoRemoteUrl)?;
-        let (token, _secret_mask) = self.decrypt_forge_token_optional(&ctx).await;
+        let (token, _source, _secret_mask) = self.decrypt_forge_token_optional(&ctx).await;
         let fetch_remote = network_remote(remote_url, token.as_deref())?;
         self.fetch_then_sync(&ctx, repo_id, &fetch_remote, token.as_deref(), None)
             .await
@@ -540,19 +558,27 @@ impl<'a> RepoGitService<'a> {
     async fn decrypt_forge_token_optional(
         &self,
         ctx: &RepoGitContext,
-    ) -> (Option<String>, crate::logs::SecretGuard) {
-        let Some(secret_id) = ctx.forge_token_secret_id else {
-            return (None, crate::logs::SecretGuard::empty());
-        };
-        match SecretService::new(self.pool, self.secret_store)
-            .decrypt_named(secret_id)
-            .await
-        {
-            Ok((name, value)) => {
-                let guard = crate::logs::SecretGuard::register([(name, value.clone())]);
-                (Some(value), guard)
+    ) -> (
+        Option<String>,
+        Option<TokenSource>,
+        crate::logs::SecretGuard,
+    ) {
+        let saved = match ctx.forge_token_secret_id {
+            Some(secret_id) => {
+                match SecretService::new(self.pool, self.secret_store)
+                    .decrypt_named(secret_id)
+                    .await
+                {
+                    Ok((_name, value)) => Some(value),
+                    Err(_) => None,
+                }
             }
-            Err(_) => (None, crate::logs::SecretGuard::empty()),
+            None => None,
+        };
+        let host = github_host_from_remote(ctx.remote_url.as_deref());
+        match github_auth::resolve_token_async(saved, &host).await {
+            Some(resolved) => (Some(resolved.value), Some(resolved.source), resolved.guard),
+            None => (None, None, crate::logs::SecretGuard::empty()),
         }
     }
 

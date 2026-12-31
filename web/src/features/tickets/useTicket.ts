@@ -84,6 +84,9 @@ export interface TicketGitInfo {
   canCreatePr?: boolean;
   pushDisabledReason?: string | null;
   createPrDisabledReason?: string | null;
+  githubAccess?: 'saved' | 'gh' | 'none';
+  ghInstalled?: boolean;
+  githubHost?: string;
   /** Rechecked server-side on every read, so fresher than the ticket's. */
   gitState?: TicketGitState;
   gitStateReason?: string | null;

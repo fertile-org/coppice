@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { ToastProvider } from '../../components/ToastProvider';
 import { ConfirmProvider } from '../../components/ui/confirm-dialog';
 import { ApiError } from '../../lib/api';
@@ -13,6 +14,7 @@ const rebaseMutateAsync = vi.fn();
 const mergeMutateAsync = vi.fn();
 const resolveMutateAsync = vi.fn();
 const removeWorktreeMutateAsync = vi.fn();
+const createPrMutateAsync = vi.fn();
 const gitInfoState: { data: TicketGitInfo | undefined; isLoading: boolean } = {
   data: undefined,
   isLoading: false,
@@ -40,7 +42,7 @@ vi.mock('./useTicket', () => ({
     isPending: false,
   }),
   usePushTicketBranch: () => ({ mutateAsync: vi.fn(), isPending: false }),
-  useCreateTicketPr: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useCreateTicketPr: () => ({ mutateAsync: createPrMutateAsync, isPending: false }),
 }));
 
 vi.mock('../auth/useSession', async (importOriginal) => ({
@@ -68,6 +70,9 @@ const baseGitInfo: TicketGitInfo = {
   canPush: true,
   canCreatePr: true,
   gitState: 'in_review',
+  githubAccess: 'saved',
+  ghInstalled: true,
+  githubHost: 'github.com',
 };
 
 function openMenu() {
@@ -108,13 +113,15 @@ function renderActions(ticket: Ticket) {
   });
   function Tree({ ticket }: { ticket: Ticket }) {
     return (
-      <QueryClientProvider client={client}>
-        <ToastProvider>
-          <ConfirmProvider>
-            <TicketGitActions ticket={ticket} />
-          </ConfirmProvider>
-        </ToastProvider>
-      </QueryClientProvider>
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <ToastProvider>
+            <ConfirmProvider>
+              <TicketGitActions ticket={ticket} />
+            </ConfirmProvider>
+          </ToastProvider>
+        </QueryClientProvider>
+      </MemoryRouter>
     );
   }
   const view = render(<Tree ticket={ticket} />);
@@ -174,9 +181,7 @@ describe('TicketGitActions', () => {
     expect(screen.getByRole('button', { name: 'Open compare URL' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove worktree' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Merge/ })).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: 'Create PR via API' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create PR' })).not.toBeInTheDocument();
   });
 
   it('keeps Remove worktree off while an agent run is active', () => {
@@ -191,9 +196,60 @@ describe('TicketGitActions', () => {
     renderActions(makeTicket({ status: 'done', humanReview: acceptedReview }));
 
     expect(screen.getByRole('button', { name: 'Merge' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create PR' })).toBeInTheDocument();
     openMenu();
-    expect(screen.getByRole('button', { name: 'Create PR via API' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Rebase…' })).toBeInTheDocument();
+  });
+
+  it('shows View PR when the ticket already has a pull request', () => {
+    gitInfoState.data = {
+      ...baseGitInfo,
+      canCreatePr: true,
+      gitState: 'not_merged',
+      prUrl: 'https://github.com/org/repo/pull/12',
+    };
+    renderActions(makeTicket({ status: 'done', humanReview: acceptedReview }));
+    expect(screen.getByRole('button', { name: 'View PR' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create PR' })).not.toBeInTheDocument();
+  });
+
+  it('opens the GitHub sign-in popup when Create PR has no access', async () => {
+    gitInfoState.data = {
+      ...baseGitInfo,
+      canCreatePr: true,
+      gitState: 'not_merged',
+      githubAccess: 'none',
+      ghInstalled: true,
+    };
+    renderActions(makeTicket({ status: 'done', humanReview: acceptedReview }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create PR' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Sign in to GitHub' });
+    expect(dialog).toHaveTextContent('Coppice needs GitHub access to open a pull request.');
+    expect(
+      within(dialog).getByRole('button', { name: 'Sign in with GitHub CLI' }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole('button', { name: 'Use a GitHub token' }),
+    ).toBeInTheDocument();
+    expect(createPrMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('tells the user how to install GitHub CLI when it is missing', async () => {
+    gitInfoState.data = {
+      ...baseGitInfo,
+      canCreatePr: true,
+      gitState: 'not_merged',
+      githubAccess: 'none',
+      ghInstalled: false,
+    };
+    renderActions(makeTicket({ status: 'done', humanReview: acceptedReview }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create PR' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Sign in to GitHub' });
+    expect(dialog).toHaveTextContent('Install GitHub CLI, then try again.');
+    expect(within(dialog).getByRole('link', { name: 'cli.github.com' })).toHaveAttribute(
+      'href',
+      'https://cli.github.com',
+    );
   });
 
   it('renders nothing without a linked repo', () => {

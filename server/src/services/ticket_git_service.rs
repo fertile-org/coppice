@@ -1,8 +1,6 @@
 use crate::domain::Id;
 use std::path::{Path, PathBuf};
 
-use sqlx::PgPool;
-use sqlx::Row;
 use crate::crypto::SecretStore;
 use crate::services::git_ops::{
     fetch_default_refspec, git_head_sha, git_ref_exists, git_rev_parse, git_status_clean,
@@ -10,6 +8,9 @@ use crate::services::git_ops::{
     run_git_capture, sanitize_token, GitOpsError,
 };
 use crate::services::git_state_service::state_from_review;
+use crate::services::github_auth::{
+    self, github_host_from_remote, looks_like_auth_failure, GithubAccessKind, TokenSource,
+};
 use crate::services::human_review_service::{
     normalize_sha, reviewed_sha_matches, HumanReviewError, HumanReviewService,
 };
@@ -22,6 +23,8 @@ use crate::services::worktree_service::{
     compute_paths, finalize_worktree_git, resolve_stored_branch, sync_worktree_to_branch_tip,
     GitAuthor, WorktreeError,
 };
+use sqlx::PgPool;
+use sqlx::Row;
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,6 +45,10 @@ pub struct TicketGitInfo {
     pub create_pr_disabled_reason: Option<String>,
     pub git_state: String,
     pub git_state_reason: Option<String>,
+    /// `saved`, `gh`, or `none`. Never includes a token.
+    pub github_access: String,
+    pub gh_installed: bool,
+    pub github_host: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -137,6 +144,8 @@ pub enum TicketGitError {
     NoRemoteUrl,
     #[error("repository has no forge token — set one in Settings → Repositories")]
     NoForgeToken,
+    #[error("github sign-in required")]
+    GithubAuthRequired,
     #[error("remote is not a GitHub repository")]
     NotGitHub,
     #[error("main repository has uncommitted changes — commit or stash before merging")]
@@ -230,10 +239,7 @@ impl<'a> TicketGitService<'a> {
         }
     }
 
-    pub async fn resolve_context(
-        &self,
-        ticket_id: Id,
-    ) -> Result<TicketGitContext, TicketGitError> {
+    pub async fn resolve_context(&self, ticket_id: Id) -> Result<TicketGitContext, TicketGitError> {
         let ticket = TicketService::new(self.pool).get(ticket_id).await?;
         let repo_id = ticket.ticket.repo_id.ok_or(TicketGitError::NoRepo)?;
 
@@ -267,8 +273,7 @@ impl<'a> TicketGitService<'a> {
             .await?;
 
         let paths = compute_paths(&self.worktrees_root, &repo_name, ticket_id);
-        let ticket_branch =
-            resolve_stored_branch(ticket_id, ticket.ticket.branch_name.as_deref());
+        let ticket_branch = resolve_stored_branch(ticket_id, ticket.ticket.branch_name.as_deref());
 
         Ok(TicketGitContext {
             git_dir: PathBuf::from(local_path),
@@ -290,13 +295,12 @@ impl<'a> TicketGitService<'a> {
             &ctx.ticket_branch,
         );
         let forge_token_configured = ctx.forge_token_secret_id.is_some();
+        let github_host = github_host_from_remote(ctx.remote_url.as_deref());
+        let access = github_auth::access_status_async(forge_token_configured, &github_host).await;
         let (can_push, push_disabled_reason) =
             push_gate(self.push_enabled, ctx.remote_url.as_deref());
-        let (can_create_pr, create_pr_disabled_reason) = create_pr_gate(
-            self.push_enabled,
-            ctx.remote_url.as_deref(),
-            forge_token_configured,
-        );
+        let (can_create_pr, create_pr_disabled_reason) =
+            create_pr_gate(self.push_enabled, ctx.remote_url.as_deref());
 
         let review = HumanReviewService::new(self.pool).get(ticket_id).await?;
         let status = TicketService::new(self.pool)
@@ -326,6 +330,13 @@ impl<'a> TicketGitService<'a> {
             create_pr_disabled_reason,
             git_state,
             git_state_reason,
+            github_access: match access.access {
+                GithubAccessKind::Saved => "saved".into(),
+                GithubAccessKind::Gh => "gh".into(),
+                GithubAccessKind::None => "none".into(),
+            },
+            gh_installed: access.gh_installed,
+            github_host: access.host,
         })
     }
 
@@ -346,7 +357,7 @@ impl<'a> TicketGitService<'a> {
             .as_deref()
             .ok_or(TicketGitError::NoRemoteUrl)?;
         let https = https_remote_url(remote_url).ok_or(TicketGitError::NoRemoteUrl)?;
-        let (token, _secret_mask) = self.decrypt_forge_token(&ctx).await;
+        let (token, source, _secret_mask) = self.decrypt_forge_token(&ctx).await;
 
         if !git_ref_exists(&ctx.git_dir, &ctx.ticket_branch).await? {
             return Err(TicketGitError::TicketBranchMissing(ctx.ticket_branch));
@@ -368,8 +379,6 @@ impl<'a> TicketGitService<'a> {
             tracing::warn!(error = %err, "human review check after push prep failed");
         }
 
-        let push_remote = network_remote(remote_url, token.as_deref())?;
-
         let cwd = if worktree_exists(&ctx.worktree_dir) {
             ctx.worktree_dir.as_path()
         } else {
@@ -377,17 +386,35 @@ impl<'a> TicketGitService<'a> {
         };
 
         let refspec = push_refspec(&ctx.ticket_branch);
-        let args = push_argv(&push_remote, &refspec);
-        match run_git(cwd, &args).await {
-            Ok(()) => {}
-            Err(GitOpsError::Git(msg)) => {
-                let sanitized = match token.as_deref() {
-                    Some(t) => sanitize_token(&msg, t),
-                    None => msg,
-                };
-                return Err(TicketGitError::Git(sanitized));
+        let mut token = token;
+        let mut source = source;
+        let mut attempt = 0;
+        loop {
+            let push_remote = network_remote(remote_url, token.as_deref())?;
+            let args = push_argv(&push_remote, &refspec);
+            match run_git(cwd, &args).await {
+                Ok(()) => break,
+                Err(GitOpsError::Git(msg)) => {
+                    let sanitized = match token.as_deref() {
+                        Some(t) => sanitize_token(&msg, t),
+                        None => msg,
+                    };
+                    if attempt == 0
+                        && source == Some(TokenSource::Gh)
+                        && looks_like_auth_failure(None, &sanitized)
+                    {
+                        attempt += 1;
+                        let host = github_host_from_remote(Some(remote_url));
+                        if let Some(refreshed) = github_auth::refresh_gh_token_async(&host).await {
+                            token = Some(refreshed.value);
+                            source = Some(TokenSource::Gh);
+                            continue;
+                        }
+                    }
+                    return Err(TicketGitError::Git(sanitized));
+                }
+                Err(other) => return Err(other.into()),
             }
-            Err(other) => return Err(other.into()),
         }
 
         Ok(PushBranchResult {
@@ -412,17 +439,15 @@ impl<'a> TicketGitService<'a> {
         // is_github_host also matches github.example.com — do not send those tokens.
         let (owner, repo) = github_com_owner_repo(remote_url).ok_or(TicketGitError::NotGitHub)?;
 
+        let (token, source, _guard) = self.decrypt_forge_token(&ctx).await;
+        let Some(mut token) = token else {
+            return Err(TicketGitError::GithubAuthRequired);
+        };
+        let mut source = source;
+
         // GitHub rejects create-PR with field=head code=invalid when the branch
         // only exists locally. Push first so Create PR is self-contained.
         let pushed = self.push_branch(ticket_id).await?;
-
-        let store = self.secret_store.ok_or(TicketGitError::NoForgeToken)?;
-        let secret_id = ctx
-            .forge_token_secret_id
-            .ok_or(TicketGitError::NoForgeToken)?;
-        let token = SecretService::new(self.pool, store)
-            .decrypt_by_id(secret_id)
-            .await?;
 
         let ticket = TicketService::new(self.pool).get(ticket_id).await?;
         let pr_title = title
@@ -435,27 +460,43 @@ impl<'a> TicketGitService<'a> {
 
         let client = reqwest::Client::new();
         let url = format!("https://api.github.com/repos/{owner}/{repo}/pulls");
-        let response = client
-            .post(&url)
-            .header("Authorization", format!("Bearer {}", token.trim()))
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "coppice")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .json(&serde_json::json!({
-                "title": pr_title,
-                "head": head,
-                "base": ctx.default_branch,
-                "body": pr_body,
-            }))
-            .send()
-            .await
-            .map_err(|e| TicketGitError::GitHubApi(e.to_string()))?;
+        let host = github_host_from_remote(Some(remote_url));
+        let mut retried = false;
+        let (status, text) = loop {
+            let response = client
+                .post(&url)
+                .header("Authorization", format!("Bearer {}", token.trim()))
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "coppice")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .json(&serde_json::json!({
+                    "title": pr_title,
+                    "head": head,
+                    "base": ctx.default_branch,
+                    "body": pr_body,
+                }))
+                .send()
+                .await
+                .map_err(|e| TicketGitError::GitHubApi(e.to_string()))?;
 
-        let status = response.status();
-        let text = response
-            .text()
-            .await
-            .map_err(|e| TicketGitError::GitHubApi(e.to_string()))?;
+            let status = response.status();
+            let text = response
+                .text()
+                .await
+                .map_err(|e| TicketGitError::GitHubApi(e.to_string()))?;
+            if !retried
+                && source == Some(TokenSource::Gh)
+                && looks_like_auth_failure(Some(status.as_u16()), &text)
+            {
+                retried = true;
+                if let Some(refreshed) = github_auth::refresh_gh_token_async(&host).await {
+                    token = refreshed.value;
+                    source = Some(TokenSource::Gh);
+                    continue;
+                }
+            }
+            break (status, text);
+        };
         if !status.is_success() {
             return Err(TicketGitError::GitHubApi(explain_github_create_pr_error(
                 status, &text, &head,
@@ -484,10 +525,7 @@ impl<'a> TicketGitService<'a> {
     }
 
     /// Head of the ticket branch. `Ok(None)` when the ticket has no repository.
-    pub async fn reviewed_head_sha(
-        &self,
-        ticket_id: Id,
-    ) -> Result<Option<String>, TicketGitError> {
+    pub async fn reviewed_head_sha(&self, ticket_id: Id) -> Result<Option<String>, TicketGitError> {
         let ctx = match self.resolve_context(ticket_id).await {
             Ok(ctx) => ctx,
             Err(TicketGitError::NoRepo) => return Ok(None),
@@ -702,7 +740,7 @@ impl<'a> TicketGitService<'a> {
     /// fail the rebase itself.
     async fn soft_fetch_for_rebase(&self, ctx: &TicketGitContext, base: &str) -> bool {
         if let Some(remote_url) = ctx.remote_url.as_deref() {
-            let (token, _secret_mask) = self.decrypt_forge_token(ctx).await;
+            let (token, _source, _secret_mask) = self.decrypt_forge_token(ctx).await;
             if let Ok(fetch_remote) = network_remote(remote_url, token.as_deref()) {
                 let refspec = fetch_default_refspec(base);
                 match run_git(&ctx.worktree_dir, &["fetch", &fetch_remote, &refspec]).await {
@@ -737,22 +775,27 @@ impl<'a> TicketGitService<'a> {
     async fn decrypt_forge_token(
         &self,
         ctx: &TicketGitContext,
-    ) -> (Option<String>, crate::logs::SecretGuard) {
-        let Some(store) = self.secret_store else {
-            return (None, crate::logs::SecretGuard::empty());
-        };
-        let Some(secret_id) = ctx.forge_token_secret_id else {
-            return (None, crate::logs::SecretGuard::empty());
-        };
-        match SecretService::new(self.pool, store)
-            .decrypt_named(secret_id)
-            .await
-        {
-            Ok((name, value)) => {
-                let guard = crate::logs::SecretGuard::register([(name, value.clone())]);
-                (Some(value), guard)
+    ) -> (
+        Option<String>,
+        Option<TokenSource>,
+        crate::logs::SecretGuard,
+    ) {
+        let saved = match (self.secret_store, ctx.forge_token_secret_id) {
+            (Some(store), Some(secret_id)) => {
+                match SecretService::new(self.pool, store)
+                    .decrypt_named(secret_id)
+                    .await
+                {
+                    Ok((_name, value)) => Some(value),
+                    Err(_) => None,
+                }
             }
-            Err(_) => (None, crate::logs::SecretGuard::empty()),
+            _ => None,
+        };
+        let host = github_host_from_remote(ctx.remote_url.as_deref());
+        match github_auth::resolve_token_async(saved, &host).await {
+            Some(resolved) => (Some(resolved.value), Some(resolved.source), resolved.guard),
+            None => (None, None, crate::logs::SecretGuard::empty()),
         }
     }
 
@@ -848,20 +891,10 @@ async fn ticket_has_active_run(pool: &PgPool, ticket_id: Id) -> Result<bool, sql
     .await
 }
 
-fn create_pr_gate(
-    push_enabled: bool,
-    remote_url: Option<&str>,
-    forge_token_configured: bool,
-) -> (bool, Option<String>) {
+fn create_pr_gate(push_enabled: bool, remote_url: Option<&str>) -> (bool, Option<String>) {
     let (ok, reason) = push_gate(push_enabled, remote_url);
     if !ok {
         return (false, reason);
-    }
-    if !forge_token_configured {
-        return (
-            false,
-            Some("API create PR needs a forge token — use Open compare URL instead".into()),
-        );
     }
     if remote_url.and_then(github_com_owner_repo).is_none() {
         return (
@@ -1201,17 +1234,14 @@ mod tests {
 
     #[test]
     fn create_pr_gate_allows_github_com_https_and_ssh() {
-        assert!(create_pr_gate(true, Some("https://github.com/acme/coppice.git"), true).0);
-        assert!(create_pr_gate(true, Some("git@github.com:acme/coppice.git"), true).0);
+        assert!(create_pr_gate(true, Some("https://github.com/acme/coppice.git")).0);
+        assert!(create_pr_gate(true, Some("git@github.com:acme/coppice.git")).0);
     }
 
     #[test]
     fn create_pr_gate_refuses_non_github_com_hosts() {
-        let (ok, reason) = create_pr_gate(
-            true,
-            Some("https://github.example.com/acme/coppice.git"),
-            true,
-        );
+        let (ok, reason) =
+            create_pr_gate(true, Some("https://github.example.com/acme/coppice.git"));
         assert!(!ok);
         assert!(
             reason
@@ -1219,7 +1249,7 @@ mod tests {
                 .is_some_and(|r| r.contains("GitHub remote_url")),
             "expected GitHub remote reason, got {reason:?}"
         );
-        assert!(!create_pr_gate(true, Some("https://gitlab.com/acme/coppice.git"), true).0);
+        assert!(!create_pr_gate(true, Some("https://gitlab.com/acme/coppice.git")).0);
     }
 
     #[test]

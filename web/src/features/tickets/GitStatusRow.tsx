@@ -18,11 +18,13 @@ import {
   MergeBranchDialog,
   RebaseBranchDialog,
 } from './GitBranchDialogs';
+import { GitHubSignInDialog } from './GitHubSignInDialog';
 import { selectedConflictAgent, type GitConflict } from './conflictOffer';
 import { gitStateCopy, type GitStateTone, type TicketGitState } from './gitStateCopy';
 import {
   gitInfoQueryKey,
   ticketQueryKey,
+  useCreateTicketPr,
   usePushTicketBranch,
   useRemoveWorktree,
   useResolveConflict,
@@ -89,10 +91,13 @@ export function GitStatusRow({
   );
   const { data: repos } = useRepos({ enabled: isPanel && Boolean(ticket.repoId) });
   const removeWorktree = useRemoveWorktree(ticket.id);
+  const createPr = useCreateTicketPr(ticket.id);
   const pushBranch = usePushTicketBranch(ticket.id);
   const pushMain = usePushDefaultBranch(repoId);
   const resolveConflict = useResolveConflict(ticket.id);
   const [createPrPending, setCreatePrPending] = useState(false);
+  const [signInOpen, setSignInOpen] = useState(false);
+  const pendingAfterSignIn = useRef<'create-pr' | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [gitError, setGitError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<GitConflict | null>(null);
@@ -274,6 +279,11 @@ export function GitStatusRow({
         ? 'remove-worktree'
         : null;
   const showMergeItem = showFinalActions && state !== 'in_review' && state !== 'merged';
+  const showCreatePr =
+    showFinalActions &&
+    Boolean(gitInfo?.canCreatePr || gitInfo?.prUrl) &&
+    state !== 'merged';
+  const showCreatePrBesideMerge = showCreatePr && (mainIsMerge || state === 'conflict');
 
   function pick(run: () => void) {
     setMenuOpen(false);
@@ -354,7 +364,7 @@ export function GitStatusRow({
         ),
       });
     }
-    if (gitInfo?.canCreatePr) {
+    if (showCreatePr && !showCreatePrBesideMerge) {
       menuItems.push({
         key: 'create-pr',
         node: (
@@ -363,8 +373,11 @@ export function GitStatusRow({
             disabled={blocked}
             menuItem
             className={menuItemClass}
+            githubAccess={gitInfo?.githubAccess}
+            prUrl={gitInfo?.prUrl}
             onPendingChange={setCreatePrPending}
             onError={setGitError}
+            onNeedAuth={() => setSignInOpen(true)}
           />
         ),
       });
@@ -424,9 +437,10 @@ export function GitStatusRow({
       {state === 'merged' && shortSha && (
         <span className="ml-auto font-mono text-xs text-text-secondary">{shortSha}</span>
       )}
-      {state !== 'merged' && (copy.primary || showMenu) && (
-        <div className="ml-auto flex">
+      {state !== 'merged' && (copy.primary || showMenu || showCreatePrBesideMerge) && (
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
           {copy.primary && (
+            <div className="flex">
             <Button
               type="button"
               variant={mainIsMerge ? 'default' : 'secondary'}
@@ -438,7 +452,6 @@ export function GitStatusRow({
             >
               {mainBusyLabel}
             </Button>
-          )}
           {showMenu && (
             <Popover open={menuOpen} onOpenChange={setMenuOpen}>
               <PopoverTrigger asChild>
@@ -459,6 +472,23 @@ export function GitStatusRow({
                 ))}
               </PopoverContent>
             </Popover>
+          )}
+            </div>
+          )}
+          {showCreatePrBesideMerge && (
+            <CreatePrButton
+              ticketId={ticket.id}
+              disabled={blocked || !gitInfo}
+              size={buttonSize}
+              githubAccess={gitInfo?.githubAccess}
+              prUrl={gitInfo?.prUrl}
+              onPendingChange={setCreatePrPending}
+              onError={setGitError}
+              onNeedAuth={() => {
+                pendingAfterSignIn.current = 'create-pr';
+                setSignInOpen(true);
+              }}
+            />
           )}
         </div>
       )}
@@ -500,6 +530,35 @@ export function GitStatusRow({
     </>
   );
 
+  const signInDialog = ticket.repoId ? (
+    <GitHubSignInDialog
+      open={signInOpen}
+      repoId={ticket.repoId}
+      host={gitInfo?.githubHost ?? 'github.com'}
+      ghInstalled={gitInfo?.ghInstalled ?? true}
+      onClose={() => {
+        setSignInOpen(false);
+        pendingAfterSignIn.current = null;
+      }}
+      onSignedIn={() => {
+        setSignInOpen(false);
+        void queryClient.invalidateQueries({ queryKey: gitInfoQueryKey(ticket.id) });
+        const next = pendingAfterSignIn.current;
+        pendingAfterSignIn.current = null;
+        if (next === 'create-pr') {
+          void createPr.mutateAsync({}).then((result) => {
+            toast.success(`PR #${result.pullRequest.number} created`);
+            window.open(result.pullRequest.prUrl, '_blank', 'noopener,noreferrer');
+          }).catch((err) => {
+            const message = parseApiErrorMessage(err, 'Could not create the pull request.');
+            setGitError(message);
+            toast.error(apiErrorToastMessage(message));
+          });
+        }
+      }}
+    />
+  ) : null;
+
   if (!isPanel) {
     return (
       <div
@@ -510,6 +569,7 @@ export function GitStatusRow({
       >
         {row}
         {dialogs}
+        {signInDialog}
       </div>
     );
   }
@@ -614,6 +674,7 @@ export function GitStatusRow({
         </div>
       )}
       {dialogs}
+      {signInDialog}
     </div>
   );
 }

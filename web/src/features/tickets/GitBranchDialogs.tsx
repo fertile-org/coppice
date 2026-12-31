@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { apiErrorToastMessage, parseApiErrorMessage } from '../../lib/api';
+import { apiErrorCode, apiErrorToastMessage, parseApiErrorMessage } from '../../lib/api';
 import { useToast } from '../../components/ToastProvider';
 import { Button } from '../../components/ui/button';
 import { Combobox } from '../../components/ui/combobox';
@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from '../../components/ui/dialog';
 import { Label } from '../../components/ui/label';
+import { cn } from '../../lib/utils';
 import {
   useCreateTicketPr,
   useMergeTicketBranch,
@@ -122,8 +123,12 @@ export function CreatePrButton({
   className,
   size,
   menuItem,
+  githubAccess,
+  prUrl,
   onPendingChange,
   onError,
+  onNeedAuth,
+  onCreated,
 }: {
   ticketId: string;
   disabled?: boolean;
@@ -131,11 +136,16 @@ export function CreatePrButton({
   size?: 'default' | 'sm';
   /** Render as a plain menu item (dropdown) instead of a button. */
   menuItem?: boolean;
+  githubAccess?: 'saved' | 'gh' | 'none';
+  prUrl?: string | null;
   onPendingChange?: (pending: boolean) => void;
   onError?: (message: string | null) => void;
+  onNeedAuth?: () => void;
+  onCreated?: () => void;
 }) {
   const toast = useToast();
   const createPr = useCreateTicketPr(ticketId);
+  const viewing = Boolean(prUrl);
 
   useEffect(() => {
     onPendingChange?.(createPr.isPending);
@@ -145,28 +155,47 @@ export function CreatePrButton({
   useEffect(() => () => onPendingChange?.(false), [onPendingChange]);
 
   async function handleCreatePr() {
+    if (prUrl) {
+      window.open(prUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    if (githubAccess === 'none') {
+      onNeedAuth?.();
+      return;
+    }
     onError?.(null);
     try {
       const result = await createPr.mutateAsync({});
       toast.success(`PR #${result.pullRequest.number} created`);
       window.open(result.pullRequest.prUrl, '_blank', 'noopener,noreferrer');
+      onCreated?.();
     } catch (err) {
-      const message = parseApiErrorMessage(err, 'Create PR failed.');
+      if (apiErrorCode(err) === 'github_auth_required') {
+        onNeedAuth?.();
+        return;
+      }
+      const message = parseApiErrorMessage(err, 'Could not create the pull request.');
       onError?.(message);
       toast.error(apiErrorToastMessage(message));
     }
   }
+
+  const label = createPr.isPending ? 'Creating…' : viewing ? 'View PR' : 'Create PR';
 
   if (menuItem) {
     return (
       <button
         type="button"
         disabled={disabled || createPr.isPending}
-        title="Push the ticket branch (if needed) and create a GitHub pull request via API"
+        title={
+          viewing
+            ? 'Open the pull request on GitHub'
+            : 'Push the ticket branch if needed and open a pull request'
+        }
         onClick={() => void handleCreatePr()}
         className={className}
       >
-        {createPr.isPending ? 'Creating…' : 'Create PR via API'}
+        {label}
       </button>
     );
   }
@@ -177,11 +206,15 @@ export function CreatePrButton({
       variant="secondary"
       size={size}
       disabled={disabled || createPr.isPending}
-      title="Push the ticket branch (if needed) and create a GitHub pull request via API"
+      title={
+        viewing
+          ? 'Open the pull request on GitHub'
+          : 'Push the ticket branch if needed and open a pull request'
+      }
       onClick={() => void handleCreatePr()}
-      className={className}
+      className={cn('shrink-0 whitespace-nowrap', className)}
     >
-      {createPr.isPending ? 'Creating…' : 'Create PR via API'}
+      {label}
     </Button>
   );
 }
