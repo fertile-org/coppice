@@ -151,45 +151,70 @@ fn interpret_opencode(command: CommandObservation<'_>) -> Option<bool> {
 
 fn auth_list_has_provider(stdout: &str) -> bool {
     stdout.lines().any(|line| {
-        let line = line.trim();
-        if line.is_empty() {
+        let text = strip_table_decor(line);
+        if text.is_empty() {
             return false;
         }
-        if line.chars().all(|c| {
-            c.is_whitespace()
-                || matches!(
-                    c,
-                    '┌' | '┐'
-                        | '└'
-                        | '┘'
-                        | '│'
-                        | '─'
-                        | '┬'
-                        | '┴'
-                        | '┼'
-                        | '╭'
-                        | '╮'
-                        | '╯'
-                        | '╰'
-                        | '├'
-                        | '┤'
-                        | '+'
-                        | '-'
-                        | '|'
-                        | '='
-                )
-        }) {
+        let lower = text.to_ascii_lowercase();
+        if is_auth_list_header(&lower) || is_credential_count(&lower) {
             return false;
         }
-        let header = line.to_ascii_lowercase();
-        if matches!(
-            header.as_str(),
-            "provider" | "credentials" | "type" | "status" | "provider status"
-        ) {
-            return false;
-        }
-        line.chars().any(|c| c.is_ascii_alphanumeric())
+        text.chars().any(|c| c.is_ascii_alphanumeric())
     })
+}
+
+fn strip_table_decor(line: &str) -> String {
+    line.chars()
+        .filter(|ch| {
+            !matches!(
+                ch,
+                '┌' | '┐'
+                    | '└'
+                    | '┘'
+                    | '│'
+                    | '─'
+                    | '┬'
+                    | '┴'
+                    | '┼'
+                    | '╭'
+                    | '╮'
+                    | '╯'
+                    | '╰'
+                    | '├'
+                    | '┤'
+                    | '+'
+                    | '-'
+                    | '|'
+                    | '='
+            )
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn is_auth_list_header(lower: &str) -> bool {
+    !lower.is_empty()
+        && lower.split_whitespace().all(|word| {
+            matches!(
+                word,
+                "provider" | "credentials" | "credential" | "type" | "status"
+            )
+        })
+}
+
+fn is_credential_count(lower: &str) -> bool {
+    let mut parts = lower.split_whitespace();
+    let Some(count) = parts.next() else {
+        return false;
+    };
+    let Some(label) = parts.next() else {
+        return false;
+    };
+    parts.next().is_none()
+        && count.chars().all(|ch| ch.is_ascii_digit())
+        && (label == "credential" || label == "credentials")
 }
 
 struct Spec {
@@ -478,6 +503,22 @@ mod tests {
         assert_eq!(
             evidence_from(OPENCODE, Some(obs(true, "Provider\n", ""))),
             Some(false)
+        );
+        let empty = "┌──────────────┐\n│ Credentials  │\n└──────────────┘\n\n0 credentials\n";
+        assert_eq!(
+            evidence_from(OPENCODE, Some(obs(true, empty, ""))),
+            Some(false)
+        );
+        let listed = "\
+┌─────────────┬──────────────┐
+│ Provider    │ Credentials  │
+├─────────────┼──────────────┤
+│ anthropic   │ api          │
+└─────────────┴──────────────┘
+";
+        assert_eq!(
+            evidence_from(OPENCODE, Some(obs(true, listed, ""))),
+            Some(true)
         );
         assert_eq!(
             evidence_from(OPENCODE, Some(obs(false, "unknown command", ""))),
