@@ -95,4 +95,13 @@ export const DIRECTORY_BADGES: readonly DirectoryBadge[] = [
     width: 300,
     height: 100,
   },
+  {
+    id: 'peerpush',
+    href: 'https://peerpush.com/p/coppice',
+    alt: 'Coppice on PeerPush',
+    src: '/assets/badges/peerpush-dark.png',
+    srcLight: '/assets/badges/peerpush-light.png',
+    width: 460,
+    height: 130,
+  },
 ];
