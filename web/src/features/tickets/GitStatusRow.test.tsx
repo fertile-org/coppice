@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { ToastProvider } from '../../components/ToastProvider';
 import { ConfirmProvider } from '../../components/ui/confirm-dialog';
 import type { Ticket } from '../board/useTickets';
@@ -53,6 +54,9 @@ const gitInfo: TicketGitInfo = {
   defaultBranch: 'main',
   branches: ['main'],
   canPush: true,
+  canCreatePr: true,
+  githubAccess: 'saved',
+  ghInstalled: true,
 };
 
 function makeTicket(state: TicketGitState, overrides: Partial<Ticket> = {}): Ticket {
@@ -89,13 +93,15 @@ function renderRow(ticket: Ticket, variant: 'panel' | 'card' = 'panel') {
     return Promise.resolve();
   });
   return render(
-    <QueryClientProvider client={client}>
-      <ToastProvider>
-        <ConfirmProvider>
-          <GitStatusRow ticket={ticket} variant={variant} />
-        </ConfirmProvider>
-      </ToastProvider>
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <ConfirmProvider>
+            <GitStatusRow ticket={ticket} variant={variant} />
+          </ConfirmProvider>
+        </ToastProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -196,4 +202,42 @@ describe('GitStatusRow', () => {
     expect(screen.getByRole('button', { name: 'Push main' })).toBeEnabled();
   });
 
+  it('shows Merge and Create PR together when the ticket is not merged', () => {
+    gitInfoState.data = { ...gitInfo, gitState: 'not_merged', canCreatePr: true };
+    renderRow(makeTicket('not_merged'));
+    expect(screen.getByRole('button', { name: 'Merge' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create PR' })).toBeInTheDocument();
+  });
+
+  it('shows View PR beside Merge when the ticket already has a pull request', () => {
+    gitInfoState.data = {
+      ...gitInfo,
+      gitState: 'not_merged',
+      canCreatePr: true,
+      prUrl: 'https://github.com/org/repo/pull/12',
+    };
+    renderRow(makeTicket('not_merged'));
+    expect(screen.getByRole('button', { name: 'Merge' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View PR' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create PR' })).not.toBeInTheDocument();
+  });
+
+  it('opens the GitHub sign-in popup when Create PR has no access', async () => {
+    gitInfoState.data = {
+      ...gitInfo,
+      gitState: 'not_merged',
+      canCreatePr: true,
+      githubAccess: 'none',
+      ghInstalled: true,
+    };
+    renderRow(makeTicket('not_merged'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create PR' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Sign in to GitHub' });
+    expect(
+      within(dialog).getByRole('button', { name: 'Sign in with GitHub CLI' }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole('button', { name: 'Use a GitHub token' }),
+    ).toBeInTheDocument();
+  });
 });

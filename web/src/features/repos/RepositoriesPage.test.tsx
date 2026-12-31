@@ -114,9 +114,9 @@ vi.mock('../../components/ToastProvider', () => ({
   useToast: () => ({ success: vi.fn(), error: vi.fn() }),
 }));
 
-function renderPage() {
+function renderPage(initialEntry = '/') {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <ConfirmProvider>
         <RepositoriesPage />
       </ConfirmProvider>
@@ -202,7 +202,16 @@ describe('RepositoriesPage', () => {
     });
   });
 
-  it('opens an edit drawer with verify, remove, and sync controls (no forge token)', () => {
+  it('opens the edit drawer on the GitHub token field from the sign-in link', async () => {
+    renderPage(`/settings/repositories?edit=${sampleRepo.id}&focus=token`);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Edit repository' });
+    const field = within(dialog).getByLabelText('GitHub token');
+    expect(field).toBeVisible();
+    await waitFor(() => expect(field).toHaveFocus());
+  });
+
+  it('opens an edit drawer with verify, remove, sync, and token controls', () => {
     renderPage();
 
     openEditDrawer();
@@ -211,10 +220,10 @@ describe('RepositoriesPage', () => {
     expect(dialog).toBeVisible();
     expect(within(dialog).getByDisplayValue('coppice')).toBeVisible();
     expect(within(dialog).getByDisplayValue('/repos/coppice')).toBeVisible();
-    expect(within(dialog).queryByLabelText('Token')).not.toBeInTheDocument();
+    expect(within(dialog).getByLabelText('GitHub token')).toBeVisible();
     expect(
-      within(dialog).queryByRole('button', { name: 'Save token' }),
-    ).not.toBeInTheDocument();
+      within(dialog).getByRole('button', { name: 'Save token' }),
+    ).toBeVisible();
     expect(within(dialog).getByRole('button', { name: 'Verify' })).toBeVisible();
     expect(within(dialog).getByRole('button', { name: 'Remove' })).toBeVisible();
     expect(within(dialog).getByTestId('default-branch-sync')).toBeVisible();
@@ -228,7 +237,7 @@ describe('RepositoriesPage', () => {
     openEditDrawer();
 
     const dialog = screen.getByRole('dialog', { name: 'Edit repository' });
-    const field = within(dialog).getByLabelText('Token');
+    const field = within(dialog).getByLabelText('GitHub token');
     expect(field).toHaveAttribute(
       'placeholder',
       "Paste this token again. Backups don't include saved tokens.",

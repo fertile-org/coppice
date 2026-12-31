@@ -10,12 +10,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use reqwest::StatusCode;
-use sqlx::Row;
 use crate::domain::comment::{AuthorType, CommentIntent};
 use crate::events::bus::AppEvent;
 use crate::events::publish_ticket_updated;
 use crate::services::comment_service::CommentService;
+use crate::services::github_auth::{
+    self, github_host_from_remote, looks_like_auth_failure, TokenSource,
+};
 use crate::services::human_review_service::{
     normalize_sha, reviewed_sha_matches, HumanReviewService,
 };
@@ -27,6 +28,8 @@ use crate::services::ticket_service::TicketService;
 use crate::services::worktree_cleanup;
 use crate::services::worktree_service::resolve_stored_branch;
 use crate::AppState;
+use reqwest::StatusCode;
+use sqlx::Row;
 
 pub const GITHUB_API_BASE: &str = "https://api.github.com";
 const SWEEP_INTERVAL: Duration = Duration::from_secs(5 * 60);
@@ -43,7 +46,7 @@ struct EligibleTicket {
     ticket_id: Id,
     remote_url: String,
     default_branch: String,
-    forge_token_secret_id: Id,
+    forge_token_secret_id: Option<Id>,
     accepted_sha: String,
     branch_name: Option<String>,
 }
@@ -147,23 +150,33 @@ async fn sync_ticket(
     owner: &str,
     repo: &str,
 ) -> Result<bool, SyncStop> {
-    let token = match SecretService::new(pool, &state.secret_store)
-        .decrypt_by_id(row.forge_token_secret_id)
-        .await
-    {
-        Ok(token) => token,
-        Err(err) => {
-            tracing::warn!(
-                ticket_id = %row.ticket_id,
-                error = %err,
-                "pr merge sync: could not decrypt forge token"
-            );
-            return Ok(false);
-        }
+    let saved = match row.forge_token_secret_id {
+        Some(secret_id) => match SecretService::new(pool, &state.secret_store)
+            .decrypt_by_id(secret_id)
+            .await
+        {
+            Ok(token) => Some(token),
+            Err(err) => {
+                tracing::warn!(
+                    ticket_id = %row.ticket_id,
+                    error = %err,
+                    "pr merge sync: could not decrypt forge token"
+                );
+                None
+            }
+        },
+        None => None,
     };
+    let host = github_host_from_remote(Some(&row.remote_url));
+    let Some(resolved) = github_auth::resolve_token_async(saved, &host).await else {
+        return Ok(false);
+    };
+    let _guard = resolved.guard;
+    let mut token = resolved.value;
+    let source = resolved.source;
 
     let branch = resolve_stored_branch(row.ticket_id, row.branch_name.as_deref());
-    let matched = match find_matching_pr(
+    let mut matched = find_matching_pr(
         client,
         github_api_base,
         token.trim(),
@@ -173,8 +186,28 @@ async fn sync_ticket(
         &row.default_branch,
         &row.accepted_sha,
     )
-    .await
-    {
+    .await;
+    if source == TokenSource::Gh {
+        if let GithubOutcome::Failed(err) = &matched {
+            if looks_like_auth_failure(None, err) {
+                if let Some(refreshed) = github_auth::refresh_gh_token_async(&host).await {
+                    token = refreshed.value;
+                    matched = find_matching_pr(
+                        client,
+                        github_api_base,
+                        token.trim(),
+                        owner,
+                        repo,
+                        &branch,
+                        &row.default_branch,
+                        &row.accepted_sha,
+                    )
+                    .await;
+                }
+            }
+        }
+    }
+    let matched = match matched {
         GithubOutcome::Ok(Some(pr)) => pr,
         GithubOutcome::Ok(None) | GithubOutcome::NotFound => return Ok(false),
         GithubOutcome::Failed(err) => {
@@ -396,7 +429,6 @@ async fn list_eligible(pool: &sqlx::PgPool) -> Result<Vec<EligibleTicket>, sqlx:
           AND ticket.archived_at IS NULL
           AND review.stale = false
           AND review.merged_at IS NULL
-          AND repo.forge_token_secret_id IS NOT NULL
           AND repo.remote_url IS NOT NULL
           AND btrim(repo.remote_url) <> ''
         ORDER BY review.accepted_at ASC, ticket.id ASC

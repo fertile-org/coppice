@@ -75,6 +75,8 @@ With Playwright already set up in the ticket repo's `e2e/` helpers, or with `age
 3. Coppice fills in **Name**, **Remote URL (optional)** and **Default branch** from the checkout when it can. Check them.
 4. Click **Add repository**.
 
+To open pull requests from a ticket, Coppice uses a GitHub token saved on that repository, or your GitHub CLI sign-in if no token is saved. Open the repository, paste a token in **GitHub token**, and click **Save token**. If you already ran `gh auth login`, you can skip the token. When neither is available, **Create PR** asks you to sign in with GitHub CLI or save a token.
+
 The new row should show **Ready**. If it shows **Path missing** or **Not a git repo**, pick the folder again.
 
 ## 4. Set up a board
@@ -121,7 +123,7 @@ You approve the plan before coding starts, unless you turn on **Skip planning**.
 2. **Ready.** When you approve, the ticket moves to Ready. Your Technical Lead agent checks the plan against the code, corrects the approved plan only if it needs to, and picks who does the work. That agent's run starts on its own. To start runs yourself, set `auto_start_runs = false` in Settings. If nobody fits, the ticket stays unassigned, with a comment that says why.
 3. **In Progress.** The assigned agent does the work in its own git worktree.
 4. **Wait for Human Review.** You read the diff. Click **Accept** in Human Review.
-5. **Done.** A Done card may show "Accepted, not merged". Open the ticket and choose **Merge…**, or choose **Create PR via API** if you'd rather review it as a pull request. If you merge that pull request on GitHub.com, Coppice records the merge on the next sweep (at startup and every 5 minutes) and the label clears. Repositories that are not github.com, or that have no forge token, keep the label until you merge in Coppice.
+5. **Done.** A Done card may show "Accepted, not merged". Open the ticket and choose **Merge**, or **Create PR** if you'd rather review it as a pull request. After a pull request exists, **View PR** opens it. If you merge that pull request on GitHub.com, Coppice records the merge on the next sweep (at startup and every 5 minutes) and the label clears. Repositories that are not github.com keep the label until you merge in Coppice. The GitHub.com sweep uses a saved repository token, or your GitHub CLI sign-in when no token is saved.
 
 To skip the plan, check **Skip planning** on the ticket. It goes from Backlog straight to Ready.
 

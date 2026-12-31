@@ -687,7 +687,14 @@ async fn missing_token_and_enterprise_host_never_call_github() {
         let gh = merged_github(&ticket.accepted_sha);
         let api = spawn_github(gh.clone()).await;
         let outcome = ws.sweep(&api).await;
-        assert_eq!(outcome.listed, 0, "{remote} token={token}");
+        // github.com tickets without a saved token are listed so the sweep can
+        // try a GitHub CLI login. With no usable login, GitHub is still not called.
+        let expected_listed = if remote.starts_with("https://github.com/") && !token {
+            1
+        } else {
+            0
+        };
+        assert_eq!(outcome.listed, expected_listed, "{remote} token={token}");
         assert_eq!(outcome.recorded, 0);
         assert!(gh.recorded().is_empty(), "{remote} leaked a request");
         assert_eq!(

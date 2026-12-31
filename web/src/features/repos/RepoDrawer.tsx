@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState, type ComponentProps, type ReactNode } from 'react';
 import { Switch } from '../../components/ui/switch';
 import type { Repo } from '../../lib/schemas/repo';
 import { useUpdateRepo } from './useRepos';
@@ -21,6 +21,8 @@ export interface RepoDrawerProps {
   onRestoreFocus?: () => void;
   /** Pinned action bar below the scroll body. */
   footer?: ReactNode;
+  /** Override the default open focus (the drawer panel). */
+  onOpenAutoFocus?: ComponentProps<typeof SheetContent>['onOpenAutoFocus'];
   children: ReactNode;
 }
 
@@ -33,6 +35,7 @@ export function RepoDrawer({
   onClose,
   onRestoreFocus,
   footer,
+  onOpenAutoFocus,
   children,
 }: RepoDrawerProps) {
   return (
@@ -43,6 +46,7 @@ export function RepoDrawer({
         {...(description ? {} : { 'aria-describedby': undefined })}
         className="max-w-lg"
         overlayProps={{ 'data-testid': 'repo-drawer-backdrop' }}
+        onOpenAutoFocus={onOpenAutoFocus}
         onCloseAutoFocus={(event) => {
           if (!onRestoreFocus) return;
           event.preventDefault();

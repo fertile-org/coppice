@@ -9,12 +9,12 @@ mod code_reviews;
 mod comments;
 mod connectors;
 mod designs;
+mod github;
 mod health;
 mod init_wizard;
 mod jobs;
 mod knowledge;
 mod knowledge_compaction;
-mod wiki;
 mod logs;
 mod marketplace;
 mod mentions;
@@ -29,6 +29,7 @@ mod tool_connectors;
 mod tools;
 mod usage;
 mod users;
+mod wiki;
 mod worktrees;
 mod ws;
 
@@ -48,6 +49,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(boards::routes())
         .merge(browser_sign_in::routes())
         .merge(repos::routes())
+        .merge(github::routes())
         .merge(code_reviews::routes())
         .merge(tickets::routes())
         .merge(ticket_files::routes())

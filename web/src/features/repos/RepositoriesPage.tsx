@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
 import { useConfirm } from '../../components/ui/confirm-dialog';
 import { useToast } from '../../components/ToastProvider';
@@ -193,10 +193,12 @@ function CreateRepoDrawer({
 function EditRepoDrawer({
   open,
   repo,
+  focusToken,
   onClose,
 }: {
   open: boolean;
   repo: Repo;
+  focusToken?: boolean;
   onClose: () => void;
 }) {
   const [name, setName] = useState(repo.name);
@@ -208,6 +210,13 @@ function EditRepoDrawer({
   const [tokenError, setTokenError] = useState<string | null>(null);
   const updateRepo = useUpdateRepo();
   const setForgeToken = useSetForgeToken();
+  const tokenInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (open && focusToken) {
+      tokenInputRef.current?.focus();
+    }
+  }, [open, focusToken]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -259,6 +268,14 @@ function EditRepoDrawer({
       title="Edit repository"
       description="Update metadata and sync the default branch with the remote."
       onClose={onClose}
+      onOpenAutoFocus={
+        focusToken
+          ? (event) => {
+              event.preventDefault();
+              tokenInputRef.current?.focus();
+            }
+          : undefined
+      }
       footer={
         <button
           type="submit"
@@ -300,21 +317,30 @@ function EditRepoDrawer({
             </p>
           )}
         </form>
-        {repo.forgeTokenNeedsReentry && (
-          <form onSubmit={(e) => void handleSaveToken(e)} className="space-y-3">
+        <form onSubmit={(e) => void handleSaveToken(e)} className="space-y-3">
             <label
               htmlFor="repo-forge-token"
               className="block font-body text-sm font-medium text-bark-800"
             >
-              Token
+              GitHub token
             </label>
+            <p className="font-body text-xs text-text-secondary">
+              Optional. Coppice can also use your GitHub CLI sign-in.
+            </p>
             <input
+              ref={tokenInputRef}
               id="repo-forge-token"
               type="password"
               autoComplete="off"
               spellCheck={false}
               value={token}
-              placeholder="Paste this token again. Backups don't include saved tokens."
+              placeholder={
+                repo.forgeTokenNeedsReentry
+                  ? "Paste this token again. Backups don't include saved tokens."
+                  : repo.forgeTokenConfigured
+                    ? 'Saved. Paste a new token to replace it.'
+                    : 'Paste a GitHub token'
+              }
               onChange={(e) => setToken(e.target.value)}
               className="field-control w-full px-3 py-2 font-mono text-sm"
             />
@@ -334,7 +360,6 @@ function EditRepoDrawer({
               {setForgeToken.isPending ? 'Saving…' : 'Save token'}
             </button>
           </form>
-        )}
         <RepoGitFlowSection repo={repo} />
         <EditRepoActions repo={repo} onRemoved={onClose} />
       </div>
@@ -775,9 +800,20 @@ export function RepositoriesPage() {
   const { user, loading } = useSession();
   const { data: repos, isLoading, isError, refetch } = useRepos();
   const { data: worktrees } = useWorktrees();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [tab, setTab] = useState<PageTab>('repos');
   const [drawer, setDrawer] = useState<DrawerState>({ type: 'closed' });
   const isAdmin = user?.role === 'admin';
+  const focusToken = searchParams.get('focus') === 'token';
+
+  const editId = searchParams.get('edit');
+  if (
+    editId &&
+    isAdmin &&
+    (drawer.type !== 'edit' || drawer.repoId !== editId)
+  ) {
+    setDrawer({ type: 'edit', repoId: editId });
+  }
 
   const editingRepo =
     drawer.type === 'edit'
@@ -794,6 +830,12 @@ export function RepositoriesPage() {
 
   function closeDrawer() {
     setDrawer({ type: 'closed' });
+    if (searchParams.has('edit') || searchParams.has('focus')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('edit');
+      next.delete('focus');
+      setSearchParams(next, { replace: true });
+    }
   }
 
   if (loading) {
@@ -954,6 +996,7 @@ export function RepositoriesPage() {
           key={shownEditRepo.id}
           open={drawer.type === 'edit' && Boolean(editingRepo)}
           repo={shownEditRepo}
+          focusToken={focusToken}
           onClose={closeDrawer}
         />
       )}

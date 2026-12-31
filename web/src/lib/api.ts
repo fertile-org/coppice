@@ -26,7 +26,11 @@ export function parseApiErrorMessage(
     return fallback;
   }
   try {
-    const parsed = JSON.parse(trimmed) as { message?: unknown; error?: unknown };
+    const parsed = JSON.parse(trimmed) as {
+      message?: unknown;
+      error?: unknown;
+      code?: unknown;
+    };
     if (typeof parsed.message === 'string' && parsed.message.trim()) {
       return parsed.message.trim();
     }
@@ -37,6 +41,18 @@ export function parseApiErrorMessage(
     // Plain-text error body
   }
   return trimmed;
+}
+
+export function apiErrorCode(err: unknown): string | null {
+  if (!(err instanceof ApiError)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(err.body) as { code?: unknown };
+    return typeof parsed.code === 'string' ? parsed.code : null;
+  } catch {
+    return null;
+  }
 }
 
 export function apiErrorToastMessage(message: string, maxLen = 120): string {

@@ -1,5 +1,5 @@
-use coppice_server::domain::Id;
 use crate::common;
+use coppice_server::domain::Id;
 
 use axum::http::StatusCode;
 use std::path::{Path, PathBuf};
@@ -956,5 +956,263 @@ async fn create_pr_gate_still_allows_github_com_https_and_ssh() {
             info["canCreatePr"], true,
             "github.com remote should still allow Create PR: {remote} {info}"
         );
+        assert!(
+            info.get("token").is_none() && info.get("ghToken").is_none(),
+            "git-info must not return a GitHub token: {info}"
+        );
+        let access = info["githubAccess"].as_str().unwrap_or("");
+        assert!(
+            access == "saved" || access == "gh" || access == "none",
+            "unexpected githubAccess: {info}"
+        );
     }
+}
+
+#[tokio::test]
+async fn git_info_allows_create_pr_without_a_saved_token() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+
+    let (git_dir, local_path) = common::create_temp_git_checkout();
+    let (_state, app, cookie, csrf, _env) =
+        common::bootstrap_and_login_with_state_and_workers("", |cfg| {
+            cfg.git.push_enabled = true;
+        })
+        .await;
+    let repo_id = register_repo_with_remote(
+        &app,
+        &local_path.display().to_string(),
+        "https://github.com/acme/coppice.git",
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let board_id = common::create_test_board(&app, &cookie, &csrf).await;
+    let ticket_id = common::create_test_ticket(&app, &board_id, &cookie, &csrf).await;
+    common::set_ticket_repo(&app, &ticket_id, &repo_id, &cookie, &csrf).await;
+
+    let info = app
+        .clone()
+        .oneshot(common::json_request(
+            "GET",
+            &format!("/api/tickets/{ticket_id}/git-info"),
+            "",
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(info.status(), StatusCode::OK);
+    let info: serde_json::Value = common::json_body(info).await;
+    assert_eq!(info["canCreatePr"], true, "{info}");
+    assert_eq!(info["forgeTokenConfigured"], false, "{info}");
+    let dumped = info.to_string();
+    assert!(
+        !dumped.contains("gho_") && !dumped.contains("ghp_") && !dumped.contains("ghs_"),
+        "git-info leaked a token-shaped value: {info}"
+    );
+    drop(git_dir);
+}
+
+fn write_gh_stub(dir: &Path, body: &str) -> PathBuf {
+    let path = dir.join("gh");
+    std::fs::write(&path, body).expect("write gh stub");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&path, perms).unwrap();
+    }
+    path
+}
+
+struct GhBinGuard {
+    previous: Option<String>,
+}
+
+impl GhBinGuard {
+    fn set(path: &Path) -> Self {
+        let previous = std::env::var("COPPICE_GH_BIN").ok();
+        std::env::set_var("COPPICE_GH_BIN", path);
+        Self { previous }
+    }
+}
+
+impl Drop for GhBinGuard {
+    fn drop(&mut self) {
+        match &self.previous {
+            Some(value) => std::env::set_var("COPPICE_GH_BIN", value),
+            None => std::env::remove_var("COPPICE_GH_BIN"),
+        }
+    }
+}
+
+async fn ticket_without_saved_token(
+    remote_url: &str,
+) -> (
+    tempfile::TempDir,
+    common::AgentTestEnv,
+    axum::Router,
+    String,
+    String,
+    String,
+) {
+    let (git_dir, local_path) = common::create_temp_git_checkout();
+    let (_state, app, cookie, csrf, env) =
+        common::bootstrap_and_login_with_state_and_workers("", |cfg| {
+            cfg.git.push_enabled = true;
+        })
+        .await;
+    let repo_id = register_repo_with_remote(
+        &app,
+        &local_path.display().to_string(),
+        remote_url,
+        &cookie,
+        &csrf,
+    )
+    .await;
+    let board_id = common::create_test_board(&app, &cookie, &csrf).await;
+    let ticket_id = common::create_test_ticket(&app, &board_id, &cookie, &csrf).await;
+    common::set_ticket_repo(&app, &ticket_id, &repo_id, &cookie, &csrf).await;
+    (git_dir, env, app, cookie, csrf, ticket_id)
+}
+
+#[tokio::test]
+async fn git_info_uses_gh_token_when_no_saved_token() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+
+    let stub_dir = tempfile::tempdir().unwrap();
+    let stub = write_gh_stub(
+        stub_dir.path(),
+        r#"#!/bin/sh
+if [ "$1" = "auth" ] && [ "$2" = "token" ]; then
+  echo "gho_stub_token_value"
+  exit 0
+fi
+exit 1
+"#,
+    );
+    let _gh = GhBinGuard::set(&stub);
+
+    let (_git, _env, app, cookie, csrf, ticket_id) =
+        ticket_without_saved_token("https://github.com/acme/coppice.git").await;
+    let info = app
+        .clone()
+        .oneshot(common::json_request(
+            "GET",
+            &format!("/api/tickets/{ticket_id}/git-info"),
+            "",
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(info.status(), StatusCode::OK);
+    let info: serde_json::Value = common::json_body(info).await;
+    assert_eq!(info["githubAccess"], "gh", "{info}");
+    assert_eq!(info["ghInstalled"], true, "{info}");
+    assert_eq!(info["forgeTokenConfigured"], false, "{info}");
+    let dumped = info.to_string();
+    assert!(
+        !dumped.contains("gho_stub_token_value"),
+        "git-info leaked the gh token: {info}"
+    );
+}
+
+#[tokio::test]
+async fn git_info_reports_no_access_when_gh_is_missing() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+
+    let _gh = GhBinGuard::set(Path::new("/no/such/coppice-gh"));
+    let (_git, _env, app, cookie, csrf, ticket_id) =
+        ticket_without_saved_token("https://github.com/acme/coppice.git").await;
+    let info = app
+        .clone()
+        .oneshot(common::json_request(
+            "GET",
+            &format!("/api/tickets/{ticket_id}/git-info"),
+            "",
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(info.status(), StatusCode::OK);
+    let info: serde_json::Value = common::json_body(info).await;
+    assert_eq!(info["githubAccess"], "none", "{info}");
+    assert_eq!(info["ghInstalled"], false, "{info}");
+    assert_eq!(info["canCreatePr"], true, "{info}");
+}
+
+#[tokio::test]
+async fn saved_token_wins_over_gh_in_git_info() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+
+    let stub_dir = tempfile::tempdir().unwrap();
+    let stub = write_gh_stub(
+        stub_dir.path(),
+        r#"#!/bin/sh
+echo "gho_should_not_win"
+exit 0
+"#,
+    );
+    let _gh = GhBinGuard::set(&stub);
+
+    let (_git, _env, app, cookie, csrf, ticket_id) =
+        ticket_with_remote("https://github.com/acme/coppice.git").await;
+    let info = app
+        .clone()
+        .oneshot(common::json_request(
+            "GET",
+            &format!("/api/tickets/{ticket_id}/git-info"),
+            "",
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(info.status(), StatusCode::OK);
+    let info: serde_json::Value = common::json_body(info).await;
+    assert_eq!(info["githubAccess"], "saved", "{info}");
+    assert_eq!(info["forgeTokenConfigured"], true, "{info}");
+}
+
+#[tokio::test]
+async fn create_pr_without_github_access_asks_to_sign_in() {
+    let _guard = common::DB_TEST_LOCK.lock().await;
+    if !common::db_available().await {
+        return;
+    }
+
+    let _gh = GhBinGuard::set(Path::new("/no/such/coppice-gh"));
+    let (_git, _env, app, cookie, csrf, ticket_id) =
+        ticket_without_saved_token("https://github.com/acme/coppice.git").await;
+    let res = app
+        .clone()
+        .oneshot(common::json_request(
+            "POST",
+            &format!("/api/tickets/{ticket_id}/create-pr"),
+            "{}",
+            &cookie,
+            &csrf,
+        ))
+        .await
+        .unwrap();
+    let status = res.status();
+    let body: serde_json::Value = common::json_body(res).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(body["code"], "github_auth_required", "{body}");
+    assert_eq!(body["message"], "Sign in to GitHub to continue.", "{body}");
 }

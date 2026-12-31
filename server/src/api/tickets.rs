@@ -634,6 +634,12 @@ fn map_split_error(err: SplitError) -> StatusCode {
 }
 
 fn map_ticket_git_error_response(err: TicketGitError) -> TicketGitApiError {
+    if matches!(
+        err,
+        TicketGitError::GithubAuthRequired | TicketGitError::NoForgeToken
+    ) {
+        return TicketGitApiError::AuthRequired;
+    }
     let (status, message) = match err {
         TicketGitError::TicketNotFound => (StatusCode::NOT_FOUND, "Ticket not found.".into()),
         TicketGitError::NoRepo => (
@@ -682,9 +688,9 @@ fn map_ticket_git_error_response(err: TicketGitError) -> TicketGitApiError {
             StatusCode::BAD_REQUEST,
             "Repository has no remote_url. Set one in Settings → Repositories.".into(),
         ),
-        TicketGitError::NoForgeToken => (
-            StatusCode::BAD_REQUEST,
-            "Repository has no forge token. Set one in Settings → Repositories.".into(),
+        TicketGitError::NoForgeToken | TicketGitError::GithubAuthRequired => (
+            StatusCode::UNAUTHORIZED,
+            "Sign in to GitHub to continue.".into(),
         ),
         TicketGitError::NotGitHub => (
             StatusCode::BAD_REQUEST,
@@ -781,14 +787,24 @@ async fn git_failure_response(
             .await;
             TicketGitApiError::Conflict(Box::new(body))
         }
+        TicketGitError::GithubAuthRequired | TicketGitError::NoForgeToken => {
+            TicketGitApiError::AuthRequired
+        }
         other => map_ticket_git_error_response(other),
     }
 }
 
 enum TicketGitApiError {
     Message(StatusCode, String),
+    AuthRequired,
     // Boxed so the error type stays small enough for `Result`.
     Conflict(Box<GitConflictHttp>),
+}
+
+#[derive(serde::Serialize)]
+struct GithubAuthRequiredResponse {
+    message: String,
+    code: String,
 }
 
 impl IntoResponse for TicketGitApiError {
@@ -797,6 +813,14 @@ impl IntoResponse for TicketGitApiError {
             TicketGitApiError::Message(code, message) => {
                 (code, Json(ApiMessageResponse { message })).into_response()
             }
+            TicketGitApiError::AuthRequired => (
+                StatusCode::UNAUTHORIZED,
+                Json(GithubAuthRequiredResponse {
+                    message: "Sign in to GitHub to continue.".into(),
+                    code: "github_auth_required".into(),
+                }),
+            )
+                .into_response(),
             TicketGitApiError::Conflict(body) => {
                 (StatusCode::BAD_REQUEST, Json(body)).into_response()
             }
@@ -2013,6 +2037,10 @@ impl From<TicketGitApiError> for FinalApproveError {
     fn from(err: TicketGitApiError) -> Self {
         match err {
             TicketGitApiError::Message(code, message) => FinalApproveError::Message(code, message),
+            TicketGitApiError::AuthRequired => FinalApproveError::Message(
+                StatusCode::UNAUTHORIZED,
+                "Sign in to GitHub to continue.".into(),
+            ),
             TicketGitApiError::Conflict(body) => {
                 FinalApproveError::Message(StatusCode::BAD_REQUEST, body.message)
             }
