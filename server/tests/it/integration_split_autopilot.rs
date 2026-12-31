@@ -630,24 +630,36 @@ async fn approved_split_with_repo(titles: &[&str]) -> GitSplit {
 fn worktree_with_file(git_dir: &Path, worktrees: &Path, ticket_id: Id, file: &str) -> PathBuf {
     let paths = compute_paths(worktrees, "test-repo", ticket_id);
     let branch = legacy_ticket_branch(ticket_id);
-    std::fs::create_dir_all(&paths.worktree_dir).unwrap();
-    let added = Command::new("git")
-        .args([
-            "worktree",
-            "add",
-            "-B",
-            &branch,
-            paths.worktree_dir.to_str().unwrap(),
-            "main",
-        ])
-        .current_dir(git_dir)
-        .output()
-        .unwrap();
-    assert!(
-        added.status.success(),
-        "{}",
-        String::from_utf8_lossy(&added.stderr)
-    );
+    if let Some(parent) = paths.worktree_dir.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    // Entering Ready starts a tech-lead run, which may create this worktree first.
+    if !paths.worktree_dir.join(".git").exists() {
+        let added = Command::new("git")
+            .args([
+                "worktree",
+                "add",
+                "-B",
+                &branch,
+                paths.worktree_dir.to_str().unwrap(),
+                "main",
+            ])
+            .current_dir(git_dir)
+            .output()
+            .unwrap();
+        if !added.status.success() {
+            let stderr = String::from_utf8_lossy(&added.stderr).into_owned();
+            let mut reused = false;
+            for _ in 0..50 {
+                if paths.worktree_dir.join(".git").exists() {
+                    reused = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert!(reused, "{stderr}");
+        }
+    }
     std::fs::write(paths.worktree_dir.join(file), "change\n").unwrap();
     let add = Command::new("git")
         .args(["add", file])
